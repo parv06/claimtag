@@ -147,6 +147,7 @@ Supported: Claude Code, Codex, GitHub Copilot, Grok Build, Gemini CLI, Windsurf,
 | --- | --- |
 | `claimtag status` | Is the vault running, is it unlocked |
 | `claimtag add NAME` / `remove NAME` / `list` | Manage secrets. `list` shows names and masks, never values |
+| `claimtag import .env` | Store every secret of a `.env` file and put masks in the file, in one step |
 | `claimtag mask-file FILE…` | Replace known originals in files with masks |
 | `claimtag scan [FILE…]` | Report originals and strings that look like keys. Changes nothing |
 | `claimtag filter` | Copy standard input to standard output with originals masked |

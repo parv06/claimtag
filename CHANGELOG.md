@@ -23,6 +23,7 @@ First public version of the source. No release has been tagged and no package ha
 - `scripts/install.sh` and `scripts/install.ps1`: build and install without admin rights.
 - Protected paths are matched without regard to case on macOS and Windows, and with either slash on Windows.
 - Release archives, the npm package and the wheels now carry programs for all three systems.
+- `claimtag import FILE`: stores the secrets of a `.env` file and masks the file in one step.
 
 ### Changed
 

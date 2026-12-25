@@ -104,6 +104,7 @@ Known weakness, stated on purpose: `mask-text` tells a caller whether a string i
 | `claimtag add <name>` | Reads the value from a hidden prompt or standard input, never from an argument. Prints the mask |
 | `claimtag list` | Names, masks, bindings. Never values |
 | `claimtag remove <name>` | Deletes a record |
+| `claimtag import <file>` | Reads `NAME=value` lines, offers those that look like secrets (by name or key format), stores them after a yes and masks the file. Values travel over the socket only |
 | `claimtag mask-file <path>` | Replaces known originals in the file with masks, in place and atomically. No backup that contains an original |
 | `claimtag reveal <name>` | Asks for the passphrase again, prints the original to the terminal only, and logs it. Refuses when standard output is not a terminal unless a flag says otherwise |
 | `claimtag run -- <cmd>` | Starts a command with the broker's addresses in its environment. Addresses are not secrets |

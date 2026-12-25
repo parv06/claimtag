@@ -243,3 +243,46 @@ func TestSecondServiceIsRefusedAndStaleSocketIsReplaced(t *testing.T) {
 	// The first one must be unharmed.
 	w.ok("", "", "status")
 }
+
+// import stores the secrets of a .env file and leaves masks in it.
+func TestImportEnvFile(t *testing.T) {
+	w := start(t)
+	w.ok("", fx.Passphrase, "init") // an empty vault: import adds the secrets itself
+	dir := w.path("imported")
+	os.MkdirAll(dir, 0o700)
+	env := filepath.Join(dir, ".env")
+	secretA := "FAKE-import-password-0001-not-real"
+	secretB := "FAKE-import-token-0002-not-real"
+	body := "APP_NAME=demo\nDB_PASSWORD=" + secretA + "\nexport API_TOKEN=\"" + secretB + "\"\nPORT=8080\n"
+	if err := os.WriteFile(env, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Without --yes and without a terminal nothing may change.
+	w.ok("", "", "import", env)
+	if now, _ := os.ReadFile(env); string(now) != body {
+		t.Fatal("import changed the file without a yes")
+	}
+	res := w.ok("", "", "import", env, "--yes")
+	if strings.Contains(res.stdout, secretA) || strings.Contains(res.stdout, secretB) {
+		t.Fatal("import printed an original")
+	}
+	after, _ := os.ReadFile(env)
+	if strings.Contains(string(after), secretA) || strings.Contains(string(after), secretB) {
+		t.Fatalf("the file still holds an original:\n%s", after)
+	}
+	if got := len(maskRE.FindAll(after, -1)); got != 2 {
+		t.Errorf("%d masks in the file, want 2:\n%s", got, after)
+	}
+	if !strings.Contains(string(after), "APP_NAME=demo\n") || !strings.Contains(string(after), "PORT=8080\n") {
+		t.Error("a line that holds no secret was changed")
+	}
+	list := w.ok("", "", "list").stdout
+	if !strings.Contains(list, "DB_PASSWORD") || !strings.Contains(list, "API_TOKEN") || strings.Contains(list, "APP_NAME") {
+		t.Errorf("the vault's list is wrong:\n%s", list)
+	}
+	// A second run finds only masks and has nothing to do.
+	if res := w.ok("", "", "import", env, "--yes"); !strings.Contains(res.stdout, "Nothing to import") {
+		t.Errorf("second run: %s", res.stdout)
+	}
+	w.assertClean()
+}
