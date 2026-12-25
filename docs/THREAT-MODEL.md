@@ -1,0 +1,92 @@
+# Threat model
+
+Status: version 0.1. It is updated whenever the test bench (`leak-bench`) shows a different result from what is written here.
+
+## The promise
+
+AI tools and web pages get masks. Originals go only where you approved.
+
+In the same breath: **this is not a defence against malware**, and not against a tool that is determined to get around it on the same computer. claimtag prevents accidents and makes theft harder. It does not make theft impossible.
+
+## Who it is built against
+
+| Adversary | In scope? | What that means |
+| --- | --- | --- |
+| An AI coding tool that is careless: it reads `.env`, prints the environment, pastes a file into its context, commits a key | Yes | The original is not in the places the tool reads. |
+| An AI coding tool that was tricked by text it read (prompt injection) into looking for keys | Yes, for the ordinary routes | It finds masks. Routes that need deliberate effort are listed below as open. |
+| The owner, pasting or typing a key into an AI chat site | Yes | The browser extension swaps it for the mask. |
+| A web page that calls the broker's local port | Yes | Requests with an `Origin` header or a foreign `Host` header are refused, and every request needs a valid mask. |
+| Another program running as the same user that sets out to defeat claimtag | Partly | The vault identifies it from the kernel and logs it. In the development setup the vault runs as the same user and is not a wall. The packaged install (M9) runs it as its own system user. |
+| Malware with admin rights | **No** | See "What is not stopped". |
+| Someone who steals the vault file or a backup of it | Yes | The file is encrypted under a key derived from a passphrase with Argon2id. Its strength is the passphrase's strength: version 1 has no hardware-bound key. |
+
+## What is protected, and what is not
+
+- **Protected:** the *value* of each secret that was added to the vault.
+- **Not protected:** the data and the powers that the secret opens. A key that can delete a database can still delete it when used through the broker.
+- **Not protected:** a secret the vault was never told about. Format rules only warn about those.
+- **Not secret:** masks, secret names, bindings, the broker's address, the audit log. All of these may be seen by an AI tool.
+
+## What is not stopped
+
+These three stay open. No version of this design closes them, and the README repeats them under "What this does not stop".
+
+### 1. A tool that uses a key through the broker without ever seeing it
+
+The broker attaches the original for any local caller that sends a valid mask to a bound destination. An AI tool that can run your app, or `curl`, can therefore make the same API calls your app can make. This is the confused-deputy problem.
+
+- What narrows it: each secret is bound to one host, a list of methods and a path prefix; everything else is refused; every call is logged with the calling program.
+- What remains: everything inside the binding. Data fetched with the key can be sent elsewhere by the caller.
+- What to do: give the tool low-permission keys and test data. Bind as narrowly as the API allows.
+
+### 2. A disguised secret, in a place where an original is present
+
+The matcher finds known secrets by exact match, also through ordinary encodings up to three deep (base64, hex, base32, URL-encoding, backslash escapes, HTML character references, gzip, UTF-16; the list is in `PERFORMANCE.md`). A program that holds an original can reverse it, split it, XOR it, encrypt it or spell it out, and the matcher will not see it. The leak bench measures it: 15 of 15 ordinary encodings are masked, and 2 of 13 deliberate tricks (zero-width characters and full-width letters). The other 11 pass.
+
+- What narrows it: the original is kept out of files, environment variables and apps, so there are few places left where one is present.
+- What remains: any place where an original still exists (an app that must hold the key itself, a file outside the project that was never moved into the vault, a terminal where it was typed).
+- What to do: treat detection as a safety net for accidents, never as a wall.
+
+### 3. Malware with admin rights
+
+A program with root can read the vault's memory while it is unlocked, replace the binaries, record the passphrase as it is typed and read the vault file. Nothing on the same machine stops this.
+
+- What narrows it: the vault locks when idle, so the open window is shorter.
+- What remains: everything, while the vault is unlocked.
+- What to do: this is the job of the operating system, disk encryption and antivirus.
+
+## What is only partly stopped
+
+| Route | What is stopped | The known way around |
+| --- | --- | --- |
+| Secrets outside the project (`~/.aws`, `~/.ssh`, `~/.config/gcloud`) | The agent hook denies reads of protected paths. | For shell commands the check is best effort: a path can be built at run time, and a file mentioned with `@` in Claude Code skips the hook. |
+| Who started a program | The caller is certain (kernel peer credentials and a process handle). | The starter is best effort. A detached process, or one started through systemd, cron or an open terminal, loses its link to the AI tool. Access therefore depends on the secret's destination, never on the starter. |
+| Which code runs inside a caller | The program file is certain. | Every Python or Node script shows the interpreter as its program file, and code can be injected into an unchanged program with `LD_PRELOAD`. |
+| An app that must hold the key itself | Not offered in version 1. `reveal` needs the passphrase and is logged. | Once an original is handed out, the same user can read it from that program's environment or memory. |
+| Secrets in tool output | Known secrets are replaced by masks where the AI tool lets a hook change output. | Tools that only allow a block, and the disguises of point 2. |
+| A secret typed or pasted into a website | Masked on the AI chat sites on the list, or on every site when the switch is on. | Sites not covered, images, PDFs and archives, other browsers, desktop apps. |
+| A same-user program against the vault (development setup) | The vault process is marked non-dumpable and locks its memory. | The same user can still replace the binary, edit the vault's settings or stop it. The packaged install narrows this with a separate system user and root-owned files. |
+| A stolen vault file | Encrypted; Argon2id slows guessing. | A weak passphrase. No hardware binding in version 1. |
+| Our own release or a dependency is compromised | Few dependencies, pinned versions, no network code beyond the broker. | Every vault is a single point of failure. No outside review has happened yet. |
+
+## Not addressed at all in version 1
+
+- Screenshots, screen sharing and AI that reads the screen. The tool never displays an original except through `reveal`.
+- The clipboard outside the browser. (A clipboard helper is on the "Not now" list.)
+- Opens of secret files by programs that are not AI tools with a hook. (The file-open watcher is on the "Not now" list.)
+- A secret that leaked before install: git history, old chats. It must be changed at its provider.
+- Servers, CI pipelines and containers.
+- Windows and macOS.
+- Human error at the prompt: `reveal` is the only action that asks for the passphrase, but a tired person can still run it.
+
+## Assumptions
+
+1. The kernel is honest: peer credentials, process handles and `/proc/<pid>/exe` tell the truth.
+2. The owner's account is not already compromised when the vault is unlocked.
+3. The passphrase is strong and is typed only into the terminal, never into an AI tool.
+4. Linux 6.5 or newer, for process handles on socket peers. Ubuntu 24.04 ships 6.8.
+5. Yama `ptrace_scope` is 1 (Ubuntu's default). With 0, any same-user program can read another's memory.
+
+## How these claims are checked
+
+Each route that this page calls stopped or partly stopped has a script in `leak-bench/routes/`. The bench is run with no tool and with claimtag, and both tables are kept. A claim on this page that the bench does not support is a bug in this page.
