@@ -4,6 +4,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -36,14 +37,73 @@ func TestPeerIsThisProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	self, _ := os.Readlink("/proc/self/exe")
-	if p.PID != os.Getpid() || p.UID != os.Getuid() || p.Exe != self {
-		t.Fatalf("peer = %+v, want pid %d uid %d exe %s", p, os.Getpid(), os.Getuid(), self)
+	// The same file may be named through a link (/var and /private/var on macOS).
+	resolve := func(path string) string {
+		if r, err := filepath.EvalSymlinks(path); err == nil {
+			return r
+		}
+		return path
 	}
-	if !p.Verified {
+	self, _ := os.Executable()
+	if p.PID != os.Getpid() || p.UID != CurrentUID() || resolve(p.Exe) != resolve(self) {
+		t.Fatalf("peer = %+v, want pid %d uid %d exe %s", p, os.Getpid(), CurrentUID(), self)
+	}
+	// Only Linux gives a handle to the caller's process.
+	if runtime.GOOS == "linux" && !p.Verified {
 		t.Error("peer not verified: the kernel gave no process handle (needs Linux 6.5)")
 	}
 	if len(p.Parents) == 0 || p.Parents[0].PID != os.Getppid() {
 		t.Errorf("parents = %+v, want first %d", p.Parents, os.Getppid())
+	}
+}
+
+// The sample is real output of `lsof -nP -a -iTCP@127.0.0.1:46990 -sTCP:ESTABLISHED -Fpun`
+// for one process that holds both ends of a connection, with a second process added.
+func TestParseLsof(t *testing.T) {
+	out := "p3801372\nu1000\nn127.0.0.1:46990->127.0.0.1:56517\nn127.0.0.1:56517->127.0.0.1:46990\np77\nu501\nn127.0.0.1:50000->127.0.0.1:56517\n"
+	if pid, uid, ok := parseLsof(out, "127.0.0.1:46990", "127.0.0.1:56517"); !ok || pid != 3801372 || uid != 1000 {
+		t.Errorf("first process: %d %d %v", pid, uid, ok)
+	}
+	if pid, uid, ok := parseLsof(out, "127.0.0.1:50000", "127.0.0.1:56517"); !ok || pid != 77 || uid != 501 {
+		t.Errorf("second process: %d %d %v", pid, uid, ok)
+	}
+	// The service's own end has the addresses the other way round and belongs to nobody else.
+	if _, _, ok := parseLsof("p9\nu501\nn127.0.0.1:56517->127.0.0.1:46990\n", "127.0.0.1:46990", "127.0.0.1:56517"); ok {
+		t.Error("the service's end of the connection was taken for the caller")
+	}
+	for _, bad := range []string{"", "n127.0.0.1:46990->127.0.0.1:56517\n", "p12\nn127.0.0.1:46990->127.0.0.1:56517\n", "garbage\n\n"} {
+		if _, _, ok := parseLsof(bad, "127.0.0.1:46990", "127.0.0.1:56517"); ok {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}
+
+func TestFindTCPOwner(t *testing.T) {
+	row := func(lip [4]byte, lport int, rip [4]byte, rport int, pid uint32) []byte {
+		b := make([]byte, 24)
+		b[0] = 5 // state: established
+		copy(b[4:8], lip[:])
+		b[8], b[9] = byte(lport>>8), byte(lport)
+		copy(b[12:16], rip[:])
+		b[16], b[17] = byte(rport>>8), byte(rport)
+		b[20], b[21], b[22], b[23] = byte(pid), byte(pid>>8), byte(pid>>16), byte(pid>>24)
+		return b
+	}
+	lo := [4]byte{127, 0, 0, 1}
+	table := []byte{3, 0, 0, 0}
+	table = append(table, row(lo, 8080, lo, 46990, 111)...)                 // the service's end
+	table = append(table, row(lo, 46990, lo, 8080, 70000)...)               // the caller's end
+	table = append(table, row([4]byte{10, 0, 0, 5}, 46990, lo, 8080, 9)...) // same ports, other address
+	from := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 46990}
+	to := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 8080}
+	if pid, ok := findTCPOwner(table, from, to); !ok || pid != 70000 {
+		t.Errorf("pid %d, found %v; want 70000", pid, ok)
+	}
+	if _, ok := findTCPOwner(table, &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1}, to); ok {
+		t.Error("found a connection that is not in the table")
+	}
+	// A table that claims more rows than it holds must not be read past its end.
+	if _, ok := findTCPOwner([]byte{9, 0, 0, 0, 1, 2, 3}, from, to); ok {
+		t.Error("read past the end of a short table")
 	}
 }
