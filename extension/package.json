@@ -1,0 +1,26 @@
+{
+  "name": "claimtag-extension",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Masks known secrets as you paste, type or drop them into a web page.",
+  "type": "module",
+  "scripts": {
+    "build": "wxt build",
+    "build:test": "wxt build --mode test",
+    "build:firefox": "wxt build -b firefox --mv3",
+    "package": "wxt zip && wxt zip -b edge && wxt zip -b firefox --mv3",
+    "typecheck": "tsc --noEmit",
+    "test:unit": "vitest run",
+    "test:e2e": "wxt build --mode test && playwright test",
+    "test": "tsc --noEmit && vitest run && wxt build --mode test && playwright test",
+    "postinstall": "wxt prepare"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/chrome": "^0.1.0",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0",
+    "wxt": "^0.21.5"
+  }
+}
