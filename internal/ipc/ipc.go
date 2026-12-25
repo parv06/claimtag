@@ -1,0 +1,159 @@
+// Package ipc is the protocol between claimtagd and its clients.
+//
+// A client connects to the Unix socket, sends one request, reads one response
+// and closes. Each message is a 4-byte big-endian length followed by one JSON
+// object. The full description is in docs/PROTOCOL.md.
+package ipc
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"time"
+
+	"claimtag/internal/audit"
+	"claimtag/internal/match"
+	"claimtag/internal/vault"
+)
+
+// MaxFrame is the largest message either side accepts.
+const MaxFrame = 16 << 20
+
+// Operations.
+const (
+	OpStatus     = "status"
+	OpInit       = "init"
+	OpUnlock     = "unlock"
+	OpLock       = "lock"
+	OpAdd        = "add"
+	OpList       = "list"
+	OpRemove     = "remove"
+	OpBind       = "bind"
+	OpMaskText   = "mask-text"
+	OpLookupMask = "lookup-mask"
+	OpReveal     = "reveal"
+	OpLog        = "log"
+	OpNote       = "note"
+)
+
+// Response codes for a request that did not succeed.
+const (
+	CodeLocked         = "locked"
+	CodeNotInitialized = "not-initialized"
+	CodeWrongPass      = "wrong-passphrase"
+	CodeNotFound       = "not-found"
+	CodeRefused        = "refused"
+	CodeBadRequest     = "bad-request"
+	CodeError          = "error"
+)
+
+// Request is one message from a client. Which fields matter depends on Op.
+type Request struct {
+	Op         string         `json:"op"`
+	Name       string         `json:"name,omitempty"`
+	Value      []byte         `json:"value,omitempty"`      // add: the original
+	Passphrase []byte         `json:"passphrase,omitempty"` // init, unlock, reveal
+	Shape      bool           `json:"shape,omitempty"`      // add: also make a same-shape mask
+	Text       []byte         `json:"text,omitempty"`       // mask-text
+	Mask       string         `json:"mask,omitempty"`       // lookup-mask
+	Limit      int            `json:"limit,omitempty"`      // log
+	Binding    *vault.Binding `json:"binding,omitempty"`    // bind; absent clears it
+	// Claimed is what the caller says about itself. It is logged as a claim
+	// and never used for a decision.
+	Claimed *audit.Claimed `json:"claimed,omitempty"`
+	// Note carries the outcome of something a client decided by itself, such
+	// as a hook that denied a file read, so that it appears in the log.
+	Note *Note `json:"note,omitempty"`
+}
+
+// Note is a client's report for the log.
+type Note struct {
+	Op     string `json:"op"`
+	Result string `json:"result"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// Status describes the service.
+type Status struct {
+	Version      string `json:"version"`
+	Initialized  bool   `json:"initialized"`
+	Locked       bool   `json:"locked"`
+	Secrets      int    `json:"secrets"`
+	Broker       string `json:"broker,omitempty"`
+	LockFailures int64  `json:"memory_lock_failures"`
+	Dumpable     bool   `json:"dumpable"`
+}
+
+// Response is the service's answer.
+type Response struct {
+	OK      bool              `json:"ok"`
+	Code    string            `json:"code,omitempty"`
+	Error   string            `json:"error,omitempty"`
+	Status  *Status           `json:"status,omitempty"`
+	Secret  *vault.Meta       `json:"secret,omitempty"`
+	Secrets []vault.Meta      `json:"secrets,omitempty"`
+	Text    []byte            `json:"text,omitempty"`
+	Hits    []match.Hit       `json:"hits,omitempty"`
+	Value   []byte            `json:"value,omitempty"` // reveal only
+	Entries []json.RawMessage `json:"entries,omitempty"`
+}
+
+// Write sends one message.
+func Write(w io.Writer, v any) error {
+	body, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if len(body) > MaxFrame {
+		return fmt.Errorf("message of %d bytes is over the limit of %d", len(body), MaxFrame)
+	}
+	frame := make([]byte, 4, 4+len(body))
+	binary.BigEndian.PutUint32(frame, uint32(len(body)))
+	frame = append(frame, body...)
+	_, err = w.Write(frame)
+	clear(frame)
+	clear(body)
+	return err
+}
+
+// Read receives one message into v.
+func Read(r io.Reader, v any) error {
+	var head [4]byte
+	if _, err := io.ReadFull(r, head[:]); err != nil {
+		return err
+	}
+	n := binary.BigEndian.Uint32(head[:])
+	if n > MaxFrame {
+		return fmt.Errorf("message of %d bytes is over the limit of %d", n, MaxFrame)
+	}
+	body := make([]byte, n)
+	defer clear(body)
+	if _, err := io.ReadFull(r, body); err != nil {
+		return err
+	}
+	return json.Unmarshal(body, v)
+}
+
+// ErrNotRunning means nothing is listening on the socket.
+var ErrNotRunning = errors.New("claimtagd is not running")
+
+// Call sends one request to the service at socket and returns its response.
+func Call(socket string, req *Request) (*Response, error) {
+	conn, err := net.DialTimeout("unix", socket, 3*time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("%w (socket %s)", ErrNotRunning, socket)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(60 * time.Second))
+	if err := Write(conn, req); err != nil {
+		return nil, err
+	}
+	var resp Response
+	if err := Read(conn, &resp); err != nil {
+		return nil, fmt.Errorf("no answer from claimtagd: %w", err)
+	}
+	return &resp, nil
+}
