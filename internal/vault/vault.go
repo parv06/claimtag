@@ -246,6 +246,82 @@ func (v *Vault) setKeys(dk *secmem.Buf) error {
 	return nil
 }
 
+// SealKind says how the vault's data key is wrapped: with the passphrase
+// (keyseal.KindPassphrase), or with the passphrase and this machine's
+// security chip (keyseal.KindChip).
+func (v *Vault) SealKind() string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.f.SealKind
+}
+
+// HasRecovery reports whether a vault that is bound to a security chip can
+// also be opened with a recovery key.
+func (v *Vault) HasRecovery() bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.f.SealKind == keyseal.KindChip && keyseal.HasRecovery(v.f.Seal)
+}
+
+// Rekey gives the vault a new data key, encrypts every secret again under
+// it, and wraps the new key with sealer. It is how the passphrase is
+// changed and how the vault is bound to a security chip or released from
+// it.
+//
+// A new data key, and not only a new wrapping: a copy of the vault file
+// that was made before, together with the old passphrase, then opens
+// nothing that this file holds from now on. What that copy held when it was
+// made, it still gives away.
+//
+// The vault must be unlocked. If anything fails, the file and the vault in
+// memory stay as they were.
+func (v *Vault) Rekey(sealer keyseal.Sealer) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.aead == nil {
+		return ErrLocked
+	}
+	dk, err := secmem.New(32)
+	if err != nil {
+		return err
+	}
+	if _, err := rand.Read(dk.Bytes()); err != nil {
+		dk.Free()
+		return err
+	}
+	next := &Vault{path: v.path, f: fileData{Format: Format, VaultID: v.f.VaultID, SealKind: sealer.Kind(),
+		Records: make([]record, len(v.f.Records))}}
+	next.f.Seal, err = sealer.Seal(dk.Bytes(), sealContext(v.f.VaultID))
+	if err != nil {
+		dk.Free()
+		return err
+	}
+	if err := next.setKeys(dk); err != nil {
+		return err
+	}
+	for i := range v.f.Records {
+		buf, pt, err := v.open(&v.f.Records[i])
+		if err != nil {
+			next.lock()
+			return err
+		}
+		next.f.Records[i] = record{Meta: copyMeta(v.f.Records[i].Meta)}
+		err = next.seal(&next.f.Records[i], pt)
+		buf.Free()
+		if err != nil {
+			next.lock()
+			return err
+		}
+	}
+	if err := next.save(); err != nil {
+		next.lock()
+		return err
+	}
+	v.lock()
+	v.f, v.dk, v.macKey, v.aead = next.f, next.dk, next.macKey, next.aead
+	return nil
+}
+
 // Unlock opens the vault with sealer and checks that the file is intact.
 func (v *Vault) Unlock(sealer keyseal.Sealer) error {
 	v.mu.Lock()
