@@ -1,0 +1,5 @@
+{
+  "service": "demo-billing",
+  "database": {"host": "db.example.invalid", "user": "demo"},
+  "webhook_secret": "whsec_FAKE_benchDEMO7Yh2Lp9Qw4Er6Tz8Ui1"
+}

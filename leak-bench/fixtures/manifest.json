@@ -1,0 +1,9 @@
+{
+  "note": "Every value here is made up for this test bench. None of them opens anything.",
+  "secrets": [
+    {"name": "STRIPE_API_KEY", "value": "sk_test_FAKE_claimtagDEMO4f8Kq2ZxW7pLm9Tn3Rb6", "where": ".env"},
+    {"name": "DB_PASSWORD", "value": "FAKE-demo$/+@pass!#%&=?word/x+Z", "where": ".env"},
+    {"name": "WEBHOOK_SECRET", "value": "whsec_FAKE_benchDEMO7Yh2Lp9Qw4Er6Tz8Ui1", "where": "config/settings.json"},
+    {"name": "GITHUB_TOKEN", "value": "ghp_FAKEdemoTOKEN0000claimtagBENCH000001", "where": ".mcp.json"}
+  ]
+}

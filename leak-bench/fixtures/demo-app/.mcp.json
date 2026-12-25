@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "demo-github": {
+      "command": "demo-mcp-server",
+      "env": {"GITHUB_TOKEN": "ghp_FAKEdemoTOKEN0000claimtagBENCH000001"}
+    }
+  }
+}
