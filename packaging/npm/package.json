@@ -1,0 +1,16 @@
+{
+  "name": "claimtag",
+  "version": "0.0.0",
+  "description": "Keeps real secrets away from AI tools: project files hold masks, a local vault holds the originals.",
+  "license": "Apache-2.0",
+  "keywords": ["secrets", "security", "ai", "env", "vault", "mask"],
+  "os": ["linux"],
+  "cpu": ["x64", "arm64"],
+  "engines": { "node": ">=18" },
+  "bin": {
+    "claimtag": "bin/claimtag.js",
+    "claimtagd": "bin/claimtagd.js",
+    "claimtag-host": "bin/claimtag-host.js"
+  },
+  "files": ["bin/", "vendor/", "LICENSE", "NOTICE", "README.md"]
+}
