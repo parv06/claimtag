@@ -62,6 +62,18 @@ jobs:
           go-version-file: go.mod
       - run: sh packaging/test-guard.sh
 
+  # Binding the vault to a security chip is tested against swtpm, a complete
+  # software TPM 2.0, in a container without network or devices.
+  chip:
+    name: security chip (software TPM, in a container)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: sh packaging/test-tpm.sh
+
   # The .deb is built, then installed, used, removed and purged in a
   # container, and both services are started by a real systemd in another.
   package:
