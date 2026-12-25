@@ -73,6 +73,10 @@ type world struct {
 	mu     sync.Mutex
 	output bytes.Buffer // everything printed by the service and by every command
 	dout   *lockedBuf
+	// searchPath, when set, is the PATH that commands run with: a test
+	// that looks at which programs are installed must not depend on this
+	// machine's own.
+	searchPath string
 }
 
 type lockedBuf struct {
@@ -132,7 +136,11 @@ func startStrict(t *testing.T, extraArgs ...string) *world {
 }
 
 func (w *world) env() []string {
-	return []string{"CLAIMTAG_HOME=" + w.home, "PATH=" + os.Getenv("PATH"), "HOME=" + w.home, "LANG=C.UTF-8"}
+	path := os.Getenv("PATH")
+	if w.searchPath != "" {
+		path = w.searchPath
+	}
+	return []string{"CLAIMTAG_HOME=" + w.home, "PATH=" + path, "HOME=" + w.home, "LANG=C.UTF-8"}
 }
 
 type result struct {

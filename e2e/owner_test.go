@@ -137,6 +137,16 @@ func TestProgramsStartedByAnAIToolAreRefused(t *testing.T) {
 	w.ok("", fx.Passphrase, "init")
 	w.ok(secret.Value+"\n", "", "add", secret.Name)
 
+	// Whether the vault can see who started a caller depends on the system.
+	// Linux shows it; where it is not shown the refusal cannot work, and
+	// the passphrase is what holds (TestBindNeedsThePassphrase).
+	if probe := w.viaTool(tool, "", "doctor", "--project", t.TempDir()); !strings.Contains(probe.stdout, "this command was started by Claude Code") {
+		if runtime.GOOS == "linux" {
+			t.Fatalf("a command started by a program named claude was not seen as such:\n%s", probe.stdout)
+		}
+		t.Skip("this system does not show who started a caller")
+	}
+
 	bind := []string{"bind", secret.Name, "--alias", "api", "--host", "api.example.com", "--path", "/v1", "--header", "Authorization"}
 	for _, c := range []struct {
 		what string

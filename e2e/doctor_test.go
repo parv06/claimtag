@@ -1,0 +1,183 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+type doctorReport struct {
+	Checks []struct {
+		Section, Level, What, Fix string
+	}
+	Failures, Warnings int
+}
+
+// find returns the level of the first check whose text holds every word.
+func (r doctorReport) find(words ...string) string {
+next:
+	for _, c := range r.Checks {
+		for _, w := range words {
+			if !strings.Contains(c.What, w) {
+				continue next
+			}
+		}
+		return c.Level
+	}
+	return ""
+}
+
+func (w *world) doctor(t *testing.T, project string) (doctorReport, result) {
+	t.Helper()
+	res := w.run("", "", "doctor", "--project", project, "--json")
+	var r doctorReport
+	if err := json.Unmarshal([]byte(res.stdout), &r); err != nil {
+		t.Fatalf("doctor's report is not JSON: %v\n%s%s", err, res.stdout, res.stderr)
+	}
+	return r, res
+}
+
+// 'claimtag doctor' is tried against a set-up that is taken apart and put
+// together again piece by piece: each fault has to show, with its fix, and
+// has to go away when the fix is applied.
+func TestDoctor(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses shell scripts as stand-ins for AI tools")
+	}
+	w := start(t)
+	w.setup()
+	secret := fx.Secrets[0]
+	proj := t.TempDir()
+	tools := t.TempDir() // stand-ins for AI tools go here
+	// Only this folder, the build and the system's own programs: which AI
+	// tools this machine has must not change the result.
+	w.searchPath = strings.Join([]string{tools, binDir, "/usr/bin", "/bin"}, string(os.PathListSeparator))
+	w.ok("", "", "lock")
+	w.ok("", fx.Passphrase, "unlock")
+
+	// A healthy set-up with no AI tool.
+	r, res := w.doctor(t, proj)
+	if res.code != 0 || r.Failures != 0 {
+		t.Fatalf("a healthy set-up: exit %d\n%s", res.code, res.stdout)
+	}
+	for _, want := range [][]string{
+		{"answers on"}, {"unlocked", "3 secret(s)"}, {"the broker listens"}, {"the vault file is yours alone"},
+		{"on PATH"}, {"the hook refuses a read of ~/.ssh"}, {"no secret found"},
+	} {
+		if r.find(want...) != "ok" {
+			t.Errorf("not reported as ok: %v\n%s", want, res.stdout)
+		}
+	}
+	if r.find("no AI tool was found") != "info" || r.find("no browser is connected") != "info" {
+		t.Errorf("AI tools or browsers:\n%s", res.stdout)
+	}
+	// The same for people: sections, a fix under what needs one, a count.
+	text := w.ok("", "", "doctor", "--project", proj).stdout
+	if !strings.Contains(text, "\nThe vault service\n") || !strings.Contains(text, "  ok    answers on") || !strings.Contains(text, "0 failure(s)") {
+		t.Errorf("the report for people:\n%s", text)
+	}
+
+	// Claude Code, in an old version, with nothing set up.
+	claude := filepath.Join(tools, "claude")
+	os.WriteFile(claude, []byte("#!/bin/sh\necho '2.1.200 (Claude Code)'\n"), 0o755)
+	r, res = w.doctor(t, proj)
+	if r.find("Claude Code", "plugin is not switched on") != "warn" || r.find("Claude Code", "deny rule(s)", "missing") != "warn" ||
+		r.find("Claude Code 2.1.200 is older than 2.1.295") != "warn" || res.code != 0 {
+		t.Errorf("Claude Code with nothing set up: exit %d\n%s", res.code, res.stdout)
+	}
+	// The fixes doctor names: the installer writes the rules, the plugin is
+	// switched on, the tool is updated.
+	w.ok("", "", "agents", "install", "claude-code", "--yes")
+	settings := filepath.Join(w.home, ".claude", "settings.json")
+	raw, _ := os.ReadFile(settings)
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("the installer's settings file: %v", err)
+	}
+	doc["enabledPlugins"] = map[string]any{"claimtag@claimtag": true}
+	raw, _ = json.Marshal(doc)
+	os.WriteFile(settings, raw, 0o600)
+	os.WriteFile(claude, []byte("#!/bin/sh\necho '2.1.358 (Claude Code)'\n"), 0o755)
+	r, res = w.doctor(t, proj)
+	if r.find("Claude Code", "switched on") != "ok" || r.find("Claude Code", "deny rules cover every protected path") != "ok" ||
+		r.find("Claude Code 2.1.358 stops the action") != "ok" || r.Warnings != 0 {
+		t.Errorf("Claude Code set up: \n%s", res.stdout)
+	}
+
+	// A tool that is set up per project.
+	os.Mkdir(filepath.Join(proj, ".cursor"), 0o700)
+	if r, res = w.doctor(t, proj); r.find("Grok Build", "no claimtag hooks in this project") != "warn" {
+		t.Errorf("a project tool with no hooks:\n%s", res.stdout)
+	}
+	w.ok("", "", "agents", "install", "grok-build", "--project", proj, "--yes")
+	if r, res = w.doctor(t, proj); r.find("Grok Build", "hooks are set up") != "ok" {
+		t.Errorf("a project tool with hooks:\n%s", res.stdout)
+	}
+
+	// An original in the project is a failure, and names the next command.
+	env := filepath.Join(proj, ".env")
+	os.WriteFile(env, []byte("KEY="+secret.Value+"\n"), 0o600)
+	r, res = w.doctor(t, proj)
+	if res.code == 0 || r.Failures != 1 || r.find("1 original(s)", "written in this project") != "fail" {
+		t.Errorf("an original in the project: exit %d\n%s", res.code, res.stdout)
+	}
+	assertNoOriginal(t, "doctor's report", []byte(res.stdout+res.stderr))
+	w.ok("", "", "mask-file", env)
+	if r, res = w.doctor(t, proj); res.code != 0 || r.find("no secret found") != "ok" {
+		t.Errorf("after masking: exit %d\n%s", res.code, res.stdout)
+	}
+
+	// A repository: the git hook is offered, then seen.
+	if _, err := exec.LookPath("git"); err == nil {
+		cmd := exec.Command("git", "-C", proj, "init", "-q")
+		cmd.Env = append(w.env(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git init: %s", out)
+		}
+		if r, res = w.doctor(t, proj); r.find("commits are not checked") != "info" {
+			t.Errorf("a repository with no hook:\n%s", res.stdout)
+		}
+		w.ok("", "", "precommit", "install", "--project", proj, "--yes")
+		if r, res = w.doctor(t, proj); r.find("commits are checked by a git hook") != "ok" {
+			t.Errorf("a repository with the hook:\n%s", res.stdout)
+		}
+	}
+
+	// A vault file that others can read.
+	vault := filepath.Join(w.home, "vault.json")
+	os.Chmod(vault, 0o644)
+	if r, res = w.doctor(t, proj); res.code == 0 || r.find("vault.json can be read by other users") != "fail" {
+		t.Errorf("an open vault file: exit %d\n%s", res.code, res.stdout)
+	}
+	os.Chmod(vault, 0o600)
+
+	// A locked vault is said, not failed.
+	w.ok("", "", "lock")
+	if r, res = w.doctor(t, proj); res.code != 0 || r.find("the vault is locked") != "info" {
+		t.Errorf("a locked vault: exit %d\n%s", res.code, res.stdout)
+	}
+
+	// The command is not on PATH: the hooks could not start it.
+	w.searchPath = strings.Join([]string{tools, "/usr/bin", "/bin"}, string(os.PathListSeparator))
+	if r, res = w.doctor(t, proj); res.code == 0 || r.find("'claimtag' is not on PATH") != "fail" {
+		t.Errorf("the command off PATH: exit %d\n%s", res.code, res.stdout)
+	}
+	w.searchPath = strings.Join([]string{tools, binDir, "/usr/bin", "/bin"}, string(os.PathListSeparator))
+
+	// No service at all.
+	cmd := exec.Command(filepath.Join(binDir, "claimtag"), "doctor", "--project", proj, "--json")
+	empty := t.TempDir()
+	cmd.Env = []string{"CLAIMTAG_HOME=" + empty, "HOME=" + empty, "PATH=" + w.searchPath}
+	out, err := cmd.Output()
+	var down doctorReport
+	if json.Unmarshal(out, &down) != nil || err == nil || down.find("no answer on") != "fail" {
+		t.Errorf("no service: %v\n%s", err, out)
+	}
+	w.assertClean()
+}

@@ -1,0 +1,483 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"claimtag/internal/daemon"
+	"claimtag/internal/hook"
+	"claimtag/internal/identity"
+	"claimtag/internal/ipc"
+	"claimtag/internal/nativehost"
+	"claimtag/internal/paths"
+)
+
+func init() {
+	register("doctor", "doctor [--project DIR] [--json]", "check the whole set-up and say how to fix what is wrong; changes nothing", cmdDoctor)
+}
+
+// A check is one thing doctor looked at.
+type check struct {
+	Section string `json:"section"`
+	// Level is "ok", "info" (worth knowing, nothing to do), "warn"
+	// (protection is weaker than it could be) or "fail" (something that is
+	// meant to protect you does not work).
+	Level  string `json:"level"`
+	What   string `json:"what"`
+	Fix    string `json:"fix,omitempty"`
+	Detail string `json:"detail,omitempty"`
+}
+
+type doctor struct {
+	checks  []check
+	section string
+	home    string
+	project string
+	lookup  func(string) (string, error) // exec.LookPath; tests replace it
+	run     func(name string, args ...string) string
+}
+
+func (d *doctor) add(level, what, fix string) {
+	d.checks = append(d.checks, check{Section: d.section, Level: level, What: what, Fix: fix})
+}
+
+// minClaudeCode is the first Claude Code that stops an action when a hook
+// fails ("onFailure": "block").
+var minClaudeCode = [3]int{2, 1, 295}
+
+var versionRE = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
+
+func olderThan(version string, min [3]int) (parsed, older bool) {
+	m := versionRE.FindStringSubmatch(version)
+	if m == nil {
+		return false, false
+	}
+	for i := 0; i < 3; i++ {
+		n, _ := strconv.Atoi(m[i+1])
+		if n != min[i] {
+			return true, n < min[i]
+		}
+	}
+	return true, false
+}
+
+// noVault answers the hook's questions with nothing: the self-test is about
+// protected paths, which the hook decides without the vault, and it must not
+// write to the audit log.
+type noVault struct{}
+
+func (noVault) Mask(text string) (string, []hook.Found, error) {
+	return text, nil, errors.New("self-test")
+}
+func (noVault) Summary() (int, string, error)  { return 0, "", errors.New("self-test") }
+func (noVault) Note(op, result, reason string) {}
+
+func (d *doctor) service() (st *ipc.Status) {
+	d.section = "The vault service"
+	sock := socketPath()
+	resp, err := ipc.Call(sock, &ipc.Request{Op: ipc.OpStatus})
+	if err != nil || !resp.OK || resp.Status == nil {
+		d.add("fail", "no answer on "+sock, "Start it with 'claimtagd', or let it start when you sign in with 'claimtag service install'.")
+		return nil
+	}
+	st = resp.Status
+	d.add("ok", "answers on "+sock+" (version "+st.Version+")", "")
+	if st.Version != daemon.Version {
+		d.add("warn", "the service is version "+st.Version+" and this command is "+daemon.Version, "Restart the service so that both are the same build.")
+	}
+	switch {
+	case !st.Initialized:
+		d.add("warn", "no vault yet", "Create it with 'claimtag init'.")
+	case st.Locked:
+		d.add("info", "the vault is locked: no original can leave it, and none can be recognised in what an AI tool reads until 'claimtag unlock'", "")
+	default:
+		bound, list := 0, 0
+		if l, err := ipc.Call(sock, &ipc.Request{Op: ipc.OpList}); err == nil && l.OK {
+			list = len(l.Secrets)
+			for _, s := range l.Secrets {
+				if s.Binding != nil {
+					bound++
+				}
+			}
+		}
+		d.add("ok", fmt.Sprintf("unlocked: %d secret(s), %d with a destination", list, bound), "")
+		if list > bound {
+			d.add("info", fmt.Sprintf("%d secret(s) have no destination, so no app can use them through the broker", list-bound), "Give one with 'claimtag bind NAME ...' when an app needs it.")
+		}
+	}
+	if st.LockFailures > 0 {
+		d.add("warn", fmt.Sprintf("%d block(s) of memory that hold secrets could not be locked, so they may be written to swap", st.LockFailures),
+			"Raise the limit on locked memory for the service (ulimit -l, or LimitMEMLOCK in its unit).")
+	}
+	if st.Dumpable {
+		d.add("warn", "the service's memory can be read by your other programs", "Start it as 'claimtagd' itself and not under a debugger; on Windows this cannot be closed.")
+	}
+	for _, w := range st.Warnings {
+		// The folder's rights are looked at again below, with the fix.
+		if socketPath() != paths.SystemSocket && strings.HasPrefix(w, "the vault's folder ") {
+			continue
+		}
+		d.add("warn", w, "")
+	}
+	if st.Broker != "" {
+		conn, err := net.DialTimeout("tcp", st.Broker, 2*time.Second)
+		if err != nil {
+			d.add("fail", "the broker at "+st.Broker+" does not accept connections", "Restart the service.")
+		} else {
+			conn.Close()
+			d.add("ok", "the broker listens on "+st.Broker, "")
+		}
+	} else {
+		d.add("info", "the broker is switched off (claimtagd --broker off)", "")
+	}
+	return st
+}
+
+func (d *doctor) files() {
+	d.section = "Files and folders"
+	p := paths.Resolve()
+	if socketPath() == paths.SystemSocket {
+		d.add("info", "the vault runs as the system service; its files belong to that service and are not checked here", "")
+		return
+	}
+	info, err := os.Stat(p.Vault)
+	switch {
+	case err != nil:
+		d.add("info", "no vault file at "+p.Vault, "")
+	case runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0:
+		d.add("fail", fmt.Sprintf("%s can be read by other users (mode %04o)", p.Vault, info.Mode().Perm()), "chmod 600 "+p.Vault)
+	default:
+		d.add("ok", "the vault file is yours alone: "+p.Vault, "")
+	}
+	if dir := filepath.Dir(p.Vault); err == nil {
+		if problem := paths.PrivateProblem(dir); problem != "" {
+			d.add("warn", "the vault's folder "+dir+" is not private: "+problem, "chmod 700 "+dir)
+		}
+	}
+}
+
+func (d *doctor) command() {
+	d.section = "The claimtag command"
+	self, _ := os.Executable()
+	if r, err := filepath.EvalSymlinks(self); err == nil {
+		self = r
+	}
+	onPath, err := d.lookup("claimtag")
+	switch {
+	case err != nil:
+		d.add("fail", "'claimtag' is not on PATH. Every hook and the MCP server start it by that name",
+			"Put "+filepath.Dir(self)+" on PATH, or install the package. Until then Claude Code stops every prompt and tool call, and the other tools run with no guard.")
+	default:
+		if r, err := filepath.EvalSymlinks(onPath); err == nil {
+			onPath = r
+		}
+		if onPath != self && self != "" {
+			d.add("warn", "the hooks will run "+onPath+", which is not this program ("+self+")", "Make sure both are the same version: 'claimtag version'.")
+		} else {
+			d.add("ok", "on PATH: "+onPath, "")
+		}
+	}
+	if by := identity.AITool(identity.Self()); by != "" {
+		d.add("info", "this command was started by "+by+". The vault refuses bind, reveal and remove from here, and 'claimtag unprotect' refuses to run: use a terminal of your own for those", "")
+	}
+}
+
+// hookSelfTest asks the hook, in this process, whether Claude Code may read
+// a protected file. It opens nothing and writes nothing.
+func (d *doctor) hookSelfTest() {
+	p := policy()
+	target := filepath.Join(d.home, ".ssh", "id_ed25519")
+	event, _ := json.Marshal(map[string]any{
+		"hook_event_name": "PreToolUse", "tool_name": "Read",
+		"tool_input": map[string]any{"file_path": target}, "cwd": d.project,
+	})
+	out := hook.Run("claude-code", event, hook.Hint{Getenv: os.Getenv, Cwd: d.project}, noVault{}, p)
+	if strings.Contains(string(out.Stdout), `"deny"`) {
+		d.add("ok", fmt.Sprintf("the hook refuses a read of ~/.ssh (self-test); %d path(s) are protected", len(p.Protected)), "")
+		return
+	}
+	d.add("fail", "the hook did not refuse a read of ~/.ssh in the self-test", "This is a bug in claimtag: please report it with the output of 'claimtag doctor --json'.")
+}
+
+func (d *doctor) readJSON(path string) map[string]any {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var doc map[string]any
+	if json.Unmarshal(raw, &doc) != nil {
+		return nil
+	}
+	return doc
+}
+
+func fileHas(path, text string) bool {
+	raw, err := os.ReadFile(path)
+	return err == nil && strings.Contains(string(raw), text)
+}
+
+func (d *doctor) exists(parts ...string) bool {
+	_, err := os.Stat(filepath.Join(parts...))
+	return err == nil
+}
+
+func (d *doctor) onPath(names ...string) bool {
+	for _, n := range names {
+		if _, err := d.lookup(n); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *doctor) agents() {
+	d.section = "AI tools"
+	d.hookSelfTest()
+	found := 0
+
+	// Claude Code: a plugin, plus permission rules in a settings file.
+	if d.onPath("claude") || d.exists(d.home, ".claude") {
+		found++
+		settings := d.readJSON(filepath.Join(d.home, ".claude", "settings.json"))
+		enabled := false
+		if plugins, ok := settings["enabledPlugins"].(map[string]any); ok {
+			for name, on := range plugins {
+				if strings.HasPrefix(name, "claimtag@") && on == true {
+					enabled = true
+				}
+			}
+		}
+		for _, f := range []string{filepath.Join(d.home, ".claude", "settings.json"), filepath.Join(d.project, ".claude", "settings.json"), filepath.Join(d.project, ".claude", "settings.local.json")} {
+			if fileHas(f, "claimtag hook") || fileHas(f, `"claimtag"`) && fileHas(f, `"hook"`) {
+				enabled = true
+			}
+		}
+		if enabled {
+			d.add("ok", "Claude Code: the claimtag plugin or its hooks are switched on", "")
+		} else {
+			d.add("warn", "Claude Code: the claimtag plugin is not switched on in your settings (a plugin loaded with --plugin-dir cannot be seen from here)",
+				"Run 'claimtag agents install claude-code' for the steps.")
+		}
+		have := map[string]bool{}
+		if perms, ok := settings["permissions"].(map[string]any); ok {
+			if deny, ok := perms["deny"].([]any); ok {
+				for _, r := range deny {
+					if s, ok := r.(string); ok {
+						have[s] = true
+					}
+				}
+			}
+		}
+		missing := 0
+		for _, r := range claudeDenyRules(policy()) {
+			if !have[r] {
+				missing++
+			}
+		}
+		if missing > 0 {
+			d.add("warn", fmt.Sprintf("Claude Code: %d deny rule(s) for protected paths are missing from ~/.claude/settings.json. They stop reads the hook never sees, such as a file the editor adds as context", missing),
+				"Run 'claimtag agents install claude-code' and answer yes.")
+		} else {
+			d.add("ok", "Claude Code: deny rules cover every protected path", "")
+		}
+		if d.onPath("claude") {
+			v := d.run("claude", "--version")
+			if parsed, older := olderThan(v, minClaudeCode); parsed && older {
+				d.add("warn", "Claude Code "+versionRE.FindString(v)+" is older than 2.1.295: when a hook fails it carries on with the action",
+					"Update Claude Code.")
+			} else if parsed {
+				d.add("ok", "Claude Code "+versionRE.FindString(v)+" stops the action when a hook fails", "")
+			}
+		}
+	}
+
+	// Codex: a plugin. Where Codex records it is not written on its pages,
+	// so the files it is known to read are searched for the hook command.
+	if d.onPath("codex") || d.exists(d.home, ".codex") {
+		found++
+		on := false
+		for _, f := range []string{"hooks.json", "config.toml"} {
+			on = on || fileHas(filepath.Join(d.home, ".codex", f), "claimtag hook")
+		}
+		on = on || fileHas(filepath.Join(d.project, ".codex", "hooks.json"), "claimtag hook")
+		if on {
+			d.add("ok", "Codex: the claimtag hooks are set up", "")
+		} else {
+			d.add("info", "Codex: no claimtag hook found in ~/.codex (an installed plugin cannot be seen from here)", "Run 'claimtag agents install codex' for the steps.")
+		}
+		d.add("info", "Codex carries on when a hook fails or runs out of time; it has no setting for that", "")
+	}
+
+	// The tools that are set up per project, with one file each.
+	for _, t := range []struct {
+		name, title, file string
+		programs          []string
+		folders           []string
+		onFailure         string
+	}{
+		{"copilot", "GitHub Copilot", ".github/hooks/claimtag.json", []string{"copilot"}, []string{".github/hooks"}, "refuses the tool call when the hook cannot start, and carries on when it runs out of time"},
+		{"grok-build", "Grok Build", ".cursor/hooks.json", []string{"cursor", "cursor-agent", "grok"}, []string{".cursor"}, "carries on when a hook fails"},
+		{"gemini-cli", "Gemini CLI", ".gemini/settings.json", []string{"gemini"}, []string{".gemini"}, "carries on when a hook fails"},
+		{"windsurf", "Windsurf", ".devin/hooks.v1.json", []string{"windsurf"}, []string{".devin", ".windsurf"}, "carries on when a hook fails"},
+		{"kiro", "Kiro", ".kiro/hooks/claimtag.json", []string{"kiro", "kiro-cli"}, []string{".kiro"}, "refuses the tool call when the hook cannot start"},
+	} {
+		here := d.onPath(t.programs...)
+		for _, f := range t.folders {
+			here = here || d.exists(d.project, filepath.FromSlash(f))
+		}
+		if !here {
+			continue
+		}
+		found++
+		if fileHas(filepath.Join(d.project, filepath.FromSlash(t.file)), "claimtag hook") {
+			d.add("ok", t.title+": hooks are set up in this project ("+t.file+"). "+t.title+" "+t.onFailure, "")
+		} else {
+			d.add("warn", t.title+": no claimtag hooks in this project ("+t.file+")", "Run 'claimtag agents install "+t.name+"' in the project.")
+		}
+	}
+	if found == 0 {
+		d.add("info", "no AI tool was found on PATH, in your home folder or in this project", "'claimtag agents' lists the tools that can be set up.")
+	}
+}
+
+func (d *doctor) projectChecks() {
+	d.section = "This project (" + d.project + ")"
+	// The files that most often hold a secret: what lies at the top of the
+	// project, and what AI tools write. A full walk is 'claimtag scan --project'.
+	s := newScanner()
+	entries, _ := os.ReadDir(d.project)
+	for _, e := range entries {
+		if e.Type().IsRegular() {
+			s.file(filepath.Join(d.project, e.Name()), e.Name(), aiToolFiles[e.Name()])
+		}
+	}
+	for rel, tool := range aiToolFiles {
+		if strings.Contains(rel, "/") && d.exists(d.project, filepath.FromSlash(rel)) {
+			s.file(filepath.Join(d.project, filepath.FromSlash(rel)), rel, tool)
+		}
+	}
+	originals, others := s.count("original"), len(s.findings)-s.count("original")
+	switch {
+	case originals > 0:
+		d.add("fail", fmt.Sprintf("%d original(s) of secrets the vault knows are written in this project's top-level and AI-tool files", originals),
+			"Run 'claimtag scan --project' to see where, then 'claimtag mask-file FILE'.")
+	case others > 0:
+		d.add("warn", fmt.Sprintf("%d string(s) that look like secrets the vault does not know, in this project's top-level and AI-tool files", others),
+			"Run 'claimtag scan --project' to see where. Store real ones with 'claimtag import FILE' or 'claimtag add NAME'.")
+	default:
+		d.add("ok", fmt.Sprintf("no secret found in %d top-level and AI-tool file(s)", s.files), "'claimtag scan --project' checks every file.")
+	}
+	if note := s.vaultNote(); note != "" {
+		d.add("info", note, "")
+	}
+	if file, err := hookFile(d.project); err == nil {
+		if fileHas(file, hookBegin) {
+			d.add("ok", "commits are checked by a git hook", "")
+		} else {
+			d.add("info", "commits are not checked for secrets", "Run 'claimtag precommit install' in this repository.")
+		}
+	}
+}
+
+func (d *doctor) browser() {
+	d.section = "Browsers"
+	any := false
+	for _, b := range []string{"chrome", "edge", "firefox"} {
+		dir, ok := nativeMessagingDir(runtime.GOOS, b, d.home, os.Getenv)
+		if !ok || !d.exists(dir, nativehost.HostName+".json") {
+			continue
+		}
+		any = true
+		d.add("ok", b+": the extension can reach the vault", "")
+	}
+	if !any {
+		d.add("info", "no browser is connected to the vault, so nothing is masked when you paste into an AI chat site", "Install the extension, then run 'claimtag browser install' (see docs/INSTALL.md).")
+	}
+}
+
+func (d *doctor) system() {
+	if runtime.GOOS != "linux" {
+		return
+	}
+	d.section = "This machine"
+	if raw, err := os.ReadFile("/proc/sys/kernel/yama/ptrace_scope"); err == nil {
+		if strings.TrimSpace(string(raw)) == "0" {
+			d.add("warn", "any program of yours can read the memory of another (kernel.yama.ptrace_scope is 0)", "Set it to 1, as Ubuntu does by default: sudo sysctl kernel.yama.ptrace_scope=1")
+		} else {
+			d.add("ok", "your programs cannot read each other's memory (kernel.yama.ptrace_scope is "+strings.TrimSpace(string(raw))+")", "")
+		}
+	}
+	if raw, err := os.ReadFile("/proc/sys/kernel/osrelease"); err == nil {
+		if parsed, older := olderThan(string(raw), [3]int{6, 5, 0}); parsed && older {
+			d.add("warn", "Linux "+strings.TrimSpace(string(raw))+" is older than 6.5: the vault cannot pin a caller's program to the caller", "Use a newer kernel.")
+		}
+	}
+}
+
+func cmdDoctor(args []string) error {
+	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
+	project := fs.String("project", ".", "the project to look at")
+	asJSON := fs.Bool("json", false, "print JSON")
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	home, _ := os.UserHomeDir()
+	dir, err := filepath.Abs(*project)
+	if err != nil {
+		return err
+	}
+	d := &doctor{home: home, project: dir, lookup: exec.LookPath, run: func(name string, args ...string) string {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		out, _ := exec.CommandContext(ctx, name, args...).Output()
+		return string(out)
+	}}
+	d.service()
+	d.files()
+	d.command()
+	d.agents()
+	d.projectChecks()
+	d.browser()
+	d.system()
+
+	count := map[string]int{}
+	for _, c := range d.checks {
+		count[c.Level]++
+	}
+	if *asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(map[string]any{"checks": d.checks, "failures": count["fail"], "warnings": count["warn"]}); err != nil {
+			return err
+		}
+	} else {
+		section := ""
+		for _, c := range d.checks {
+			if c.Section != section {
+				section = c.Section
+				fmt.Println("\n" + section)
+			}
+			fmt.Printf("  %-5s %s\n", c.Level, c.What)
+			if c.Fix != "" {
+				fmt.Println("        -> " + c.Fix)
+			}
+		}
+		fmt.Printf("\n%d failure(s), %d warning(s).\n", count["fail"], count["warn"])
+	}
+	if count["fail"] > 0 {
+		return errors.New("doctor found something that does not work")
+	}
+	return nil
+}
