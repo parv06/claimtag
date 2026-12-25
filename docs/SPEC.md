@@ -1,0 +1,220 @@
+# claimtag specification
+
+Status: version 0.1. This describes what is built. Where the code and this text disagree, that is a bug in one of them; the limits are in `THREAT-MODEL.md`.
+
+## 1. Purpose
+
+Project files hold masks. Originals live in one local vault and leave it only inside an HTTPS request to a destination the owner bound them to, or through an explicit `reveal`. Limits are in `THREAT-MODEL.md`.
+
+## 2. Parts and what each may hold
+
+| Part | Program | Holds originals? | State |
+| --- | --- | --- | --- |
+| Vault service, with the broker and the matcher inside it | `claimtagd` | Yes, the only process that does | Built |
+| Command line | `claimtag` | Only in transit: `add` (from prompt to socket) and `reveal` (from socket to terminal) | Built |
+| Agent adapter | `claimtag hook --agent <name>` | No. It sends text to the vault and gets masked text back | Built |
+| MCP server | `claimtag mcp` | No | Built |
+| Browser helper | `claimtag-host` | No. It relays text between the extension and the vault | Built |
+| Browser extension | `extension/` | No. Without the vault it knows only format rules | Built |
+| Editor plugins | `editors/` | No | Built |
+
+Rule for every part: a message type that carries an original toward a client exists exactly once (`reveal`). Everything else returns masks, names, ids or status.
+
+## 3. Data model
+
+A **secret record**:
+
+| Field | Meaning | Secret? |
+| --- | --- | --- |
+| `id` | Random 128-bit identifier, used in the audit log | No |
+| `name` | The owner's label, for example `STRIPE_KEY` | No |
+| `mask` | `ctag_` form, see section 4 | No |
+| `shape_mask` | Optional same-shape form | No |
+| `value` | The original | **Yes**, encrypted at rest |
+| `binding` | Optional, see below | No |
+| `created`, `updated` | Timestamps | No |
+
+A **binding** says where the broker may send the original:
+
+| Field | Example | Rule |
+| --- | --- | --- |
+| `alias` | `stripe` | First path segment of the broker URL. Lower-case letters, digits, `-` |
+| `scheme` | `https` | `https` only, except `http` to a loopback address for tests |
+| `host` | `api.stripe.com` | Exact match, with optional port. No wildcard in version 1 |
+| `methods` | `GET, POST` | Exact list |
+| `path_prefix` | `/v1/` | Compared after path cleaning, on a segment boundary |
+| `header` | `Authorization` | The header in which the mask arrives and the original leaves |
+| `header_scheme` | `Bearer` | Optional prefix inside the header value |
+
+A secret without a binding is never sent anywhere by the broker.
+
+## 4. Masks
+
+- **Standard mask.** `ctag_` followed by 26 characters of lower-case base32 without padding, which is 130 random bits from the system generator **(proposal: the alphabet)**. It holds no name and nothing derived from the secret. Regular expression: `ctag_[a-z2-7]{26}`.
+- **Same-shape mask.** Optional, per secret. Same length as the original, and each position drawn at random from the same character class (upper, lower, digit, or the same punctuation character). Nothing but length and classes is taken from the original. Whether a provider prefix such as `sk_test_` may be kept is an open question, because it is derived from the secret.
+- A same-shape mask has no `ctag_` prefix, so tools recognise it only by exact lookup in the vault.
+- Masks are unique in a vault. A collision at generation is drawn again.
+- A same-shape mask is refused when the original has fewer than 128 bits of room in its shape, since it could then be guessed.
+
+## 5. Vault file and cryptography
+
+One file. Summary here; the exact construction is in `docs/CRYPTO.md`.
+
+- A random 256-bit **data key** encrypts each record separately with an authenticated cipher **(proposal: AES-256-GCM, random 96-bit nonce per write)**. The associated data binds the record to its `id`, the vault's identifier and the format version, so records cannot be swapped between positions or vaults.
+- The data key is wrapped by `keyseal`. The only backend in version 1 derives a wrapping key from the passphrase with Argon2id (parameters from RFC 9106, stored in the header) and wraps with the same authenticated cipher.
+- Non-secret fields are kept in clear but authenticated, so `list` and `status` data cannot be changed without detection.
+- Writes are atomic: write a new file, sync, rename. No backup copy is kept.
+- File mode `0600`, folder mode `0700`.
+
+`keyseal` interface (sketch):
+
+    type Sealer interface {
+        Seal(dataKey []byte) (wrapped []byte, err error)
+        Unseal(wrapped []byte) (dataKey []byte, err error)
+        Kind() string   // "passphrase-argon2id"; later "tpm2"
+    }
+
+In the daemon: the process is marked non-dumpable, core dumps are disabled and key memory is locked. The data key is dropped after an idle time (lock), after which the passphrase is needed again.
+
+## 6. Local protocol
+
+- Unix stream socket at `$XDG_RUNTIME_DIR/claimtag/claimtagd.sock` in development, mode `0600` inside a `0700` folder.
+- Framing: a 4-byte length, then one JSON object. A size limit applies to every message. Written out in `docs/PROTOCOL.md`.
+- **Identity.** For every connection the daemon reads the kernel's peer credentials (`SO_PEERCRED`) and a process handle (`SO_PEERPIDFD`), then resolves the program file from `/proc` and confirms through the handle that the process is still the same one. Nothing the caller says about itself is used. A self-reported label, such as the AI tool's name from a hook, is stored in a separate log field marked as claimed.
+
+| Operation | Returns | Needs |
+| --- | --- | --- |
+| `status` | Locked or unlocked, counts, broker address | Nothing |
+| `unlock` / `lock` | Result | Passphrase for `unlock` |
+| `add` | `id`, mask | Unlocked |
+| `list` | Names, masks, bindings | Nothing secret; works while locked from the clear fields |
+| `remove`, `bind` | Result | Unlocked |
+| `mask-text` | The text with known originals replaced by masks, and the count | Unlocked |
+| `lookup-mask` | Name and binding for a mask | Nothing secret |
+| `reveal` | The original | The passphrase again, in the same request. Always logged |
+| `log` | Audit entries | Nothing secret |
+
+Known weakness, stated on purpose: `mask-text` tells a caller whether a string is a known secret. That confirms a guess but does not produce a secret.
+
+## 7. Command line
+
+| Command | What it does |
+| --- | --- |
+| `claimtag init` | Creates the vault and sets the passphrase |
+| `claimtag add <name>` | Reads the value from a hidden prompt or standard input, never from an argument. Prints the mask |
+| `claimtag list` | Names, masks, bindings. Never values |
+| `claimtag remove <name>` | Deletes a record |
+| `claimtag mask-file <path>` | Replaces known originals in the file with masks, in place and atomically. No backup that contains an original |
+| `claimtag reveal <name>` | Asks for the passphrase again, prints the original to the terminal only, and logs it. Refuses when standard output is not a terminal unless a flag says otherwise |
+| `claimtag run -- <cmd>` | Starts a command with the broker's addresses in its environment. Addresses are not secrets |
+| `claimtag log` | Shows the audit log |
+| `claimtag status` | Vault and broker state |
+| `claimtag agents install <tool>` | Proposes the plugin or hook setup for an AI tool and shows every change before writing |
+| `claimtag ignore sync` | Writes the ignore files that AI tools read, after showing the change |
+| `claimtag hook --agent <name>` | Agent adapter, section 11 |
+| `claimtag mcp` | MCP server, section 12 |
+
+Passphrases are read from the controlling terminal, not from standard input, so that a pipe cannot supply one by accident.
+
+## 8. Matcher
+
+- Input: a stream of bytes. Output: the same stream with every known original replaced by its mask, and a list of what was replaced (ids and offsets, never values).
+- Exact match of each known secret, in these forms: raw; base64 standard and URL-safe, at all three byte alignments, with and without padding, wrapped over lines; hex in both cases, with common separators; URL-encoding; JSON string escapes.
+- Streaming: a match that crosses a chunk boundary is still found. Memory use is bounded by the longest encoded form.
+- An encoded match is replaced by the mask in clear, not by an encoded mask, so the reader can see that something was masked.
+- No minimum length for encoded forms: matching is exact in every form, so a short secret gives no more false alarms encoded than plain. See `docs/PERFORMANCE.md`.
+- Also decoded: base32, HTML character references, `\\x` and `\\u` escapes, gzip and zlib inside another encoding, UTF-16, up to three layers deep.
+- Originals are held for matching in locked memory outside the Go heap. The reasons are in `docs/PERFORMANCE.md`.
+- **Format rules** for unknown secrets live as data in `rules/`, shared by Go and the extension. They only warn.
+
+## 9. Broker
+
+Runs inside `claimtagd`, on `127.0.0.1` at a port chosen at start.
+
+Request: `http://127.0.0.1:<port>/<alias>/<rest>` with the mask in the bound header.
+
+Checks, in order. Any failure is a refusal with a short reason, and is logged:
+
+1. The `Host` header is exactly the broker's own address.
+2. There is no `Origin` header.
+3. The alias exists.
+4. The bound header holds a mask that belongs to that alias's secret.
+5. The method is in the binding's list.
+6. The cleaned path starts with the binding's prefix.
+
+Then the broker builds the outgoing request to `scheme://host/<rest>`, puts the original in the header, opens the TLS connection itself with the system's certificate store and normal checks, and streams the answer back.
+
+- Redirects are not followed to another host. A redirect answer is passed back to the caller as it is, without the original.
+- If the answer contains the original, in headers or body, it is replaced by the mask through the matcher.
+- Hop-by-hop headers are dropped. The caller cannot set the outgoing `Host`.
+- The upstream address is resolved by the broker. A binding to a public host that resolves to a loopback or private address is refused unless the binding says so.
+
+## 10. Audit log
+
+JSON lines, append-only, mode `0600`. One entry per request to the vault, the broker or the hook.
+
+| Field | Source | Trust |
+| --- | --- | --- |
+| `time`, `op`, `result`, `reason` | Daemon | Certain |
+| `caller.pid`, `caller.uid`, `caller.exe` | Kernel | Certain |
+| `caller.parents` | `/proc` walk at request time | Best effort |
+| `caller.agent` | Hook adapter | Claimed |
+| `secret_id` | Vault | Certain |
+| `received` | One of `mask`, `original`, `nothing`, `masked-text`, `upstream-response` | Certain |
+| `dest` | Broker: host, method, path prefix matched. The full path and query are not stored, because they may hold data | Certain |
+
+Never a value, never a passphrase, never request or response bodies.
+
+## 11. Agent adapter
+
+`claimtag hook --agent <name>` reads one hook event as JSON on standard input and answers in that tool's own format. One internal event model, one small translation per tool.
+
+| Moment | Action |
+| --- | --- |
+| Before a tool call | Deny a read, or a shell command, that would open a path on the protected list. Default list: `~/.aws`, `~/.ssh`, `~/.config/gcloud`, plus registered paths. Shell commands are best effort |
+| Prompt submitted | If it holds a known secret, block it and name the mask to use |
+| After a tool call | Where the tool allows it, replace known secrets in the output with masks |
+| Session start | Add a short note: `ctag_` strings are masks, originals are not available, APIs are called through the broker |
+
+If the vault is locked or not running, the hook still enforces the protected list, says once that masking is off, and never fails in a way that stops the AI tool from working. Exact formats come from each tool's official page at M5 and M7, and limits are written in `docs/INTEGRATIONS.md`.
+
+## 12. MCP server
+
+`claimtag mcp`, over standard input and output. Tools: list secrets (names, masks, bindings), explain how to call a bound API through the broker, show status. No tool returns an original, and none changes the vault.
+
+## 13. Browser extension
+
+Chrome, Manifest V3, built with WXT.
+
+- Host access at install: a short list of AI chat sites, kept in one file. "Protect every site" asks for the wider optional permission.
+- On paste, typing and file drop into an editable field (`textarea`, `input`, `contenteditable`):
+  - without the vault, it applies the format rules and offers to mask;
+  - with the vault, it sends the text to `claimtag-host` over native messaging and inserts the masked text.
+- Popup: on or off for the current site, the last items masked (masks only), the vault's status.
+- Sites on the allow list are left alone.
+- No remote code, no analytics, no network request of its own.
+
+## 14. Editor plugins
+
+VS Code (TypeScript), then JetBrains (Kotlin, platform module only). Both: mark masks with a hover that names the secret and its binding; warn when a known original is in an open file and offer "Replace with mask"; show the vault's status; run `claimtag ignore sync`. They talk to `claimtagd` over its socket and store no secret.
+
+## 15. Invariants
+
+Each of these has a test. A release fails if one breaks.
+
+1. No original in any environment variable, argument, log line, error message, test output or audit entry.
+2. The vault file contains no original in clear, in any ordinary encoding.
+3. A masked file contains no original, and no backup of it exists.
+4. The daemon's record of a caller comes from the kernel, whatever the caller sends.
+5. The broker sends an original only to the bound host, method and path prefix, over verified TLS.
+6. Only `reveal` returns an original to a client, only with the passphrase, and always with a log entry.
+7. Masks carry at least 128 random bits and nothing derived from the secret.
+8. No code path makes a network connection except the broker's upstream call.
+
+## 16. Packaged install
+
+The Debian package runs `claimtagd` as the system user `claimtag`, started by systemd, with its socket at `/run/claimtag/claimtagd.sock` and its vault and log in `/var/lib/claimtag`. The service answers one owner, named in the root-owned file `/etc/claimtag/owner`; every other user is refused and logged. The caller's user id comes from the kernel. A client uses the user's own service if one is running, otherwise the packaged one. Details are in `INSTALL.md`.
+
+## 17. Out of scope for version 1
+
+Windows, macOS, a PostgreSQL broker, the TPM backend, a clipboard helper, a GNOME Shell extension, a file-open watcher, publishing to any store, anything paid, a desktop app.
