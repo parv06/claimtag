@@ -1,0 +1,90 @@
+#!/bin/sh
+# Runs as root INSIDE a throwaway container. Installs the package, uses the
+# vault as its owner, checks that everyone else is refused, then removes and
+# purges it. Every value here is fake. Started by packaging/test-deb.sh.
+fails=0
+ok()   { echo "ok    $1"; }
+bad()  { echo "FAIL  $1"; fails=$((fails+1)); }
+check(){ desc=$1; shift; if "$@" >/dev/null 2>&1; then ok "$desc"; else bad "$desc"; fi; }
+deny() { desc=$1; shift; if "$@" >/dev/null 2>&1; then bad "$desc"; else ok "$desc"; fi; }
+as()   { u=$1; shift; runuser -u "$u" -- sh -c "$*"; }
+
+FAKE='sk_''test_FAKEdebpackagetest0000000000000000'
+umask 077
+mkdir -p /t && chmod 755 /t
+printf '%s\n' 'FAKE-deb-test-passphrase-not-real' > /t/pass
+printf '%s' "$FAKE" > /t/value
+useradd -m dev; useradd -m other
+chown dev /t/pass /t/value
+
+start_service() {
+    # What the unit's RuntimeDirectory= and StateDirectory= lines do.
+    install -d -o claimtag -g claimtag -m 0755 /run/claimtag
+    install -d -o claimtag -g claimtag -m 0700 /var/lib/claimtag
+    runuser -u claimtag -- sh -c 'umask 077; exec /usr/bin/claimtagd --socket /run/claimtag/claimtagd.sock --vault /var/lib/claimtag/vault.json --audit /var/lib/claimtag/audit.jsonl --owner-file /etc/claimtag/owner' >/t/daemon.log 2>&1 &
+    i=0; while [ ! -S /run/claimtag/claimtagd.sock ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+}
+stop_service() { pkill -u claimtag claimtagd; sleep 0.5; rm -f /run/claimtag/claimtagd.sock; }
+
+echo "== install"
+SUDO_USER=dev dpkg -i /pkg/claimtag.deb > /t/install.log 2>&1 && ok "dpkg -i" || { bad "dpkg -i"; cat /t/install.log; }
+grep claimtag: /t/install.log
+check "system user claimtag exists" getent passwd claimtag
+check "its shell is nologin" sh -c 'getent passwd claimtag | grep -q nologin'
+check "owner file names dev" grep -qx dev /etc/claimtag/owner
+check "owner file is root 0644" sh -c '[ "$(stat -c "%U %a" /etc/claimtag/owner)" = "root 644" ]'
+check "three programs installed" sh -c 'command -v claimtag && command -v claimtagd && command -v claimtag-host'
+check "unit file installed" test -f /usr/lib/systemd/system/claimtagd.service
+deny  "claimtagd refuses to run as root" /usr/bin/claimtagd --socket /t/root.sock --vault /t/v.json --audit /t/a.jsonl --owner-file /etc/claimtag/owner
+
+echo "== service, used by the owner"
+start_service
+check "socket appears" test -S /run/claimtag/claimtagd.sock
+check "daemon runs as claimtag" pgrep -u claimtag claimtagd
+check "owner: status" as dev claimtag status
+check "owner: init" as dev 'claimtag init --passphrase-fd 3 3</t/pass'
+check "owner: add a secret from standard input" as dev 'claimtag add DEB_TEST_KEY </t/value'
+out=$(as dev 'claimtag filter </t/value')
+case "$out" in *ctag_*) ok "owner: filter returns a mask";; *) bad "owner: filter returns a mask";; esac
+case "$out" in *"$FAKE"*) bad "filter output is free of the original";; *) ok "filter output is free of the original";; esac
+check "owner: list shows the name" sh -c "runuser -u dev -- claimtag list | grep -q DEB_TEST_KEY"
+deny  "list never shows the value" sh -c "runuser -u dev -- claimtag list | grep -qF '$FAKE'"
+
+echo "== everyone else"
+deny  "other user: list refused" as other claimtag list
+deny  "other user: filter refused" as other 'claimtag filter </t/value 2>/dev/null | grep -q ctag_'
+deny  "root: list refused" claimtag list
+deny  "owner cannot read the vault folder" as dev 'ls /var/lib/claimtag'
+check "vault file is claimtag 0600" sh -c '[ "$(stat -c "%U %a" /var/lib/claimtag/vault.json)" = "claimtag 600" ]'
+check "refusals are in the log" sh -c "runuser -u dev -- claimtag log -n 50 | grep -qi 'refus\|denied\|not the owner'"
+deny  "the original is nowhere in the vault folder" grep -rqF "$FAKE" /var/lib/claimtag
+deny  "the original is not in the daemon's output" grep -qF "$FAKE" /t/daemon.log
+
+echo "== remove keeps the vault"
+stop_service
+dpkg -r claimtag >/t/remove.log 2>&1 && ok "dpkg -r" || { bad "dpkg -r"; cat /t/remove.log; }
+deny  "programs are gone" sh -c 'command -v claimtag || command -v claimtagd'
+check "vault is kept" test -f /var/lib/claimtag/vault.json
+check "owner setting is kept" grep -qx dev /etc/claimtag/owner
+
+echo "== install again finds the secret"
+dpkg -i /pkg/claimtag.deb >/t/install2.log 2>&1 && ok "dpkg -i (second time)" || { bad "dpkg -i (second time)"; cat /t/install2.log; }
+check "owner file still names dev, once" sh -c '[ "$(grep -cx dev /etc/claimtag/owner)" = 1 ]'
+start_service
+check "owner: unlock" as dev 'claimtag unlock --passphrase-fd 3 3</t/pass'
+check "the secret is still there" sh -c "runuser -u dev -- claimtag list | grep -q DEB_TEST_KEY"
+out=$(as dev 'claimtag filter </t/value')
+case "$out" in *ctag_*) ok "and still masks";; *) bad "and still masks";; esac
+
+echo "== purge removes everything"
+stop_service
+dpkg -P claimtag >/t/purge.log 2>&1 && ok "dpkg -P" || { bad "dpkg -P"; cat /t/purge.log; }
+deny  "vault folder is gone" test -e /var/lib/claimtag
+deny  "settings folder is gone" test -e /etc/claimtag
+deny  "system user is gone" getent passwd claimtag
+deny  "system group is gone" getent group claimtag
+deny  "no file of the package is left" sh -c 'ls /usr/bin/claimtag* /usr/share/claimtag /usr/share/doc/claimtag /usr/lib/systemd/system/claimtagd.service'
+
+echo "== $fails failed"
+[ "$fails" = 0 ] || { echo "--- daemon output"; cat /t/daemon.log; }
+exit $fails
