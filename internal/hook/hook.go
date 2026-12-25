@@ -265,6 +265,47 @@ func (p Policy) commandTouches(command, cwd string) string {
 	return ""
 }
 
+// mentionTouches returns the protected entry that a prompt names with "@", or "".
+//
+// Several AI tools put a file named as @path into the conversation by
+// themselves, with no tool call that a hook could check. Claude Code's hooks
+// page says so in as many words. The prompt is the one place to stop it.
+func (p Policy) mentionTouches(prompt, cwd string) string {
+	for i := 0; i < len(prompt); i++ {
+		if prompt[i] != '@' {
+			continue
+		}
+		// "@" starts a mention at the start of the text or after a space or
+		// an opening mark; "name@host" is not one.
+		if i > 0 && !strings.ContainsRune(" \t\r\n([{<\"'`,;:", rune(prompt[i-1])) {
+			continue
+		}
+		rest := prompt[i+1:]
+		var path string
+		if strings.HasPrefix(rest, "\"") {
+			end := strings.IndexByte(rest[1:], '"')
+			if end < 0 {
+				continue
+			}
+			path = rest[1 : 1+end]
+		} else {
+			end := strings.IndexAny(rest, " \t\r\n")
+			if end < 0 {
+				end = len(rest)
+			}
+			// What follows a path in a sentence is not part of it.
+			path = strings.TrimRight(rest[:end], ".,;:!?)]}>\"'`")
+		}
+		if path == "" {
+			continue
+		}
+		if prot := p.protects(p.expand(path, cwd)); prot != "" {
+			return prot
+		}
+	}
+	return ""
+}
+
 func isNameByte(c byte) bool {
 	return c == '_' || c == '-' || c == '.' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
@@ -306,6 +347,11 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 		return Decision{Context: note}
 
 	case Prompt:
+		// This check needs no vault, so it also holds while the vault is down.
+		if prot := p.mentionTouches(ev.Prompt, ev.Cwd); prot != "" {
+			v.Note("block-prompt", "refused", "the prompt named "+p.show(prot)+" with @")
+			return Decision{Deny: true, Reason: fmt.Sprintf("claimtag stopped this prompt: it names %s with @, and that would put the file's content into the conversation with no further check. %s is on the protected list. Nothing was sent. Take the @ reference out and send the prompt again.", p.show(prot), p.show(prot))}
+		}
 		_, found, err := v.Mask(ev.Prompt)
 		if err != nil || len(found) == 0 {
 			return Decision{}

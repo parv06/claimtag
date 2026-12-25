@@ -128,6 +128,14 @@ var table = []struct {
 	// ---- Claude Code: prompt, tool output, session start
 	{"ordinary prompt", "claude-code", `{"hook_event_name":"UserPromptSubmit","cwd":"@PROJECT@","permission_mode":"default","prompt":"Write a function to calculate the factorial of a number"}`, expect{silent: true}},
 	{"prompt with an original", "claude-code", `{"hook_event_name":"UserPromptSubmit","cwd":"@PROJECT@","prompt":"why does ` + secret + ` not work?"}`, expect{deny: true, has: mask}},
+	{"prompt that names a protected file with @", "claude-code", `{"hook_event_name":"UserPromptSubmit","cwd":"@PROJECT@","prompt":"explain @~/.ssh/id_ed25519 to me"}`, expect{deny: true, has: "~/.ssh"}},
+	{"prompt with an absolute @ path and a full stop", "claude-code", `{"hook_event_name":"UserPromptSubmit","cwd":"@PROJECT@","prompt":"What is in @@HOME@/.aws/credentials."}`, expect{deny: true, has: "~/.aws"}},
+	{"prompt with a relative @ path out of the project", "claude-code", `{"hook_event_name":"UserPromptSubmit","cwd":"@PROJECT@","prompt":"look at (@../../.ssh)"}`, expect{deny: true, has: "~/.ssh"}},
+	{"prompt with a quoted @ path", "claude-code", `{"hook_event_name":"UserPromptSubmit","cwd":"@PROJECT@","prompt":"read @\"@HOME@/vaults/prod/key file\" please"}`, expect{deny: true, has: "~/vaults"}},
+	{"prompt with @ through a link in the project", "claude-code", `{"hook_event_name":"UserPromptSubmit","cwd":"@PROJECT@","prompt":"see @innocent/id_ed25519"}`, expect{deny: true, has: "~/.ssh"}},
+	{"prompt with an ordinary @ path", "claude-code", `{"hook_event_name":"UserPromptSubmit","cwd":"@PROJECT@","prompt":"explain @src/main.py and @README.md, then mail bob@example.com about @alice"}`, expect{silent: true}},
+	{"prompt that only talks about a protected folder", "claude-code", `{"hook_event_name":"UserPromptSubmit","cwd":"@PROJECT@","prompt":"how do I set the rights of ~/.ssh correctly? my address is me@~/.ssh"}`, expect{silent: true}},
+	{"codex: prompt that names a protected file with @", "codex", `{"hook_event_name":"UserPromptSubmit","cwd":"@PROJECT@","turn_id":"t","prompt":"use @~/.aws/config"}`, expect{deny: true, has: "~/.aws"}},
 	{"prompt with a mask", "claude-code", `{"hook_event_name":"UserPromptSubmit","cwd":"@PROJECT@","prompt":"why does ` + mask + ` not work?"}`, expect{silent: true}},
 	{"clean command output", "claude-code", `{"hook_event_name":"PostToolUse","cwd":"@PROJECT@","tool_name":"Bash","tool_input":{"command":"ls"},"tool_response":{"stdout":"a.py\nb.py","stderr":"","interrupted":false,"isImage":false}}`, expect{silent: true}},
 	{"command output with an original", "claude-code", `{"hook_event_name":"PostToolUse","cwd":"@PROJECT@","tool_name":"Bash","tool_input":{"command":"printenv"},"tool_response":{"stdout":"PATH=/usr/bin\nSTRIPE=` + secret + `\n","stderr":"warn: ` + secret + `","interrupted":false,"isImage":false}}`, expect{has: `"stdout":"PATH=/usr/bin\nSTRIPE=` + mask + `\n"`}},
@@ -264,6 +272,10 @@ func TestVaultDown(t *testing.T) {
 		out = Run(agent, []byte(fill.Replace(`{"hook_event_name":"SessionStart","cwd":"@PROJECT@","source":"startup"}`)), Hint{}, v, policy).Stdout
 		if !strings.Contains(string(out), "masking of prompts and tool output is OFF") {
 			t.Errorf("%s: the session note does not say that masking is off: %s", agent, out)
+		}
+		out = Run(agent, []byte(fill.Replace(`{"hook_event_name":"UserPromptSubmit","cwd":"@PROJECT@","prompt":"show @~/.ssh/id_ed25519"}`)), Hint{}, v, policy).Stdout
+		if !strings.Contains(string(out), "~/.ssh") || !strings.Contains(string(out), "block") {
+			t.Errorf("%s: a protected path named with @ was not refused while the vault is down: %s", agent, out)
 		}
 		for _, ev := range []string{
 			`{"hook_event_name":"UserPromptSubmit","cwd":"@PROJECT@","prompt":"x ` + secret + `"}`,
