@@ -47,7 +47,9 @@ done
 sleep 1
 
 # The vault trusts the test authority through the usual variable for extra roots.
-SSL_CERT_FILE="$T/ca.pem" "$BIN/claimtagd" >"$T/service.log" 2>&1 &
+# --agent-callers allow: this script may be started by an AI tool, and the
+# vault would then refuse its binds. The passphrase is asked for either way.
+SSL_CERT_FILE="$T/ca.pem" "$BIN/claimtagd" --agent-callers allow >"$T/service.log" 2>&1 &
 SERVICE=$!
 i=0; while [ ! -S "$CLAIMTAG_HOME/claimtagd.sock" ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done
 printf 'FAKE test passphrase, not a real one\n' > "$T/pass"
@@ -63,7 +65,7 @@ OTHERMASK=$(claimtag list --json | python3 -c 'import json,sys; print([s["mask"]
 q() { claimtag run -- sh -c 'PGPASSWORD="$1" PGCONNECT_TIMEOUT=10 psql -X -h "$CLAIMTAG_PGHOST" -p "$CLAIMTAG_PGPORT" -U "$2" -d "$3" -Atc "$4" 2>&1' sh "$@"; }
 
 echo "== over TLS, certificate checked"
-claimtag bind DB_PASSWORD --alias db --scheme postgres --host "localhost:$PORT" --database postgres --user postgres >/dev/null
+claimtag bind DB_PASSWORD --alias db --scheme postgres --host "localhost:$PORT" --database postgres --user postgres --passphrase-fd 3 3<"$T/pass" >/dev/null
 out=$(q "$MASK" postgres postgres "select 6*7") && [ "$out" = 42 ] && ok "a query through the broker with the mask as password" || bad "query: $out"
 out=$(q "$MASK" postgres postgres "select ssl from pg_stat_ssl where pid = pg_backend_pid()") && [ "$out" = t ] && ok "the server sees an encrypted connection" || bad "ssl: $out"
 out=$(q "$MASK" postgres postgres "create temp table t(x int); insert into t select generate_series(1,50000); select sum(x) from t") \
@@ -94,12 +96,12 @@ out=$(q "$MASK" postgres template1 "select 1") && bad "another database was open
 out=$(q "$MASK" someone postgres "select 1") && bad "another user was accepted" || { echo "$out" | grep -q "allows only the user postgres" && ok "another user" || bad "user: $out"; }
 
 echo "== the server's certificate must match the bound name"
-claimtag bind DB_PASSWORD --alias db --scheme postgres --host "127.0.0.1:$PORT" >/dev/null
+claimtag bind DB_PASSWORD --alias db --scheme postgres --host "127.0.0.1:$PORT" --passphrase-fd 3 3<"$T/pass" >/dev/null
 out=$(q "$MASK" postgres postgres "select 1") && bad "a certificate for another name was accepted" || { echo "$out" | grep -q "certificate was not accepted" && ok "a certificate that does not name the host stops the login" || bad "cert: $out"; }
 
 echo "== a wrong password in the vault: the server's own answer reaches the app"
-claimtag bind DB_PASSWORD --clear >/dev/null
-claimtag bind OTHER --alias db --scheme postgres --host "localhost:$PORT" >/dev/null
+claimtag bind DB_PASSWORD --clear --passphrase-fd 3 3<"$T/pass" >/dev/null
+claimtag bind OTHER --alias db --scheme postgres --host "localhost:$PORT" --passphrase-fd 3 3<"$T/pass" >/dev/null
 out=$(q "$OTHERMASK" postgres postgres "select 1") && bad "a wrong password logged in" || { echo "$out" | grep -q "password authentication failed" && ok "the server refuses, and says so" || bad "wrong password: $out"; }
 
 echo "== a locked vault"
