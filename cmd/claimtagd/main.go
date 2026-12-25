@@ -1,0 +1,121 @@
+// claimtagd is the vault service. It holds the originals and is the only
+// program that ever does.
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"os/user"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"claimtag/internal/daemon"
+	"claimtag/internal/paths"
+)
+
+func main() {
+	p := paths.Resolve()
+	fs := flag.NewFlagSet("claimtagd", flag.ExitOnError)
+	fs.StringVar(&p.Socket, "socket", p.Socket, "path of the Unix socket")
+	fs.StringVar(&p.Vault, "vault", p.Vault, "path of the vault file")
+	fs.StringVar(&p.Audit, "audit", p.Audit, "path of the audit log")
+	idle := fs.Duration("idle", 30*time.Minute, "lock the vault after this long without use; 0 never locks")
+	brokerAddr := fs.String("broker", "127.0.0.1:0", "loopback address of the broker; port 0 picks a free one; 'off' disables it")
+	owner := fs.String("owner", "", "answer this user (a name or a user id) instead of the user the service runs as")
+	ownerFile := fs.String("owner-file", "", "read the owner from this file; used by the packaged service")
+	fs.Bool("foreground", true, "run in the foreground (the only mode)")
+	version := fs.Bool("version", false, "print the version and exit")
+	fs.Parse(os.Args[1:])
+	if *version {
+		fmt.Println("claimtagd", daemon.Version)
+		return
+	}
+	ownerUID, err := resolveOwner(*owner, *ownerFile)
+	if err == nil && os.Geteuid() == 0 {
+		err = fmt.Errorf("refusing to run as root; the packaged service runs as the user claimtag")
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "claimtagd:", err)
+		os.Exit(1)
+	}
+	if err := run(p, *idle, *brokerAddr, ownerUID); err != nil {
+		fmt.Fprintln(os.Stderr, "claimtagd:", err)
+		os.Exit(1)
+	}
+}
+
+// resolveOwner turns the owner's name or user id into a user id. Nil means
+// the user the service runs as.
+func resolveOwner(owner, file string) (*int, error) {
+	if owner == "" && file != "" {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			return nil, fmt.Errorf("no owner is set: write the owner's user name into %s", file)
+		}
+		for _, line := range strings.Split(string(raw), "\n") {
+			if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
+				owner = line
+				break
+			}
+		}
+		if owner == "" {
+			return nil, fmt.Errorf("no owner is set: write the owner's user name into %s", file)
+		}
+	}
+	if owner == "" {
+		return nil, nil
+	}
+	uid, err := strconv.Atoi(owner)
+	if err != nil {
+		u, lerr := user.Lookup(owner)
+		if lerr != nil {
+			return nil, fmt.Errorf("the owner %q is not a user on this machine", owner)
+		}
+		if uid, err = strconv.Atoi(u.Uid); err != nil {
+			return nil, err
+		}
+	}
+	if uid <= 0 {
+		return nil, fmt.Errorf("the owner cannot be root")
+	}
+	return &uid, nil
+}
+
+func run(p paths.Paths, idle time.Duration, brokerAddr string, owner *int) error {
+	if err := daemon.Harden(); err != nil {
+		return err
+	}
+	srv, err := daemon.New(daemon.Config{Paths: p, Idle: idle, Owner: owner})
+	if err != nil {
+		return err
+	}
+	if err := startExtras(srv, brokerAddr); err != nil {
+		srv.Close()
+		return err
+	}
+	if err := srv.Listen(); err != nil {
+		srv.Close()
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "claimtagd %s listening on %s\n", daemon.Version, p.Socket)
+
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve() }()
+	select {
+	case <-sig:
+		fmt.Fprintln(os.Stderr, "claimtagd: stopping, the vault is locked")
+		stopExtras()
+		srv.Close()
+		return nil
+	case err := <-done:
+		stopExtras()
+		srv.Close()
+		return err
+	}
+}
