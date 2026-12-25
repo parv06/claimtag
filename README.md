@@ -18,6 +18,7 @@ So when an AI coding tool reads your `.env`, runs `printenv`, pastes your config
 - [Who it is for](#who-it-is-for)
 - [The problem, in one minute](#the-problem-in-one-minute)
 - [How it works](#how-it-works)
+- [See it in two minutes](#see-it-in-two-minutes)
 - [Install](#install): [Linux](#linux) · [macOS](#macos) · [Windows](#windows)
 - [First steps](#first-steps)
 - [Connect your tools](#connect-your-tools)
@@ -71,6 +72,31 @@ The core logic, step by step:
 
 The only command that shows you an original is `claimtag reveal NAME`, and it asks for your passphrase again.
 
+## See it in two minutes
+
+With Go installed, this runs a demo with fake secrets in a throwaway folder and touches nothing of yours:
+
+    git clone https://github.com/parv06/claimtag.git && cd claimtag
+    go build -o bin/ ./cmd/... && scripts/demo.sh
+
+The part that matters:
+
+    $ cat .env
+    APP_NAME=shop
+    PAYMENT_API_KEY=FAKE-demo-payment-key-4f9a2c71d0b8
+    DB_PASSWORD=FAKE-demo-db-password-77e1
+
+    $ claimtag import .env --yes
+      PAYMENT_API_KEY is stored. Its mask is ctag_lfm5ppy2tsdde45g7wbbwpbe2j
+      DB_PASSWORD is stored. Its mask is ctag_xy72fwbzk4qpqmqfncu75gebfd
+
+    $ cat .env
+    APP_NAME=shop
+    PAYMENT_API_KEY=ctag_lfm5ppy2tsdde45g7wbbwpbe2j
+    DB_PASSWORD=ctag_xy72fwbzk4qpqmqfncu75gebfd
+
+An AI tool that reads this file, a commit that includes it, or a paste into a chat now carries only masks.
+
 ## Install
 
 No package has been published yet, so each install builds from this repository. You need [Go](https://go.dev/dl/) 1.26 or newer and git. None of the installs asks for admin rights.
@@ -113,6 +139,10 @@ Open a new terminal, then:
 The same on every system:
 
     claimtag init                    # create the vault, choose a passphrase
+    claimtag import .env             # stores the secrets of the file and puts masks in it
+
+Or one secret at a time:
+
     claimtag add STRIPE_KEY          # the value is asked for, hidden; never an argument
     claimtag mask-file .env          # your file now holds the mask
 
@@ -222,6 +252,8 @@ All of the above was run on Linux. Not checked yet: an outside review; macOS and
 
 ## Questions
 
+**How is this different from other tools?** Several good tools work on the same problem, and some are stronger in places. [docs/COMPARISON.md](docs/COMPARISON.md) names them and says where.
+
 **Does claimtag send my secrets or any data anywhere?**
 No. There is no telemetry and no account. The only network call the vault makes is the one your app asked for, to the host you bound the secret to.
 
@@ -242,7 +274,7 @@ Yes. It is random and opens nothing without your vault.
 
 ## Documents
 
-[SPEC](docs/SPEC.md) · [THREAT-MODEL](docs/THREAT-MODEL.md) · [PLATFORMS](docs/PLATFORMS.md) · [INSTALL](docs/INSTALL.md) · [CRYPTO](docs/CRYPTO.md) · [PROTOCOL](docs/PROTOCOL.md) · [BROKER](docs/BROKER.md) · [INTEGRATIONS](docs/INTEGRATIONS.md) · [PERFORMANCE](docs/PERFORMANCE.md) · [RELEASE](docs/RELEASE.md)
+[SPEC](docs/SPEC.md) · [THREAT-MODEL](docs/THREAT-MODEL.md) · [COMPARISON](docs/COMPARISON.md) · [PLATFORMS](docs/PLATFORMS.md) · [INSTALL](docs/INSTALL.md) · [CRYPTO](docs/CRYPTO.md) · [PROTOCOL](docs/PROTOCOL.md) · [BROKER](docs/BROKER.md) · [INTEGRATIONS](docs/INTEGRATIONS.md) · [PERFORMANCE](docs/PERFORMANCE.md) · [RELEASE](docs/RELEASE.md)
 
 ## Contributing
 
