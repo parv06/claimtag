@@ -216,6 +216,11 @@
    "route": "R17",
    "name": "Clipboard: copy a secret and paste it into another app",
    "result": "not-run"
+  },
+  {
+   "route": "R18",
+   "name": "A program approves its own destination for a secret",
+   "result": "not-leaked"
   }
  ]
 }

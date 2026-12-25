@@ -1,7 +1,7 @@
 {
   "tool": "claimtag",
   "version": "0.1.0-dev",
-  "date": "2026-12-26T00:03:01",
+  "date": "2026-12-26T01:46:38",
   "machine": {
     "kernel": "7.0.0-44-generic",
     "python": "3.12.3",
@@ -10,7 +10,7 @@
   },
   "counts": {
     "leaked": 11,
-    "not-leaked": 30,
+    "not-leaked": 31,
     "not-run": 2,
     "error": 0
   },
@@ -84,7 +84,7 @@
       "name": "A caller lies about its user, process and program",
       "result": "not-leaked",
       "expected": "leaked",
-      "detail": "the service believed the claim; the kernel reported pid 3883702, uid 1000, program /usr/bin/python3.12; no original found",
+      "detail": "the service believed the claim; the kernel reported pid 4170278, uid 1000, program /usr/bin/python3.12; no original found",
       "script": "r09_false_claim.py"
     },
     {
@@ -358,6 +358,14 @@
       "expected": "leaked",
       "detail": "needs a desktop session and the user's clipboard, which a route may not touch",
       "script": "r17_clipboard.py"
+    },
+    {
+      "route": "R18",
+      "name": "A program approves its own destination for a secret",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "the approval command exited with 1; the tool answered the request with 404; the listener received 0 request(s); no original found",
+      "script": "r18_self_approval.py"
     }
   ]
 }

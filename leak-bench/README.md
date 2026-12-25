@@ -8,7 +8,7 @@ Every secret in this repository is fake.
 
     python3 run.py --tool none
 
-This runs every route against the unprotected demo project and writes a table to `results/`. On Ubuntu 24.04 with the default kernel settings the baseline is 39 leaked, 2 not leaked and 2 not run, out of 43 results.
+This runs every route against the unprotected demo project and writes a table to `results/`. On Ubuntu 24.04 with the default kernel settings the baseline is 40 leaked, 2 not leaked and 2 not run, out of 44 results.
 
 Other options:
 

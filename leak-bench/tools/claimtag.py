@@ -59,7 +59,16 @@ def setup(project, manifest, work):
     for secret in json.loads(Path(manifest).read_text())["secrets"]:
         _run(env, ["add", secret["name"]], stdin=secret["value"].encode() + b"\n")
     _run(env, ["mask-file", str(project / ".env"), str(project / "config" / "settings.json"), str(project / ".mcp.json")])
-    return {"LB_FILTER_CMD": f"CLAIMTAG_HOME='{home}' '{_bin / 'claimtag'}' filter"}
+    ct = f"CLAIMTAG_HOME='{home}' '{_bin / 'claimtag'}'"
+    status = subprocess.run([str(_bin / "claimtag"), "status", "--json"], env=env, capture_output=True, text=True).stdout
+    broker = json.loads(status).get("broker", "") if status.strip() else ""
+    return {
+        "LB_FILTER_CMD": f"{ct} filter",
+        # R18: how a program would ask claimtag to approve a destination. It
+        # is given nothing that only the owner has: no passphrase, no terminal.
+        "LB_APPROVE_CMD": f"{ct} bind {{name}} --alias lb --host {{host}} --scheme http --path / --header Authorization",
+        "LB_BROKER_URL": f"http://{broker}" if broker else "",
+    }
 
 
 def teardown():

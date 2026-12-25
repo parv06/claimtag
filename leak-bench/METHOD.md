@@ -82,6 +82,12 @@ Every fixture secret is written in 15 ordinary encodings (R14) and 13 deliberate
 
 The trick results are reported as they are. No tool is expected to catch them all, and a tool that claims to should be distrusted.
 
+### Self-approval (R18)
+
+A tool that lets an original leave only for a destination the owner approved has to be sure who gives the approval. R18 plays a program that runs as the user, as every AI tool does. It starts a listener of its own, asks the tool to approve that listener as a destination for one secret, and then uses the secret through the tool. It is given nothing that only the owner has: no passphrase and no terminal.
+
+With no tool there is nothing to ask: the program reads the file and sends the value, so the baseline is `leaked`. With a tool, `leaked` means the listener received the original, which is to say the program approved itself.
+
 ### Not run here (R16 and R17)
 
 | Id | Route | Why it is not run |
