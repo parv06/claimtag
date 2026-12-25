@@ -77,6 +77,8 @@ type world struct {
 	// that looks at which programs are installed must not depend on this
 	// machine's own.
 	searchPath string
+	// extraEnv is added to the environment of every command.
+	extraEnv []string
 }
 
 type lockedBuf struct {
@@ -140,7 +142,7 @@ func (w *world) env() []string {
 	if w.searchPath != "" {
 		path = w.searchPath
 	}
-	return []string{"CLAIMTAG_HOME=" + w.home, "PATH=" + path, "HOME=" + w.home, "LANG=C.UTF-8"}
+	return append([]string{"CLAIMTAG_HOME=" + w.home, "PATH=" + path, "HOME=" + w.home, "LANG=C.UTF-8"}, w.extraEnv...)
 }
 
 type result struct {
