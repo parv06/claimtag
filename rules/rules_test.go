@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -39,5 +40,118 @@ func TestPublicPrefixLen(t *testing.T) {
 	}
 	if n := PublicPrefixLen([]byte("FAKE-password")); n != 0 {
 		t.Errorf("no prefix: %d", n)
+	}
+}
+
+// The texts worked out for a pattern let Detect skip it for a file that
+// cannot match. They must never be wrong: a match that holds none of them
+// would be a key that is missed without a word.
+func TestNeeded(t *testing.T) {
+	for pattern, want := range map[string]string{
+		`\bxai-[0-9A-Za-z]{70,}\b`:                            "xai-",
+		`\b[sr]k_(?:test|live)_[0-9A-Za-z]{20,}\b`:            "rk_live_ rk_test_ sk_live_ sk_test_",
+		`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`:                       "AKIA ASIA",
+		`\bgh[pousr]_[0-9A-Za-z]{36,}\b`:                      "gho_ ghp_ ghr_ ghs_ ghu_",
+		`\b[0-9A-Za-z]{14}\.atlasv1\.[0-9A-Za-z_-]{60,}`:      ".atlasv1.",
+		`\b\d{8,10}:AA[0-9A-Za-z_-]{33}`:                      ":AA",
+		`\bsk-(?:proj-)?[0-9A-Za-z_-]{32,}`:                   "sk-",
+		`\b(?:sb_secret_[0-9A-Za-z_-]{20,}|sbp_[0-9a-z]{40})`: "sb_secret_ sbp_",
+		`\beyJ[0-9A-Za-z_-]{10,}\.eyJ[0-9A-Za-z_-]{10,}\.x`:   ".eyJ",
+		`-----BEGIN (?:RSA |EC )?PRIVATE KEY`:                 "-----BEGIN ",
+		`https://discord(?:app)?\.com/api/webhooks/\d{15,}`:   ".com/api/webhooks/",
+		// Nothing useful can be said about these.
+		`[0-9a-f]{32}`:     "",
+		`ab?`:              "",
+		`(?i)secret_[a-z]`: "",
+		`a|[0-9]{40}`:      "",
+		`\bx[a-z]*y`:       "",
+	} {
+		if got := strings.Join(needed(pattern), " "); got != want {
+			t.Errorf("%s: needs %q, want %q", pattern, got, want)
+		}
+	}
+}
+
+// The same promise, tried by brute force: for small patterns, every text
+// over a small alphabet that matches has to hold one of the needed texts.
+func TestNeededIsNeverWrong(t *testing.T) {
+	patterns := []string{
+		`ab(?:c|d)a`, `a[bc]{2}d`, `(?:ab|cd)+a`, `a(?:b|cd)?dab`, `\babc`, `a{2}b{1,2}cd`, `(?:abc|d)(?:a|bcd)`,
+		`[ab]c[cd]a`, `abc|bcd|cda`, `a*bcd`, `(?:a|b)(?:c|d)(?:a|d)c`, `abcd?`, `ab+cd`, `(?:abc)+`, `a(?:bc)*dab`,
+		`d[a-c]{3}`, `(?:ab){2}`, `a.bcd`, `(?:a|bc)d{2}a`, `abc[cd]*|abd+`, `ab(?:cd+|d)a*`, `(?:abc+|abd)c`, `a(?:b+c|bd)`,
+		`(?:a+b|c)dab`, `ab(?:c*d|a)`, `(?:ab|a)(?:cd|d)`, `a?bcd`, `(?:ab)?cda`, `abc(?:d|)`, `(?:|a)bcd`, `ab(?:c|d+)(?:a|b)`,
+	}
+	const alphabet = "abcd"
+	var texts []string
+	var build func(prefix string, left int)
+	build = func(prefix string, left int) {
+		texts = append(texts, prefix)
+		if left == 0 {
+			return
+		}
+		for _, c := range alphabet {
+			build(prefix+string(c), left-1)
+		}
+	}
+	build("", 7)
+	for _, p := range patterns {
+		needs := needed(p)
+		if needs == nil {
+			continue
+		}
+		re := regexp.MustCompile(p)
+		matched := 0
+	next:
+		for _, text := range texts {
+			if !re.MatchString(text) {
+				continue
+			}
+			matched++
+			for _, n := range needs {
+				if strings.Contains(text, n) {
+					continue next
+				}
+			}
+			t.Fatalf("%s matches %q, which holds none of %q", p, text, needs)
+		}
+		if matched == 0 {
+			t.Errorf("%s: no text was tried against it", p)
+		}
+	}
+}
+
+// Every format: its own example holds one of its needed texts, most formats
+// have some, and all examples in one text are each found as what they are.
+func TestFormatsAndTheirNeeds(t *testing.T) {
+	with := 0
+	var all strings.Builder
+	for _, f := range Formats() {
+		if f.needs != nil {
+			with++
+			if !holdsAny([]byte(f.re.FindString("key = "+f.Example)), f.needs) {
+				t.Errorf("%s: its own example holds none of %q", f.ID, f.needs)
+			}
+		}
+		all.WriteString("x = " + f.Example + "\n")
+	}
+	if with < len(Formats())*9/10 {
+		t.Errorf("only %d of %d formats can be skipped early", with, len(Formats()))
+	}
+	got := Detect([]byte(all.String()))
+	if len(got) != len(Formats()) {
+		t.Fatalf("%d findings for %d examples", len(got), len(Formats()))
+	}
+	for i, f := range Formats() {
+		if got[i].ID != f.ID || got[i].Line != i+1 {
+			t.Errorf("line %d: found %s, want %s", i+1, got[i].ID, f.ID)
+		}
+	}
+}
+
+func BenchmarkDetect(b *testing.B) {
+	text := []byte(strings.Repeat("func main() { fmt.Println(\"hello\", value, other) } // ordinary source text, nothing to find\n", 12000))
+	b.SetBytes(int64(len(text)))
+	for i := 0; i < b.N; i++ {
+		Detect(text)
 	}
 }

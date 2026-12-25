@@ -46,6 +46,10 @@ type Format struct {
 	Pattern string `json:"pattern"`
 	Example string `json:"example"`
 	re      *regexp.Regexp
+	// needs are texts of which every match holds at least one, or nil when
+	// none could be worked out. A file that holds none of them is not
+	// searched with the pattern, which is the slow part.
+	needs [][]byte
 }
 
 var formats = func() []Format {
@@ -57,6 +61,9 @@ var formats = func() []Format {
 	}
 	for i := range d.Formats {
 		d.Formats[i].re = regexp.MustCompile(d.Formats[i].Pattern)
+		for _, n := range needed(d.Formats[i].Pattern) {
+			d.Formats[i].needs = append(d.Formats[i].needs, []byte(n))
+		}
 	}
 	return d.Formats
 }()
@@ -77,6 +84,9 @@ type Finding struct {
 func Detect(text []byte) []Finding {
 	var out []Finding
 	for _, f := range formats {
+		if f.needs != nil && !holdsAny(text, f.needs) {
+			continue
+		}
 		for _, loc := range f.re.FindAllIndex(text, -1) {
 			out = append(out, Finding{ID: f.ID, Name: f.Name, Start: loc[0], End: loc[1]})
 		}
@@ -101,4 +111,13 @@ func Detect(text []byte) []Finding {
 		end = f.End
 	}
 	return kept
+}
+
+func holdsAny(text []byte, needs [][]byte) bool {
+	for _, n := range needs {
+		if bytes.Contains(text, n) {
+			return true
+		}
+	}
+	return false
 }
