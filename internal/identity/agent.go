@@ -52,6 +52,18 @@ var aiToolPaths = map[string]string{
 	"/rooveterinaryinc.roo-cline-": "Roo Code",
 }
 
+// Unidentified stands in for the tool's name when a process could not be
+// looked at: the system did not say in time how it was started. Whoever
+// asks treats such a process like an AI tool, because a program that can
+// make itself unreadable would otherwise pass as an ordinary one.
+const Unidentified = "an unidentifiable program"
+
+// isRuntime says whether a program file is a runtime that runs scripts:
+// then the tool is named by the script, which only the command line holds.
+func isRuntime(exe string) bool {
+	return runtimes[strings.TrimRight(baseName(exe), "0123456789.")]
+}
+
 // agentOf says which AI tool a process is, or "". exe is its program file,
 // name the short name the system shows for it, argv its first arguments; any
 // of them may be missing.
@@ -92,6 +104,11 @@ func agentOf(exe, name string, argv []string) string {
 	return ""
 }
 
+// baseName is a program file's name the way the lists above are keyed.
+func baseName(exe string) string {
+	return strings.ToLower(path.Base(strings.ReplaceAll(strings.TrimSuffix(exe, " (deleted)"), "\\", "/")))
+}
+
 // runtimes are programs that run a script given as their first argument.
 var runtimes = map[string]bool{"node": true, "nodejs": true, "bun": true, "deno": true, "python": true, "pypy": true, "ruby": true, "tsx": true}
 
@@ -111,9 +128,12 @@ func byPath(cleaned string) string {
 // nothing here finds the tool. It is a second line, never the only one.
 func AITool(p Peer) string {
 	for _, pr := range append([]Proc{{PID: p.PID, Exe: p.Exe}}, p.Parents...) {
-		name, argv := hints(pr.PID)
+		name, argv, ok := hints(pr.PID, pr.Exe)
 		if t := agentOf(pr.Exe, name, argv); t != "" {
 			return t
+		}
+		if !ok {
+			return Unidentified
 		}
 	}
 	return ""

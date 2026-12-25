@@ -3,7 +3,7 @@ package identity
 import "os"
 
 // hints has nothing to add on Windows: the program file is all that is read.
-func hints(int) (string, []string) { return "", nil }
+func hints(int, string) (string, []string, bool) { return "", nil, true }
 
 // Self describes this process the way a peer is described.
 func Self() Peer {
