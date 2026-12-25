@@ -143,6 +143,15 @@ Neither package has been published yet. When they are, both will carry the same 
 
 ## Check the install
 
+    claimtag doctor           # checks the service, the vault, each AI tool's hooks and this project
     claimtag status
-    claimtag scan .          # reports originals and strings that look like keys; changes nothing
+    claimtag scan --project   # reports originals and strings that look like keys; changes nothing
     claimtag log -n 20
+
+`doctor` changes nothing. Each line is `ok`, `info`, `warn` or `fail`, and a line that needs something done names the command under it. It exits with an error only for a `fail`: something that is meant to protect you and does not work, such as a `claimtag` command the hooks cannot find or an original written in the project.
+
+To check every commit:
+
+    claimtag precommit install   # shows the hook, asks, then writes .git/hooks/pre-commit
+
+The hook runs `claimtag scan --staged`. A file can be left out with a `.claimtagignore` at the top of the repository (one glob per line, a name ending in `/` is a folder), and one line with the words `claimtag:allow` on it. A known original is reported whatever the line says.

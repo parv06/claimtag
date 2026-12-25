@@ -37,6 +37,10 @@ First public version of the source. No release has been tagged and no package ha
 - The leak bench fails when a route listed as stopped in `leak-bench/baseline-claimtag.json` leaks again, and runs on every push.
 - Code scanning (CodeQL), daily dependency checks, nightly fuzzing of the matcher and a weekly OpenSSF Scorecard run.
 - `scripts/demo.sh`, a two-minute demo with fake secrets, and `docs/COMPARISON.md`.
+- `claimtag scan --project`, `--staged` and `--ai-tools`: a whole folder, what `git commit` would record, and the settings files AI tools keep in the home folder and the project. Findings as text, `--json` or `--sarif`. In a `.env` file a value under a secret-sounding name, and a password inside an address, are reported too. `.claimtagignore` and the words `claimtag:allow` leave things out.
+- `claimtag precommit install`: a git hook that stops a commit holding a secret, and `.pre-commit-hooks.yaml` for the pre-commit framework.
+- `claimtag doctor`: one command that checks the service, the vault, the hooks of every AI tool, the project and the machine, and names the fix for each fault.
+- 51 more key formats (66 in all), among them xAI, Groq, Google OAuth, PyPI, Docker Hub, Shopify, DigitalOcean, Supabase, Doppler, HashiCorp Vault, Terraform Cloud, Tailscale, 1Password, age, Slack and Discord webhooks.
 
 ### Changed
 

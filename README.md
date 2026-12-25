@@ -176,6 +176,8 @@ Supported: Claude Code, Codex, GitHub Copilot, Grok Build, Gemini CLI, Windsurf,
     claimtag browser install --extension-id ID        # Chrome, Edge, Brave
     claimtag browser install --browser firefox
 
+**Git.** `claimtag precommit install` adds a hook to the repository you are in. It runs `claimtag scan --staged` before every commit and stops one that holds a secret the vault knows, a string with the shape of a well-known key (66 kinds, from AWS to xAI), or a secret-looking value in a `.env` file. For the [pre-commit](https://pre-commit.com) framework the repository carries a `.pre-commit-hooks.yaml` with the hook `claimtag-scan`.
+
 **Editors.** Plugins for VS Code and JetBrains IDEs are in `editors/`. They show what a mask stands for and warn when an original is typed into a file.
 
 ## Everyday commands
@@ -187,6 +189,9 @@ Supported: Claude Code, Codex, GitHub Copilot, Grok Build, Gemini CLI, Windsurf,
 | `claimtag import .env` | Store every secret of a `.env` file and put masks in the file, in one step |
 | `claimtag mask-file FILE…` | Replace known originals in files with masks |
 | `claimtag scan [FILE…]` | Report originals and strings that look like keys. Changes nothing |
+| `claimtag scan --project` | The same for every text file of the project. `--staged` checks what `git commit` would record, `--ai-tools` the settings files AI tools keep. `--json` and `--sarif` for other programs |
+| `claimtag precommit install` | Add a git hook that stops a commit holding a secret |
+| `claimtag doctor` | Check the service, the vault, the hooks of every AI tool and the project, and name the fix for what is wrong |
 | `claimtag filter` | Copy standard input to standard output with originals masked |
 | `claimtag bind NAME …` | Say where the broker may send a secret |
 | `claimtag run -- COMMAND` | Start a command with the broker's addresses in its environment |
