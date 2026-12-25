@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"strings"
@@ -13,11 +14,12 @@ import (
 )
 
 func init() {
-	register("bind", "bind NAME --alias A --host H --path /P --header HDR", "say where the broker may send a secret (see 'claimtag bind --help')", cmdBind)
+	register("bind", "bind NAME --alias A --host H (--path /P --header HDR | --scheme postgres)", "say where the broker may send a secret (see 'claimtag bind --help')", cmdBind)
 	register("run", "run -- COMMAND [ARGS...]", "start a command with the broker's addresses in its environment", cmdRun)
 }
 
 const bindHelp = `usage: claimtag bind NAME --alias A --host H --path /P --header HDR [options]
+       claimtag bind NAME --alias A --host H --scheme postgres [--database D] [--user U]
        claimtag bind NAME --clear
 
 A binding is the one place the broker may send the original of NAME.
@@ -32,7 +34,18 @@ A binding is the one place the broker may send the original of NAME.
   --allow-private      let a public host name resolve to a private address
   --clear              remove the binding
 
-Your app then sends the mask in that header to the broker URL.`
+Your app then sends the mask in that header to the broker URL.
+
+For a PostgreSQL password (--scheme postgres):
+
+  --host H             the database server, with an optional port (default 5432)
+  --database D         the only database a connection may open (default: any)
+  --user U             the only user a connection may log in as (default: any)
+  --tls off            connect without TLS; accepted only for a loopback address
+
+Your app then connects to the broker's address in place of the server's, and
+gives the mask as its password. The broker logs in to the server with the
+original, over TLS with the usual certificate checks.`
 
 func cmdBind(args []string) error {
 	fs := flag.NewFlagSet("bind", flag.ContinueOnError)
@@ -44,6 +57,9 @@ func cmdBind(args []string) error {
 	fs.StringVar(&b.Header, "header", "", "")
 	fs.StringVar(&b.HeaderScheme, "header-scheme", "", "")
 	fs.BoolVar(&b.AllowPrivate, "allow-private", false, "")
+	fs.StringVar(&b.Database, "database", "", "")
+	fs.StringVar(&b.User, "user", "", "")
+	fs.StringVar(&b.TLS, "tls", "", "")
 	methods := fs.String("methods", "GET,POST", "")
 	clear := fs.Bool("clear", false, "")
 	help := fs.Bool("help", false, "")
@@ -56,7 +72,12 @@ func cmdBind(args []string) error {
 		return errors.New("bind needs one NAME")
 	}
 	req := &ipc.Request{Op: ipc.OpBind, Name: names[0]}
-	if !*clear {
+	if !*clear && b.Scheme == vault.SchemePostgres {
+		if b.Alias == "" || b.Host == "" {
+			return errors.New("--alias and --host are needed (see 'claimtag bind --help')")
+		}
+		req.Binding = &b
+	} else if !*clear {
 		if b.Alias == "" || b.Host == "" || b.PathPrefix == "" || b.Header == "" {
 			return errors.New("--alias, --host, --path and --header are all needed (see 'claimtag bind --help')")
 		}
@@ -72,6 +93,14 @@ func cmdBind(args []string) error {
 		return nil
 	}
 	fmt.Printf("%s: %s\n", resp.Secret.Name, bindingText(resp.Secret.Binding))
+	if resp.Secret.Binding.Scheme == vault.SchemePostgres {
+		if st, err := call(&ipc.Request{Op: ipc.OpStatus}); err == nil && st.Status.PGBroker != "" {
+			host, port, _ := net.SplitHostPort(st.Status.PGBroker)
+			fmt.Printf("connect to host %s, port %s, with the mask as the password\n", host, port)
+			fmt.Println("the port changes when the service restarts; 'claimtag run -- <command>' puts it in CLAIMTAG_PGHOST and CLAIMTAG_PGPORT")
+		}
+		return nil
+	}
 	if st, err := call(&ipc.Request{Op: ipc.OpStatus}); err == nil && st.Status.Broker != "" {
 		fmt.Printf("call it at http://%s/%s/... with the mask in the header %s\n", st.Status.Broker, resp.Secret.Binding.Alias, resp.Secret.Binding.Header)
 	}
@@ -84,16 +113,24 @@ func brokerEnv() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if st.Status.Broker == "" {
+	if st.Status.Broker == "" && st.Status.PGBroker == "" {
 		return nil, errors.New("the broker is switched off in this service")
 	}
-	env := []string{"CLAIMTAG_BROKER=http://" + st.Status.Broker}
+	var env []string
+	if st.Status.Broker != "" {
+		env = append(env, "CLAIMTAG_BROKER=http://"+st.Status.Broker)
+	}
+	if host, port, err := net.SplitHostPort(st.Status.PGBroker); err == nil {
+		// One address serves every PostgreSQL binding: the mask an app sends
+		// as its password says which one is meant.
+		env = append(env, "CLAIMTAG_PGHOST="+host, "CLAIMTAG_PGPORT="+port)
+	}
 	list, err := call(&ipc.Request{Op: ipc.OpList})
 	if err != nil {
 		return nil, err
 	}
 	for _, s := range list.Secrets {
-		if s.Binding != nil {
+		if s.Binding != nil && s.Binding.Scheme != vault.SchemePostgres && st.Status.Broker != "" {
 			name := strings.ToUpper(strings.ReplaceAll(s.Binding.Alias, "-", "_"))
 			env = append(env, "CLAIMTAG_URL_"+name+"=http://"+st.Status.Broker+"/"+s.Binding.Alias)
 		}

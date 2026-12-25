@@ -23,11 +23,12 @@ type Backend interface {
 
 // Status is the state of the vault, as shown to a model.
 type Status struct {
-	Version string `json:"version"`
-	Running bool   `json:"running"`
-	Locked  bool   `json:"locked"`
-	Secrets int    `json:"secrets"`
-	Broker  string `json:"broker,omitempty"`
+	Version  string `json:"version"`
+	Running  bool   `json:"running"`
+	Locked   bool   `json:"locked"`
+	Secrets  int    `json:"secrets"`
+	Broker   string `json:"broker,omitempty"`
+	PGBroker string `json:"pg_broker,omitempty"`
 }
 
 const defaultProtocol = "2025-06-18"
@@ -212,6 +213,17 @@ func call(name, arg string, b Backend) (text string, isError, known bool) {
 				return fmt.Sprintf("%s has no binding, so the broker will not send it anywhere. The user can add one with 'claimtag bind %s --alias ... --host ... --path ... --header ...'.", m.Name, m.Name), false, true
 			}
 			st, _ := b.Status()
+			if m.Binding.Scheme == "postgres" {
+				if st.PGBroker == "" {
+					return "The PostgreSQL broker is not running. Ask the user to start 'claimtagd'.", true, true
+				}
+				return fmt.Sprintf(`To use %s without holding it, connect to PostgreSQL at %s in place of %s and give the mask as the password:
+
+  Password: %s
+
+The broker logs in to %s with the original and passes the connection on. A connection to another database or user than the binding allows is refused. A program started with "claimtag run -- <command>" finds the address in CLAIMTAG_PGHOST and CLAIMTAG_PGPORT.`,
+					m.Name, st.PGBroker, m.Binding.Host, m.Mask, m.Binding.Host), false, true
+			}
 			if st.Broker == "" {
 				return "The broker is not running. Ask the user to start 'claimtagd'.", true, true
 			}

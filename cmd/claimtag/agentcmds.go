@@ -101,7 +101,7 @@ func (c *vaultClient) Status() (mcp.Status, error) {
 		return mcp.Status{Version: daemon.Version}, nil
 	}
 	st := resp.Status
-	return mcp.Status{Version: st.Version, Running: true, Locked: st.Locked || !st.Initialized, Secrets: st.Secrets, Broker: st.Broker}, nil
+	return mcp.Status{Version: st.Version, Running: true, Locked: st.Locked || !st.Initialized, Secrets: st.Secrets, Broker: st.Broker, PGBroker: st.PGBroker}, nil
 }
 
 func policy() hook.Policy {

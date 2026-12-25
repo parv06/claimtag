@@ -134,6 +134,16 @@ func bindingText(b *vault.Binding) string {
 	if b == nil {
 		return "-"
 	}
+	if b.Scheme == vault.SchemePostgres {
+		db, user := b.Database, b.User
+		if db == "" {
+			db = "any database"
+		}
+		if user == "" {
+			user = "any user"
+		}
+		return fmt.Sprintf("%s: postgres://%s (%s, %s, tls %s)", b.Alias, b.Host, db, user, b.TLS)
+	}
 	return fmt.Sprintf("%s: %s %s://%s%s via %s", b.Alias, strings.Join(b.Methods, ","), b.Scheme, b.Host, b.PathPrefix, b.Header)
 }
 
@@ -444,6 +454,9 @@ func cmdStatus(args []string) error {
 	fmt.Printf("Secrets:  %d\n", st.Secrets)
 	if st.Broker != "" {
 		fmt.Printf("Broker:   http://%s\n", st.Broker)
+	}
+	if st.PGBroker != "" {
+		fmt.Printf("Postgres: %s\n", st.PGBroker)
 	}
 	if st.Dumpable {
 		fmt.Println("Warning:  the service's memory is readable by other programs of this user (not marked non-dumpable)")
