@@ -70,6 +70,22 @@ out=$(q "$MASK" postgres postgres "create temp table t(x int); insert into t sel
     && echo "$out" | grep -q 1250025000 && ok "a larger exchange passes through intact" || bad "large: $out"
 out=$(q "$MASK" postgres postgres "select rolpassword like 'SCRAM-SHA-256%' from pg_authid where rolname='postgres'") && [ "$out" = t ] && ok "the server checked the login with SCRAM-SHA-256" || bad "scram: $out"
 
+echo "== connection strings as apps write them"
+for mode in disable prefer require; do
+    out=$(claimtag run -- sh -c 'psql -X -Atc "select 1" "postgresql://postgres:$1@$CLAIMTAG_PGHOST:$CLAIMTAG_PGPORT/postgres?sslmode=$2&connect_timeout=10" 2>&1' sh "$MASK" "$mode") \
+        && [ "$out" = 1 ] && ok "sslmode=$mode" || bad "sslmode=$mode: $out"
+done
+
+echo "== cancelling a query, and the guard on password statements"
+start=$(date +%s)
+out=$(claimtag run -- sh -c 'PGPASSWORD="$1" timeout -s INT 3 psql -X -h "$CLAIMTAG_PGHOST" -p "$CLAIMTAG_PGPORT" -U postgres -d postgres -Atc "select pg_sleep(25)" 2>&1' sh "$MASK") || true
+took=$(( $(date +%s) - start ))
+echo "$out" | grep -q "canceling statement due to user request" && [ "$took" -lt 15 ] \
+    && ok "Ctrl-C in psql cancels the query on the server (${took}s, not 25)" || bad "cancel after ${took}s: $out"
+out=$(q "$MASK" postgres postgres "ALTER ROLE postgres PASSWORD 'FAKE-changed-by-a-tool'") && bad "a password change went through" \
+    || { echo "$out" | grep -q "sets a role's password is not passed on" && ok "ALTER ROLE ... PASSWORD is not passed on" || bad "alter role: $out"; }
+out=$(q "$MASK" postgres postgres "select 6*7") && [ "$out" = 42 ] && ok "and the password at the server is unchanged" || bad "after alter role: $out"
+
 echo "== refusals"
 out=$(q "wrong-guess" postgres postgres "select 1") && bad "a guess was accepted" || { echo "$out" | grep -q "not a mask of this vault" && ok "a password that is no mask" || bad "guess: $out"; }
 out=$(q "$(cat "$T/dbpass")" postgres postgres "select 1") && bad "the original was accepted" || { echo "$out" | grep -q "not a mask" && ok "the original itself is not accepted by the broker" || bad "original: $out"; }
@@ -94,7 +110,7 @@ echo "== nothing leaked"
 orig=$(cat "$T/dbpass")
 if grep -rqF "$orig" "$CLAIMTAG_HOME" "$T/service.log"; then bad "the original is in the vault folder or the service's output"; else ok "no original in the vault file, the audit log or the service's output"; fi
 n=$(grep -c '"op":"pg-broker"' "$CLAIMTAG_HOME"/audit.jsonl 2>/dev/null || grep -rc 'pg-broker' "$CLAIMTAG_HOME" | awk -F: '{s+=$2} END {print s}')
-[ "$n" -ge 12 ] && ok "every connection is in the audit log ($n lines)" || bad "audit log has $n pg-broker lines"
+[ "$n" -ge 18 ] && ok "every connection is in the audit log ($n lines)" || bad "audit log has $n pg-broker lines"
 
 echo
 echo "$pass passed, $fail failed"
