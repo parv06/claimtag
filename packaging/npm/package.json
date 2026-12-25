@@ -4,7 +4,7 @@
   "description": "Keeps real secrets away from AI tools: project files hold masks, a local vault holds the originals.",
   "license": "Apache-2.0",
   "keywords": ["secrets", "security", "ai", "env", "vault", "mask"],
-  "os": ["linux"],
+  "os": ["linux", "darwin", "win32"],
   "cpu": ["x64", "arm64"],
   "engines": { "node": ">=18" },
   "bin": {
