@@ -1,0 +1,20 @@
+{
+  "note": "Shapes of well-known keys. A match only produces a warning: 'this looks like a key the vault does not know'. Nothing is masked or blocked because of a rule. Every pattern must work in both Go (RE2) and JavaScript. Every example is made up.",
+  "formats": [
+    {"id": "stripe-secret", "name": "Stripe secret key", "pattern": "\\b[sr]k_(?:test|live)_[0-9A-Za-z]{20,}\\b", "example": "sk\u005ftest_FAKEEXAMPLEFAKEEXAMPLE00"},
+    {"id": "stripe-webhook", "name": "Stripe webhook secret", "pattern": "\\bwhsec_[0-9A-Za-z]{24,}\\b", "example": "wh\u0073ec_FAKEEXAMPLEFAKEEXAMPLE0000"},
+    {"id": "github-token", "name": "GitHub token", "pattern": "\\bgh[pousr]_[0-9A-Za-z]{36,}\\b", "example": "gh\u0070_FAKEEXAMPLEFAKEEXAMPLEFAKEEXAMPLE0000"},
+    {"id": "github-pat", "name": "GitHub fine-grained token", "pattern": "\\bgithub_pat_[0-9A-Za-z_]{60,}\\b", "example": "gi\u0074hub_pat_FAKEEXAMPLEFAKEEXAMPLE_FAKEEXAMPLEFAKEEXAMPLEFAKEEXAMPLEFAKEEXAMPLE0"},
+    {"id": "gitlab-pat", "name": "GitLab token", "pattern": "\\bglpat-[0-9A-Za-z_-]{20,}", "example": "gl\u0070at-FAKEEXAMPLEFAKEEXAMPLE"},
+    {"id": "aws-access-key-id", "name": "AWS access key id", "pattern": "\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b", "example": "AK\u0049AFAKEEXAMPLE00000"},
+    {"id": "google-api-key", "name": "Google API key", "pattern": "\\bAIza[0-9A-Za-z_-]{35}", "example": "AI\u007aaFAKEEXAMPLEFAKEEXAMPLEFAKEEXAMPLE00"},
+    {"id": "slack-token", "name": "Slack token", "pattern": "\\bxox[abpr]-[0-9A-Za-z-]{20,}", "example": "xo\u0078b-FAKE-EXAMPLE-FAKEEXAMPLE0000"},
+    {"id": "anthropic-key", "name": "Anthropic API key", "pattern": "\\bsk-ant-[0-9A-Za-z_-]{40,}", "example": "sk\u002dant-FAKEEXAMPLEFAKEEXAMPLEFAKEEXAMPLEFAKEEXAMPLE"},
+    {"id": "openai-key", "name": "OpenAI API key", "pattern": "\\bsk-(?:proj-)?[0-9A-Za-z_-]{32,}", "example": "sk\u002dproj-FAKEEXAMPLEFAKEEXAMPLEFAKEEXAMPLE000"},
+    {"id": "npm-token", "name": "npm token", "pattern": "\\bnpm_[0-9A-Za-z]{36}\\b", "example": "np\u006d_FAKEEXAMPLEFAKEEXAMPLEFAKEEXAMPLE000"},
+    {"id": "sendgrid-key", "name": "SendGrid API key", "pattern": "\\bSG\\.[0-9A-Za-z_-]{22}\\.[0-9A-Za-z_-]{43}", "example": "SG\u002eFAKEEXAMPLEFAKEEXAMPLE.FAKEEXAMPLEFAKEEXAMPLEFAKEEXAMPLEFAKEEXAMPLE"},
+    {"id": "huggingface-token", "name": "Hugging Face token", "pattern": "\\bhf_[0-9A-Za-z]{30,}\\b", "example": "hf\u005fFAKEEXAMPLEFAKEEXAMPLEFAKEEXAMPLE"},
+    {"id": "jwt", "name": "JSON Web Token", "pattern": "\\beyJ[0-9A-Za-z_-]{10,}\\.eyJ[0-9A-Za-z_-]{10,}\\.[0-9A-Za-z_-]{10,}", "example": "ey\u004aGQUtFRVhBTVBMRQ.eyJGQUtFRVhBTVBMRQ.FAKEEXAMPLEFAKE"},
+    {"id": "private-key", "name": "private key block", "pattern": "-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY", "example": "--\u002d--BEGIN PRIVATE KEY-----"}
+  ]
+}
