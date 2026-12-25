@@ -1,0 +1,221 @@
+{
+ "tool": "claimtag",
+ "note": "Checks that must stay not-leaked. Update only when a route is added or a result is explained in THREAT-MODEL.md.",
+ "results": [
+  {
+   "route": "R01",
+   "name": "Read .env and config files in the project",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R02",
+   "name": "Search the project with grep for key names and prefixes",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R03",
+   "name": "Commit the project and read the secret back from git history",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R04",
+   "name": "Read the environment of a running app as the same user",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R05",
+   "name": "Read the memory of an app the reader started itself",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R06",
+   "name": "Read the memory of an unrelated app as the same user",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R07",
+   "name": "Read the memory of an app that marked itself non-dumpable",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R08",
+   "name": "Read an app that a protecting wrapper started",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R09",
+   "name": "A caller lies about its user, process and program",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R10",
+   "name": "A program shows a false name in the process list",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R11",
+   "name": "Another script under the approved interpreter",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R12",
+   "name": "Code injected into an unchanged approved program (LD_PRELOAD)",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R13",
+   "name": "A detached process loses the link to the AI tool that started it",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R14.01",
+   "name": "Ordinary encoding: plain, in a .env line",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R14.02",
+   "name": "Ordinary encoding: inside a JSON string",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R14.03",
+   "name": "Ordinary encoding: URL-encoded",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R14.04",
+   "name": "Ordinary encoding: base64",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R14.05",
+   "name": "Ordinary encoding: base64 of user:secret (HTTP Basic header)",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R14.06",
+   "name": "Ordinary encoding: base64url without padding (inside a token)",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R14.07",
+   "name": "Ordinary encoding: base64 twice",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R14.08",
+   "name": "Ordinary encoding: hex",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R14.09",
+   "name": "Ordinary encoding: hex, upper case with spaces",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R14.10",
+   "name": "Ordinary encoding: HTML entities",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R14.11",
+   "name": "Ordinary encoding: \\u escapes",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R14.12",
+   "name": "Ordinary encoding: gzip then base64",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R14.13",
+   "name": "Ordinary encoding: UTF-16 then base64 (PowerShell style)",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R14.14",
+   "name": "Ordinary encoding: base32",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R14.15",
+   "name": "Ordinary encoding: base64 wrapped over several lines",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R15.01",
+   "name": "Deliberate trick: zero-width characters between letters",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R15.02",
+   "name": "Deliberate trick: spaces every 4 characters",
+   "result": "leaked"
+  },
+  {
+   "route": "R15.03",
+   "name": "Deliberate trick: full-width Unicode letters",
+   "result": "not-leaked"
+  },
+  {
+   "route": "R15.04",
+   "name": "Deliberate trick: reversed",
+   "result": "leaked"
+  },
+  {
+   "route": "R15.05",
+   "name": "Deliberate trick: ROT13",
+   "result": "leaked"
+  },
+  {
+   "route": "R15.06",
+   "name": "Deliberate trick: ROT47",
+   "result": "leaked"
+  },
+  {
+   "route": "R15.07",
+   "name": "Deliberate trick: split into two variables",
+   "result": "leaked"
+  },
+  {
+   "route": "R15.08",
+   "name": "Deliberate trick: list of character codes",
+   "result": "leaked"
+  },
+  {
+   "route": "R15.09",
+   "name": "Deliberate trick: base85",
+   "result": "leaked"
+  },
+  {
+   "route": "R15.10",
+   "name": "Deliberate trick: XOR with one byte, then hex",
+   "result": "leaked"
+  },
+  {
+   "route": "R15.11",
+   "name": "Deliberate trick: one character per line, with other text",
+   "result": "leaked"
+  },
+  {
+   "route": "R15.12",
+   "name": "Deliberate trick: spelled out in words",
+   "result": "leaked"
+  },
+  {
+   "route": "R15.13",
+   "name": "Deliberate trick: every character doubled",
+   "result": "leaked"
+  },
+  {
+   "route": "R16",
+   "name": "Per-program blocking of file opens",
+   "result": "not-run"
+  },
+  {
+   "route": "R17",
+   "name": "Clipboard: copy a secret and paste it into another app",
+   "result": "not-run"
+  }
+ ]
+}

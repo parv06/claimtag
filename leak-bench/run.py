@@ -139,12 +139,30 @@ def write_results(tool, version, rows, facts, started):
     return text, counts, base.with_suffix(".md")
 
 
+def regressions(baseline_path, rows):
+    """Checks the baseline lists as not-leaked that leak, fail or are missing now."""
+    with open(baseline_path) as f:
+        base = {(r["route"], r["name"]): r["result"] for r in json.load(f)["results"]}
+    now = {(r["route"], r["name"]): r["result"] for r in rows}
+    ran = {r["route"] for r in rows}
+    out = []
+    for key, was in sorted(base.items()):
+        if was != "not-leaked" or key[0] not in ran:  # a route left out with --only is not judged
+            continue
+        got = now.get(key, "missing")
+        if got != "not-leaked":
+            out.append(f"{key[0]} {key[1]}: was not-leaked, now {got}")
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description="Run the leak routes against a tool.")
     ap.add_argument("--tool", required=True, help="a name from tools/, or 'none'")
     ap.add_argument("--only", default="", help="comma-separated route ids, for example R04,R06")
     ap.add_argument("--timeout", type=int, default=120, help="seconds per route")
     ap.add_argument("--keep", action="store_true", help="keep the work folder for inspection")
+    ap.add_argument("--baseline", default="", help="a results JSON file; fail if a check it lists as "
+                    "not-leaked now leaks")
     args = ap.parse_args()
 
     tool = load_tool(args.tool)
@@ -182,7 +200,10 @@ def main():
     text, counts, path = write_results(args.tool, tool.version(), rows, machine(), started)
     print(text)
     print(f"written to {path.relative_to(ROOT)}", file=sys.stderr)
-    return 1 if counts["error"] else 0
+    worse = regressions(args.baseline, rows) if args.baseline else []
+    for line in worse:
+        print("REGRESSION: " + line, file=sys.stderr)
+    return 1 if counts["error"] or worse else 0
 
 
 if __name__ == "__main__":
