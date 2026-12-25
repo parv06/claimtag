@@ -1,0 +1,12 @@
+# For the pre-commit framework (https://pre-commit.com).
+#
+# The hook runs the claimtag command, which must already be installed on the
+# machine: it is not built or downloaded here. Without the framework, the
+# same check is set up with 'claimtag precommit install'.
+- id: claimtag-scan
+  name: claimtag scan
+  description: Stops a commit that holds a secret the vault knows, a string with the shape of a well-known key, or a secret-looking value in a .env file.
+  entry: claimtag scan --staged
+  language: system
+  pass_filenames: false
+  always_run: true
