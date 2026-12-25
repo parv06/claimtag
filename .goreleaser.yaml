@@ -1,0 +1,108 @@
+# A dry run only: `goreleaser release --snapshot --clean`.
+# Nothing here uploads, signs or announces anything.
+version: 2
+project_name: claimtag
+
+before:
+  hooks:
+    # Files in a package are readable by all and writable by root only.
+    - chmod -R u=rwX,go=rX plugins docs packaging README.md LICENSE NOTICE SECURITY.md
+
+builds:
+  - id: claimtag
+    main: ./cmd/claimtag
+    binary: claimtag
+    env: [CGO_ENABLED=0]
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X claimtag/internal/daemon.Version={{ .Version }}"]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+  - id: claimtagd
+    main: ./cmd/claimtagd
+    binary: claimtagd
+    env: [CGO_ENABLED=0]
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X claimtag/internal/daemon.Version={{ .Version }}"]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+  - id: claimtag-host
+    main: ./cmd/claimtag-host
+    binary: claimtag-host
+    env: [CGO_ENABLED=0]
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags: ["-s -w"]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: tarball
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - NOTICE
+      - README.md
+      - SECURITY.md
+      - docs/*.md
+      - packaging/systemd/claimtagd.service
+      - src: plugins
+        dst: plugins
+
+nfpms:
+  - id: deb
+    package_name: claimtag
+    formats: [deb]
+    file_name_template: "{{ .PackageName }}_{{ .Version }}_{{ .Arch }}"
+    maintainer: "The claimtag authors <maintainers@claimtag.invalid>"
+    description: |-
+      Keeps real secrets away from AI tools.
+      Project files hold random masks. The originals live in a local vault
+      and leave it only for a destination the owner approved.
+    license: Apache-2.0
+    section: utils
+    priority: optional
+    bindir: /usr/bin
+    dependencies: [passwd]
+    recommends: [systemd]
+    contents:
+      - src: packaging/systemd/claimtagd.service
+        dst: /usr/lib/systemd/system/claimtagd.service
+        file_info: { mode: 0644, owner: root, group: root }
+      - src: packaging/deb/owner
+        dst: /etc/claimtag/owner
+        type: config|noreplace
+        file_info: { mode: 0644, owner: root, group: root }
+      - src: plugins
+        dst: /usr/share/claimtag/plugins
+        file_info: { owner: root, group: root }
+      - src: docs/INSTALL.md
+        dst: /usr/share/doc/claimtag/INSTALL.md
+        file_info: { mode: 0644, owner: root, group: root }
+      - src: docs/THREAT-MODEL.md
+        dst: /usr/share/doc/claimtag/THREAT-MODEL.md
+        file_info: { mode: 0644, owner: root, group: root }
+      - src: README.md
+        dst: /usr/share/doc/claimtag/README.md
+        file_info: { mode: 0644, owner: root, group: root }
+      - src: LICENSE
+        dst: /usr/share/doc/claimtag/copyright
+        file_info: { mode: 0644, owner: root, group: root }
+    scripts:
+      postinstall: packaging/deb/postinstall.sh
+      preremove: packaging/deb/preremove.sh
+      postremove: packaging/deb/postremove.sh
+
+checksum:
+  name_template: checksums.txt
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-snapshot"
+
+changelog:
+  disable: true
+
+release:
+  disable: true
