@@ -22,9 +22,25 @@ fi
 chown root:root /etc/claimtag /etc/claimtag/owner
 chmod 0755 /etc/claimtag
 chmod 0644 /etc/claimtag/owner
+# The guard's settings say which files are protected: only root may change them.
+if [ -f /etc/claimtag/guard.conf ]; then
+    chown root:root /etc/claimtag/guard.conf
+    chmod 0644 /etc/claimtag/guard.conf
+fi
 
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload || true
     systemctl enable claimtagd.service >/dev/null 2>&1 || true
     systemctl restart claimtagd.service || true
+fi
+
+# The file-open guard is installed and left off: it runs as root and refuses
+# programs, so turning it on is the owner's decision.
+if [ "$1" = "configure" ] && [ -z "$2" ]; then
+    echo "claimtag: the file-open guard is installed and off. It refuses programs that an AI tool"
+    echo "          started when they open your key files. To turn it on:"
+    echo "            sudo claimtag-guard check && sudo systemctl enable --now claimtag-guard"
+fi
+if [ -d /run/systemd/system ] && systemctl is-enabled --quiet claimtag-guard.service 2>/dev/null; then
+    systemctl restart claimtag-guard.service || true
 fi

@@ -1,0 +1,70 @@
+[Unit]
+Description=claimtag file-open guard
+Documentation=file:///usr/share/doc/claimtag/GUARD.md
+# Early, so that nothing an AI tool starts is running before the guard is.
+After=local-fs.target
+ConditionPathExists=/etc/claimtag/guard.conf
+# While the guard is down nothing is refused, so systemd never gives up
+# starting it again.
+StartLimitIntervalSec=0
+
+[Service]
+# The guard tells systemd when its marks are set, and then every few seconds
+# that it still answers. A guard that hangs would make programs wait at the
+# files it guards: when the message stays away, systemd starts it anew, and
+# the kernel lets the waiting programs through.
+Type=notify
+NotifyAccess=main
+WatchdogSec=20
+# A guard that is stopped or stuck may not react to a polite signal.
+WatchdogSignal=SIGKILL
+ExecStart=/usr/bin/claimtag-guard run
+Restart=always
+RestartSec=250ms
+# An answer must not wait behind other work, and a user's programs must not
+# be able to keep the guard from the processor or have it picked when memory
+# runs out: a guard that does not run refuses nothing.
+Nice=-5
+CPUWeight=200
+OOMScoreAdjust=-900
+LimitCORE=0
+
+# Folders the guard may write to. systemd creates them.
+RuntimeDirectory=claimtag-guard
+RuntimeDirectoryMode=0755
+LogsDirectory=claimtag
+LogsDirectoryMode=0755
+
+# It runs as root, with these rights and no others:
+#   CAP_SYS_ADMIN        to be asked by the kernel before a file is opened
+#   CAP_NET_ADMIN        for the kernel's process events
+#   CAP_SYS_PTRACE       to see which program a process runs
+#   CAP_DAC_READ_SEARCH  to find the files to mark in the owner's folders
+#   CAP_CHOWN            to give its log to the group adm
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_NET_ADMIN CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_CHOWN
+NoNewPrivileges=yes
+
+# Everything else is closed. Left open on purpose: the machine's own
+# network namespace and process table (the kernel gives process events
+# nowhere else), and a view of /home and /tmp as they are (the guard marks
+# files there and names them in its log).
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+IPAddressDeny=any
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

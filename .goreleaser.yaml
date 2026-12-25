@@ -39,9 +39,22 @@ builds:
     ldflags: ["-s -w"]
     mod_timestamp: "{{ .CommitTimestamp }}"
 
+  # The file-open guard is built on a Linux kernel interface (fanotify).
+  - id: claimtag-guard
+    main: ./cmd/claimtag-guard
+    binary: claimtag-guard
+    env: [CGO_ENABLED=0]
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
 archives:
   - id: tarball
     formats: [tar.gz]
+    # The Linux archives hold one program more: the file-open guard.
+    allow_different_binary_count: true
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     format_overrides:
       - goos: windows
@@ -53,6 +66,8 @@ archives:
       - SECURITY.md
       - docs/*.md
       - packaging/systemd/claimtagd.service
+      - packaging/systemd/claimtag-guard.service
+      - packaging/guard/guard.conf
       - src: plugins
         dst: plugins
 
@@ -79,6 +94,17 @@ nfpms:
       - src: packaging/deb/owner
         dst: /etc/claimtag/owner
         type: config|noreplace
+        file_info: { mode: 0644, owner: root, group: root }
+      # The file-open guard: installed, and off until the owner turns it on.
+      - src: packaging/systemd/claimtag-guard.service
+        dst: /usr/lib/systemd/system/claimtag-guard.service
+        file_info: { mode: 0644, owner: root, group: root }
+      - src: packaging/guard/guard.conf
+        dst: /etc/claimtag/guard.conf
+        type: config|noreplace
+        file_info: { mode: 0644, owner: root, group: root }
+      - src: docs/GUARD.md
+        dst: /usr/share/doc/claimtag/GUARD.md
         file_info: { mode: 0644, owner: root, group: root }
       - src: plugins
         dst: /usr/share/claimtag/plugins

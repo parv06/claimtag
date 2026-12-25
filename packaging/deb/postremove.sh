@@ -7,7 +7,7 @@ fi
 # "remove" keeps the vault, so that installing again finds the secrets.
 # "purge" deletes the vault, the log, the settings and the user.
 if [ "$1" = "purge" ]; then
-    rm -rf /var/lib/claimtag /etc/claimtag /run/claimtag
+    rm -rf /var/lib/claimtag /etc/claimtag /run/claimtag /var/log/claimtag /run/claimtag-guard
     if getent passwd claimtag >/dev/null; then
         userdel claimtag >/dev/null 2>&1 || true
     fi

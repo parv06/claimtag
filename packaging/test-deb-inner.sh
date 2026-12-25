@@ -35,6 +35,14 @@ check "owner file names dev" grep -qx dev /etc/claimtag/owner
 check "owner file is root 0644" sh -c '[ "$(stat -c "%U %a" /etc/claimtag/owner)" = "root 644" ]'
 check "three programs installed" sh -c 'command -v claimtag && command -v claimtagd && command -v claimtag-host'
 check "unit file installed" test -f /usr/lib/systemd/system/claimtagd.service
+check "the guard is installed" sh -c 'command -v claimtag-guard && test -f /usr/lib/systemd/system/claimtag-guard.service'
+check "the guard's settings are root 0644" sh -c '[ "$(stat -c "%U %a" /etc/claimtag/guard.conf)" = "root 644" ]'
+deny  "the guard is not turned on by the install" sh -c 'ls /etc/systemd/system/*.wants/claimtag-guard.service'
+check "the install says how to turn the guard on" grep -q "systemctl enable --now claimtag-guard" /t/install.log
+check "the guard's settings are valid, with ~ as the owner's home" sh -c 'claimtag-guard check | grep -q "/home/dev/.ssh/id_\*"'
+deny  "the guard refuses to run without root" runuser -u dev -- claimtag-guard run
+check "the guard says it is not running" sh -c 'claimtag-guard status | grep -q "not running"'
+
 deny  "claimtagd refuses to run as root" /usr/bin/claimtagd --socket /t/root.sock --vault /t/v.json --audit /t/a.jsonl --owner-file /etc/claimtag/owner
 
 echo "== service, used by the owner"
@@ -81,9 +89,10 @@ stop_service
 dpkg -P claimtag >/t/purge.log 2>&1 && ok "dpkg -P" || { bad "dpkg -P"; cat /t/purge.log; }
 deny  "vault folder is gone" test -e /var/lib/claimtag
 deny  "settings folder is gone" test -e /etc/claimtag
+deny  "the guard's log folder is gone" test -e /var/log/claimtag
 deny  "system user is gone" getent passwd claimtag
 deny  "system group is gone" getent group claimtag
-deny  "no file of the package is left" sh -c 'ls /usr/bin/claimtag* /usr/share/claimtag /usr/share/doc/claimtag /usr/lib/systemd/system/claimtagd.service'
+deny  "no file of the package is left" sh -c 'ls /usr/bin/claimtag* /usr/share/claimtag /usr/share/doc/claimtag /usr/lib/systemd/system/claimtagd.service /usr/lib/systemd/system/claimtag-guard.service'
 
 echo "== $fails failed"
 [ "$fails" = 0 ] || { echo "--- daemon output"; cat /t/daemon.log; }
