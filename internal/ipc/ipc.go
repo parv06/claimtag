@@ -37,6 +37,15 @@ const (
 	OpReveal     = "reveal"
 	OpLog        = "log"
 	OpNote       = "note"
+	OpChip       = "chip"    // what the security chip says, and whether the vault is bound to it
+	OpSeal       = "seal"    // change the passphrase, bind the vault to the chip or release it
+	OpRecover    = "recover" // open a bound vault with the recovery key and seal it anew
+)
+
+// Values of Request.Seal.
+const (
+	SealChip       = "chip"       // the passphrase and this machine's security chip
+	SealPassphrase = "passphrase" // the passphrase alone
 )
 
 // Response codes for a request that did not succeed.
@@ -53,15 +62,26 @@ const (
 
 // Request is one message from a client. Which fields matter depends on Op.
 type Request struct {
-	Op         string         `json:"op"`
-	Name       string         `json:"name,omitempty"`
-	Value      []byte         `json:"value,omitempty"`      // add: the original
-	Passphrase []byte         `json:"passphrase,omitempty"` // init, unlock, reveal
-	Shape      bool           `json:"shape,omitempty"`      // add: also make a same-shape mask
-	Text       []byte         `json:"text,omitempty"`       // mask-text
-	Mask       string         `json:"mask,omitempty"`       // lookup-mask
-	Limit      int            `json:"limit,omitempty"`      // log
-	Binding    *vault.Binding `json:"binding,omitempty"`    // bind; absent clears it
+	Op         string `json:"op"`
+	Name       string `json:"name,omitempty"`
+	Value      []byte `json:"value,omitempty"`      // add: the original
+	Passphrase []byte `json:"passphrase,omitempty"` // init, unlock, reveal, bind, seal, recover
+	// NewPassphrase, for seal, replaces the passphrase. Absent keeps it.
+	NewPassphrase []byte `json:"new_passphrase,omitempty"`
+	// Seal says how the vault is to be locked from now on: SealChip or
+	// SealPassphrase. For init, absent means SealPassphrase; for seal,
+	// absent keeps what the vault has.
+	Seal string `json:"seal,omitempty"`
+	// NoRecovery, with SealChip, makes no recovery key: when the chip is
+	// gone, so is the vault.
+	NoRecovery bool `json:"no_recovery,omitempty"`
+	// Recovery, for recover, is the recovery key as the owner typed it.
+	Recovery []byte         `json:"recovery,omitempty"`
+	Shape    bool           `json:"shape,omitempty"`   // add: also make a same-shape mask
+	Text     []byte         `json:"text,omitempty"`    // mask-text
+	Mask     string         `json:"mask,omitempty"`    // lookup-mask
+	Limit    int            `json:"limit,omitempty"`   // log
+	Binding  *vault.Binding `json:"binding,omitempty"` // bind; absent clears it
 	// Claimed is what the caller says about itself. It is logged as a claim
 	// and never used for a decision.
 	Claimed *audit.Claimed `json:"claimed,omitempty"`
@@ -87,23 +107,43 @@ type Status struct {
 	PGBroker     string `json:"pg_broker,omitempty"`
 	LockFailures int64  `json:"memory_lock_failures"`
 	Dumpable     bool   `json:"dumpable"`
+	// Seal says what opens the vault: "passphrase", or "chip" for the
+	// passphrase together with this machine's security chip.
+	Seal string `json:"seal,omitempty"`
 	// Warnings are things about this machine's set-up that weaken the vault,
 	// each as one sentence.
 	Warnings []string `json:"warnings,omitempty"`
 }
 
+// Chip describes the machine's security chip and the vault's tie to it.
+type Chip struct {
+	Bound       bool `json:"bound"`        // the vault needs the chip, or the recovery key
+	HasRecovery bool `json:"has_recovery"` // a bound vault can be opened with a recovery key
+	// Device is where the service looks for the chip.
+	Device string `json:"device,omitempty"`
+	// Usable says that a chip answered and can hold the vault's key.
+	// Problem says why not.
+	Usable       bool   `json:"usable"`
+	Problem      string `json:"problem,omitempty"`
+	Manufacturer string `json:"manufacturer,omitempty"`
+}
+
 // Response is the service's answer.
 type Response struct {
-	OK      bool              `json:"ok"`
-	Code    string            `json:"code,omitempty"`
-	Error   string            `json:"error,omitempty"`
-	Status  *Status           `json:"status,omitempty"`
-	Secret  *vault.Meta       `json:"secret,omitempty"`
-	Secrets []vault.Meta      `json:"secrets,omitempty"`
-	Text    []byte            `json:"text,omitempty"`
-	Hits    []match.Hit       `json:"hits,omitempty"`
-	Value   []byte            `json:"value,omitempty"` // reveal only
-	Entries []json.RawMessage `json:"entries,omitempty"`
+	OK      bool         `json:"ok"`
+	Code    string       `json:"code,omitempty"`
+	Error   string       `json:"error,omitempty"`
+	Status  *Status      `json:"status,omitempty"`
+	Secret  *vault.Meta  `json:"secret,omitempty"`
+	Secrets []vault.Meta `json:"secrets,omitempty"`
+	Text    []byte       `json:"text,omitempty"`
+	Hits    []match.Hit  `json:"hits,omitempty"`
+	Value   []byte       `json:"value,omitempty"` // reveal only
+	Chip    *Chip        `json:"chip,omitempty"`
+	// Recovery is a new recovery key, as it is shown to the owner. It is
+	// sent once, by init, seal and recover, and kept nowhere.
+	Recovery []byte            `json:"recovery,omitempty"`
+	Entries  []json.RawMessage `json:"entries,omitempty"`
 }
 
 // Write sends one message.

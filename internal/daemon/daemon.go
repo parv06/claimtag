@@ -19,6 +19,7 @@ import (
 	"claimtag/internal/match"
 	"claimtag/internal/paths"
 	"claimtag/internal/secmem"
+	"claimtag/internal/tpm"
 	"claimtag/internal/vault"
 	"claimtag/rules"
 )
@@ -45,6 +46,11 @@ type Config struct {
 	// for tests and for a machine where every terminal is an AI tool's. The
 	// passphrase is still asked for where it was before.
 	AllowAgentCallers bool
+	// Chip is where the machine's security chip is found: empty for the
+	// kernel's device, or "unix:PATH" for the socket of a software chip,
+	// which the tests use. Nothing is asked of the chip until a vault is
+	// bound to it.
+	Chip string
 }
 
 // Server is one running service.
@@ -73,6 +79,9 @@ type Server struct {
 
 	pass passGate         // guarded by mu
 	now  func() time.Time // tests replace it
+
+	// openChip connects to the security chip. Tests replace it.
+	openChip func() (*tpm.Chip, error)
 }
 
 // Guessing the passphrase through the socket is slowed down. Three wrong
@@ -141,9 +150,11 @@ func (s *Server) tryPass(check func() error) error {
 // ownerOnly are the requests that only the owner may make: they let an
 // original out, say where one may go, or destroy one.
 var ownerOnly = map[string]string{
-	ipc.OpReveal: "seeing an original",
-	ipc.OpBind:   "saying where a secret may be sent",
-	ipc.OpRemove: "deleting a secret",
+	ipc.OpReveal:  "seeing an original",
+	ipc.OpBind:    "saying where a secret may be sent",
+	ipc.OpRemove:  "deleting a secret",
+	ipc.OpSeal:    "changing what opens the vault",
+	ipc.OpRecover: "opening the vault with the recovery key",
 }
 
 // Extension is a part of the service that needs to know when the vault locks
@@ -164,6 +175,7 @@ func New(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{cfg: cfg, uid: identity.CurrentUID(), log: log, aiTool: identity.AITool, now: time.Now}
+	s.openChip = func() (*tpm.Chip, error) { return tpm.Open(cfg.Chip) }
 	// A folder that was there before is not changed, only reported.
 	if dir := filepath.Dir(cfg.Paths.Vault); paths.PrivateProblem(dir) != "" {
 		s.warnings = append(s.warnings, "the vault's folder "+dir+" is not private: "+paths.PrivateProblem(dir))
@@ -396,6 +408,8 @@ func (s *Server) handle(conn *net.UnixConn) {
 	}
 	secmem.Wipe(req.Value)
 	secmem.Wipe(req.Passphrase)
+	secmem.Wipe(req.NewPassphrase)
+	secmem.Wipe(req.Recovery)
 	if entry.Op == "" {
 		entry.Op = req.Op
 	}
@@ -404,6 +418,7 @@ func (s *Server) handle(conn *net.UnixConn) {
 	s.log.Write(entry)
 	ipc.Write(conn, resp)
 	secmem.Wipe(resp.Value)
+	secmem.Wipe(resp.Recovery)
 }
 
 func limitClaim(c *audit.Claimed) *audit.Claimed {
@@ -442,8 +457,12 @@ func fromVaultErr(err error) (*ipc.Response, audit.Entry) {
 		return refuse(ipc.CodeLocked, "the vault is locked")
 	case errors.Is(err, vault.ErrNotFound):
 		return refuse(ipc.CodeNotFound, err.Error())
+	case errors.Is(err, keyseal.ErrWrongRecovery):
+		return refuse(ipc.CodeWrongPass, "wrong passphrase or recovery key")
 	case errors.Is(err, keyseal.ErrWrongKey):
 		return refuse(ipc.CodeWrongPass, "wrong passphrase")
+	case errors.Is(err, keyseal.ErrNoChip), errors.Is(err, keyseal.ErrOtherChip):
+		return refuse(ipc.CodeError, err.Error()+". With the recovery key the vault still opens: claimtag recover")
 	case errors.Is(err, vault.ErrTampered):
 		return refuse(ipc.CodeError, err.Error())
 	}
@@ -459,7 +478,7 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 		st := &ipc.Status{Version: Version, Initialized: s.v != nil, Locked: true, Broker: s.brokerA, PGBroker: s.pgA,
 			LockFailures: secmem.LockFailures(), Dumpable: dumpable(), Warnings: s.warnings}
 		if s.v != nil {
-			st.Locked, st.Secrets = s.v.Locked(), s.v.Count()
+			st.Locked, st.Secrets, st.Seal = s.v.Locked(), s.v.Count(), sealName(s.v.SealKind())
 		}
 		return &ipc.Response{OK: true, Status: st}, okEntry(audit.GotMetadata)
 
@@ -470,7 +489,11 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 		if len(req.Passphrase) < MinPassphraseLen {
 			return refuse(ipc.CodeBadRequest, fmt.Sprintf("the passphrase must have at least %d characters", MinPassphraseLen))
 		}
-		v, err := vault.Create(s.cfg.Paths.Vault, keyseal.NewPassphrase(req.Passphrase))
+		sealer, issued, err := s.newSealer(req.Seal, req.Passphrase, !req.NoRecovery)
+		if err != nil {
+			return refuse(ipc.CodeBadRequest, err.Error())
+		}
+		v, err := vault.Create(s.cfg.Paths.Vault, sealer)
 		if err != nil {
 			return refuse(ipc.CodeError, err.Error())
 		}
@@ -479,7 +502,10 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 			return refuse(ipc.CodeError, err.Error())
 		}
 		s.touch()
-		return &ipc.Response{OK: true}, okEntry(audit.GotNothing)
+		return &ipc.Response{OK: true, Recovery: issued()}, okEntry(audit.GotNothing)
+
+	case ipc.OpChip:
+		return &ipc.Response{OK: true, Chip: s.chip()}, okEntry(audit.GotMetadata)
 	}
 
 	if s.v == nil {
@@ -491,7 +517,7 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 
 	switch req.Op {
 	case ipc.OpUnlock:
-		if err := s.tryPass(func() error { return s.v.Unlock(keyseal.NewPassphrase(req.Passphrase)) }); err != nil {
+		if err := s.tryPass(func() error { return s.v.Unlock(s.sealer(req.Passphrase)) }); err != nil {
 			return fromVaultErr(err)
 		}
 		if err := s.rebuild(); err != nil {
@@ -500,6 +526,77 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 		}
 		s.touch()
 		return &ipc.Response{OK: true}, okEntry(audit.GotNothing)
+
+	case ipc.OpSeal:
+		// The passphrase is changed, or the vault is bound to the security
+		// chip or released from it. Whoever may do that decides what opens
+		// the vault from now on, so the passphrase is asked for again.
+		if s.v.Locked() {
+			return refuse(ipc.CodeLocked, "the vault is locked")
+		}
+		pass := req.Passphrase
+		if len(req.NewPassphrase) > 0 {
+			if len(req.NewPassphrase) < MinPassphraseLen {
+				return refuse(ipc.CodeBadRequest, fmt.Sprintf("the passphrase must have at least %d characters", MinPassphraseLen))
+			}
+			pass = req.NewPassphrase
+		}
+		kind := req.Seal
+		if kind == "" {
+			kind = sealName(s.v.SealKind())
+		}
+		sealer, issued, err := s.newSealer(kind, pass, !req.NoRecovery)
+		if err != nil {
+			return refuse(ipc.CodeBadRequest, err.Error())
+		}
+		if err := s.tryPass(func() error { return s.v.Check(s.sealer(req.Passphrase)) }); err != nil {
+			return fromVaultErr(err)
+		}
+		if err := s.v.Rekey(sealer); err != nil {
+			return refuse(ipc.CodeError, "nothing was changed: "+err.Error())
+		}
+		s.touch()
+		return &ipc.Response{OK: true, Recovery: issued()}, okEntry(audit.GotNothing)
+
+	case ipc.OpRecover:
+		// The chip that the vault is bound to is gone. The recovery key
+		// stands in for it once: the vault is opened and sealed anew at
+		// once, for this machine's chip or for the passphrase alone, so
+		// that it is never left in a state that only the old key opens.
+		if s.v.SealKind() != keyseal.KindChip {
+			return refuse(ipc.CodeBadRequest, "this vault is not bound to a security chip: it opens with the passphrase alone")
+		}
+		key, err := keyseal.ParseRecovery(string(req.Recovery))
+		if err != nil {
+			return refuse(ipc.CodeBadRequest, err.Error())
+		}
+		defer secmem.Wipe(key)
+		sealer, issued, err := s.newSealer(req.Seal, req.Passphrase, !req.NoRecovery)
+		if err != nil {
+			return refuse(ipc.CodeBadRequest, err.Error())
+		}
+		with := keyseal.NewChipRecovery(req.Passphrase, key)
+		wasLocked := s.v.Locked()
+		if err := s.tryPass(func() error {
+			if wasLocked {
+				return s.v.Unlock(with)
+			}
+			return s.v.Check(with)
+		}); err != nil {
+			return fromVaultErr(err)
+		}
+		if err := s.v.Rekey(sealer); err != nil {
+			if wasLocked {
+				s.lockNow()
+			}
+			return refuse(ipc.CodeError, "the recovery key is right, but the vault could not be sealed anew, so nothing was changed: "+err.Error())
+		}
+		if err := s.rebuild(); err != nil {
+			s.lockNow()
+			return fromVaultErr(err)
+		}
+		s.touch()
+		return &ipc.Response{OK: true, Recovery: issued()}, okEntry(audit.GotNothing)
 
 	case ipc.OpLock:
 		s.lockNow()
@@ -570,7 +667,7 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 		if len(req.Passphrase) == 0 {
 			return refuse(ipc.CodeWrongPass, "changing where a secret may be sent needs the passphrase again")
 		}
-		if err := s.tryPass(func() error { return s.v.Check(keyseal.NewPassphrase(req.Passphrase)) }); err != nil {
+		if err := s.tryPass(func() error { return s.v.Check(s.sealer(req.Passphrase)) }); err != nil {
 			return fromVaultErr(err)
 		}
 		m, err := s.v.SetBinding(req.Name, req.Binding)
@@ -603,7 +700,7 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 			return refuse(ipc.CodeLocked, "the vault is locked")
 		}
 		// The passphrase is asked for again: an unlocked vault is not enough to see an original.
-		if err := s.tryPass(func() error { return s.v.Check(keyseal.NewPassphrase(req.Passphrase)) }); err != nil {
+		if err := s.tryPass(func() error { return s.v.Check(s.sealer(req.Passphrase)) }); err != nil {
 			return fromVaultErr(err)
 		}
 		resp := &ipc.Response{OK: true}
@@ -620,6 +717,78 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 		return resp, okEntry(audit.GotOriginal, id)
 	}
 	return refuse(ipc.CodeBadRequest, "unknown operation")
+}
+
+// sealer returns what opens the vault as it is now, for passphrase.
+func (s *Server) sealer(passphrase []byte) keyseal.Sealer {
+	if s.v.SealKind() == keyseal.KindChip {
+		return keyseal.NewChip(passphrase, s.openChip)
+	}
+	return keyseal.NewPassphrase(passphrase)
+}
+
+func sealName(kind string) string {
+	if kind == keyseal.KindChip {
+		return ipc.SealChip
+	}
+	return ipc.SealPassphrase
+}
+
+// newSealer returns what a vault is to be sealed with from now on, and a
+// function that gives the recovery key it made, as text, once the sealer was
+// used.
+func (s *Server) newSealer(seal string, passphrase []byte, recovery bool) (keyseal.Sealer, func() []byte, error) {
+	switch seal {
+	case "", ipc.SealPassphrase:
+		return keyseal.NewPassphrase(passphrase), func() []byte { return nil }, nil
+	case ipc.SealChip:
+		c := keyseal.NewChip(passphrase, s.openChip)
+		if recovery {
+			c.WithRecoveryKey()
+		}
+		return c, func() []byte {
+			key := c.RecoveryKey()
+			if key == nil {
+				return nil
+			}
+			defer secmem.Wipe(key)
+			return []byte(keyseal.FormatRecovery(key))
+		}, nil
+	}
+	return nil, nil, fmt.Errorf("a vault can be sealed with %q or %q", ipc.SealPassphrase, ipc.SealChip)
+}
+
+// chip asks the security chip about itself. It changes nothing in the chip.
+func (s *Server) chip() *ipc.Chip {
+	out := &ipc.Chip{Device: s.cfg.Chip}
+	if out.Device == "" {
+		out.Device = tpm.DefaultDevice
+	}
+	if s.v != nil {
+		out.Bound = s.v.SealKind() == keyseal.KindChip
+		out.HasRecovery = s.v.HasRecovery()
+	}
+	chip, err := s.openChip()
+	if err != nil {
+		out.Problem = err.Error()
+		return out
+	}
+	defer chip.Close()
+	info, err := chip.Info()
+	switch {
+	case err != nil:
+		out.Problem = err.Error()
+	case info.Family != "2.0":
+		out.Problem = "the chip is not a TPM 2.0"
+	case info.OwnerPassword:
+		out.Problem = tpm.ErrOwnerPassword.Error()
+	case !info.StorageEnabled:
+		out.Problem = tpm.ErrDisabled.Error()
+	default:
+		out.Usable = true
+	}
+	out.Manufacturer = info.Manufacturer
+	return out
 }
 
 // note writes a client's own report to the log. Only hook events may be reported this way.

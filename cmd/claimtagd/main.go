@@ -16,7 +16,15 @@ import (
 
 	"claimtag/internal/daemon"
 	"claimtag/internal/paths"
+	"claimtag/internal/tpm"
 )
+
+func orNone(s string) string {
+	if s == "" {
+		return "none on this system"
+	}
+	return s
+}
 
 func main() {
 	p := paths.Resolve()
@@ -31,6 +39,7 @@ func main() {
 	ownerFile := fs.String("owner-file", "", "read the owner from this file; used by the packaged service")
 	fs.Bool("foreground", true, "run in the foreground (the only mode)")
 	background := fs.Bool("background", false, "Windows: let go of the console window; used when the service starts at sign-in")
+	chip := fs.String("tpm-device", "", "where the machine's security chip is found (default "+orNone(tpm.DefaultDevice)+"); 'unix:PATH' is the socket of a software chip, for tests")
 	agentCallers := fs.String("agent-callers", "refuse", "'refuse' or 'allow' reveal, bind and remove from a program that an AI tool started; the passphrase is asked for either way")
 	version := fs.Bool("version", false, "print the version and exit")
 	fs.Parse(os.Args[1:])
@@ -59,7 +68,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "claimtagd: --agent-callers is 'refuse' or 'allow'")
 		os.Exit(1)
 	}
-	if err := run(p, *idle, *brokerAddr, *pgAddr, ownerUID, *agentCallers == "allow"); err != nil {
+	if err := run(p, *idle, *brokerAddr, *pgAddr, ownerUID, *agentCallers == "allow", *chip); err != nil {
 		fmt.Fprintln(os.Stderr, "claimtagd:", err)
 		os.Exit(1)
 	}
@@ -102,11 +111,11 @@ func resolveOwner(owner, file string) (*int, error) {
 	return &uid, nil
 }
 
-func run(p paths.Paths, idle time.Duration, brokerAddr, pgAddr string, owner *int, allowAgentCallers bool) error {
+func run(p paths.Paths, idle time.Duration, brokerAddr, pgAddr string, owner *int, allowAgentCallers bool, chip string) error {
 	if err := daemon.Harden(); err != nil {
 		return err
 	}
-	srv, err := daemon.New(daemon.Config{Paths: p, Idle: idle, Owner: owner, AllowAgentCallers: allowAgentCallers})
+	srv, err := daemon.New(daemon.Config{Paths: p, Idle: idle, Owner: owner, AllowAgentCallers: allowAgentCallers, Chip: chip})
 	if err != nil {
 		return err
 	}
