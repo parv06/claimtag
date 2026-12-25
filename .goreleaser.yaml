@@ -59,18 +59,35 @@ archives:
     format_overrides:
       - goos: windows
         formats: [zip]
+    # The same commit gives the same archive, whoever builds it, where and
+    # when: every file carries the commit's date and root as its owner, not
+    # the builder's name and clock.
+    builds_info:
+      owner: root
+      group: root
+      mtime: "{{ .CommitDate }}"
     files:
-      - LICENSE
-      - NOTICE
-      - README.md
-      - SECURITY.md
-      - docs/*.md
-      - packaging/systemd/claimtagd.service
-      - packaging/systemd/claimtagd-tpm.conf
-      - packaging/systemd/claimtag-guard.service
-      - packaging/guard/guard.conf
+      - src: LICENSE
+        info: &same { owner: root, group: root, mtime: "{{ .CommitDate }}" }
+      - src: NOTICE
+        info: *same
+      - src: README.md
+        info: *same
+      - src: SECURITY.md
+        info: *same
+      - src: docs/*.md
+        info: *same
+      - src: packaging/systemd/claimtagd.service
+        info: *same
+      - src: packaging/systemd/claimtagd-tpm.conf
+        info: *same
+      - src: packaging/systemd/claimtag-guard.service
+        info: *same
+      - src: packaging/guard/guard.conf
+        info: *same
       - src: plugins
         dst: plugins
+        info: *same
 
 nfpms:
   - id: deb
@@ -85,6 +102,8 @@ nfpms:
     license: Apache-2.0
     section: utils
     priority: optional
+    # The commit's date on the package and on every file in it.
+    mtime: "{{ .CommitDate }}"
     bindir: /usr/bin
     dependencies: [passwd]
     recommends: [systemd]
