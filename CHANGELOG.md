@@ -18,6 +18,17 @@ First public version of the source. No release has been tagged and no package ha
 - Packaging: `.deb` with a sandboxed system service, npm package, PyPI wheels.
 - `leak-bench`, a test bench that runs leak routes against the tool and reports which ones leak.
 
+- **macOS and Windows support, experimental.** The programs build for both, on x86-64 and ARM64. Each system has its own way to identify callers, lock memory, choose folders and announce the browser bridge; see `docs/PLATFORMS.md`. Not yet run on a real Mac or Windows machine.
+- `claimtag service install | uninstall | status`: start the vault at sign-in through systemd, launchd or the Windows Run key.
+- `scripts/install.sh` and `scripts/install.ps1`: build and install without admin rights.
+- Protected paths are matched without regard to case on macOS and Windows, and with either slash on Windows.
+- Release archives, the npm package and the wheels now carry programs for all three systems.
+
+### Changed
+
+- The fixed socket of the packaged service (`/run/claimtag/claimtagd.sock`) is tried on Linux only.
+- Fake key-shaped values in tests are written so that secret scanners do not take them for keys.
+
 ### Known limits
 
 See "What this does not stop" in the README and `docs/THREAT-MODEL.md`.
