@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -27,7 +26,7 @@ import (
 const maxFileSize = 8 << 20
 
 func init() {
-	register("init", "init", "create the vault and set its passphrase", cmdInit)
+	register("init", "init [--tpm]", "create the vault and set its passphrase; --tpm also binds it to this machine's security chip", cmdInit)
 	register("unlock", "unlock", "unlock the vault with the passphrase", cmdUnlock)
 	register("lock", "lock", "lock the vault now", cmdLock)
 	register("add", "add NAME [--shape]", "store a secret; the value comes from a hidden prompt or standard input", cmdAdd)
@@ -44,29 +43,50 @@ func init() {
 func cmdInit(args []string) error {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	fd := passFlag(fs)
+	chip := fs.Bool("tpm", false, "bind the vault to this machine's security chip (TPM 2.0): a copy of the vault file then opens nowhere else")
+	noKey := fs.Bool("no-recovery-key", false, "with --tpm: make no recovery key, so that the vault is lost when the chip is gone")
+	allowPipe := pipeFlag(fs)
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}
-	pass, err := readPassphrase(fmt.Sprintf("New passphrase (at least %d characters): ", daemon.MinPassphraseLen), *fd)
+	req := &ipc.Request{Op: ipc.OpInit}
+	if *chip {
+		if !*noKey {
+			if err := canShow(*allowPipe); err != nil {
+				return err
+			}
+		}
+		st, err := call(&ipc.Request{Op: ipc.OpChip})
+		if err != nil {
+			return err
+		}
+		if !st.Chip.Usable {
+			msg := "this machine's security chip cannot be used: " + st.Chip.Problem
+			if hint := chipHint(st.Chip.Problem); hint != "" {
+				msg += ". " + hint
+			}
+			return errors.New(msg)
+		}
+		req.Seal, req.NoRecovery = ipc.SealChip, *noKey
+	}
+	pass, err := readNewPassphrase(*fd)
 	if err != nil {
 		return err
 	}
 	defer secmem.Wipe(pass)
-	if *fd < 0 {
-		again, err := readPassphrase("Repeat the passphrase: ", -1)
-		if err != nil {
-			return err
-		}
-		same := bytes.Equal(pass, again)
-		secmem.Wipe(again)
-		if !same {
-			return errors.New("the two passphrases differ")
-		}
-	}
-	if _, err := call(&ipc.Request{Op: ipc.OpInit, Passphrase: pass}); err != nil {
+	req.Passphrase = pass
+	resp, err := call(req)
+	if err != nil {
 		return err
 	}
 	fmt.Println("The vault is created and unlocked. There is no way to recover a lost passphrase.")
+	if *chip {
+		fmt.Println("It is bound to this machine's security chip: a copy of the vault file opens nowhere else.")
+		if *noKey {
+			fmt.Println("No recovery key was made: when the chip is gone, reset or replaced, the vault is lost.")
+		}
+		showRecovery(resp.Recovery)
+	}
 	return nil
 }
 
@@ -450,6 +470,11 @@ func cmdStatus(args []string) error {
 		state = "locked (run 'claimtag unlock')"
 	}
 	fmt.Printf("Service:  claimtagd %s, running\n", st.Version)
+	if st.Seal == ipc.SealChip {
+		// Which chip is not known before an unlock: the file may have
+		// come from another machine.
+		state += "; bound to a security chip"
+	}
 	fmt.Printf("Vault:    %s\n", state)
 	fmt.Printf("Secrets:  %d\n", st.Secrets)
 	if st.Broker != "" {
