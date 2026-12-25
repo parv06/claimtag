@@ -1,0 +1,9 @@
+/bin/
+/dist/
+node_modules/
+.wxt/
+.output/
+*.vsix
+build/
+.gradle/
+*.tmp

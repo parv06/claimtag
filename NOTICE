@@ -1,0 +1,10 @@
+claimtag
+Copyright 2026 The claimtag authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It includes these Go modules, each under a BSD 3-clause licence
+(Copyright The Go Authors):
+  golang.org/x/crypto
+  golang.org/x/sys
+  golang.org/x/term
