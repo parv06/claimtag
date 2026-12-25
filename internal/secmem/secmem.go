@@ -2,17 +2,18 @@
 //
 // A Buf is its own anonymous memory mapping. The garbage collector never sees
 // it, so it is never copied or moved. The mapping is locked into RAM (kept out
-// of swap) and excluded from core dumps, and it is overwritten before release.
+// of swap) and it is overwritten before release. On Linux it is also excluded
+// from core dumps.
+//
+// The memory itself comes from the operating system: mmap and mlock on Linux
+// and macOS (mem_unix.go), VirtualAlloc and VirtualLock on Windows
+// (mem_windows.go).
 package secmem
 
-import (
-	"sync/atomic"
-
-	"golang.org/x/sys/unix"
-)
+import "sync/atomic"
 
 // lockFailures counts buffers that could not be locked into RAM, which
-// happens when the process is over its RLIMIT_MEMLOCK. The buffer is still
+// happens when the process is over its limit for locked memory. The buffer is still
 // usable; the status command reports the count.
 var lockFailures atomic.Int64
 
@@ -27,17 +28,16 @@ type Buf struct {
 
 // New returns a zeroed buffer of n bytes.
 func New(n int) (*Buf, error) {
-	page := unix.Getpagesize()
+	page := pageSize()
 	size := (n + page - 1) / page * page
 	if size == 0 {
 		size = page
 	}
-	m, err := unix.Mmap(-1, 0, size, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_ANON|unix.MAP_PRIVATE)
+	m, locked, err := alloc(size)
 	if err != nil {
 		return nil, err
 	}
-	_ = unix.Madvise(m, unix.MADV_DONTDUMP)
-	if err := unix.Mlock(m); err != nil {
+	if !locked {
 		lockFailures.Add(1)
 	}
 	return &Buf{mapped: m, n: n}, nil
@@ -68,8 +68,7 @@ func (b *Buf) Free() {
 		return
 	}
 	Wipe(b.mapped)
-	_ = unix.Munlock(b.mapped)
-	_ = unix.Munmap(b.mapped)
+	release(b.mapped)
 	b.mapped = nil
 	b.n = 0
 }
