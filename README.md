@@ -297,7 +297,7 @@ They need your passphrase, and Argon2id makes every guess slow. On Linux you can
 One thing: the address it calls. The app keeps reading its key from `.env`; that key is now a mask, and the broker's address comes from an environment variable that `claimtag run` sets.
 
 **My app talks to a database, not an HTTP API.**
-The broker handles HTTPS APIs only in this version. A secret you cannot route through the broker can still be kept out of files and prompts, but your app then needs the original, and wherever an original is, it can leak.
+For PostgreSQL there is a second broker: `claimtag bind NAME --scheme postgres --host db.example.com`, and your app connects to the broker's address with the mask as its password ([docs/BROKER.md](docs/BROKER.md)). Other databases are not covered yet. A secret you cannot route through a broker can still be kept out of files and prompts, but your app then needs the original, and wherever an original is, it can leak.
 
 **Can the AI tool just ask the vault for the secret?**
 It can ask. Only `reveal` returns an original, and `reveal` needs your passphrase, which the tool does not have. Every request is logged. Never type the passphrase into an AI tool.

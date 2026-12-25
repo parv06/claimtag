@@ -22,6 +22,10 @@ You can expect an answer within 7 days. This is a one-person project, so a fix m
 
 The limits listed in [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) and in the README under "What this does not stop" are known and are part of the design. A new way around a "partly stopped" route is still welcome as a normal issue.
 
+## Checking a release
+
+Every file of a release is listed in `SHA256SUMS`, GitHub holds a signed statement of where each was built, and the archives, the `.deb`, the npm package and the wheels can be rebuilt byte for byte from the tag. [docs/RELEASE.md](docs/RELEASE.md), "Checking a download", has the three commands.
+
 ## Supported versions
 
 Only the latest release.

@@ -44,6 +44,7 @@ First public version of the source. No release has been tagged and no package ha
 - `claimtag doctor`: one command that checks the service, the vault, the hooks of every AI tool, the project and the machine, and names the fix for each fault.
 - **Binding the vault to the security chip** (Linux, off until you ask for it). `claimtag tpm bind`, or `claimtag init --tpm`: the vault then opens with the passphrase and a secret that only this machine's TPM 2.0 chip gives out, so a copy of the vault file opens nowhere else. A recovery key, shown once, stands in for the chip when it is reset or the machine dies: `claimtag recover`. The chip is asked with six commands that are written out in `internal/tpm`, with no new dependency; nothing is stored in the chip and its lock against guessing is never touched. `packaging/systemd/claimtagd-tpm.conf` lets the packaged service use the chip's device and no other. What the binding does not give (a program on the same machine, a tapped bus, the state of the boot) is in `docs/CRYPTO.md`.
 - `claimtag passphrase`: changes the passphrase. The vault gets a new data key and every secret is encrypted again.
+- **Releases that can be checked.** Pushing a version tag builds every file twice on two machines, compares them, has GitHub sign where they came from, and leaves a draft release for a person to publish (`.github/workflows/release.yml`). The same commit gives the same archives, `.deb`, npm package and wheels byte for byte: `scripts/repro-check.sh` checks that on every push, and `scripts/verify-release.sh` lets anyone rebuild a release and compare. See `docs/RELEASE.md`.
 - 51 more key formats (66 in all), among them xAI, Groq, Google OAuth, PyPI, Docker Hub, Shopify, DigitalOcean, Supabase, Doppler, HashiCorp Vault, Terraform Cloud, Tailscale, 1Password, age, Slack and Discord webhooks.
 
 ### Changed
@@ -51,6 +52,7 @@ First public version of the source. No release has been tagged and no package ha
 - The audit log no longer grows without end: at 16 MiB the file is put aside as `audit.log.1` and a new one is begun.
 - The fixed socket of the packaged service (`/run/claimtag/claimtagd.sock`) is tried on Linux only.
 - Fake key-shaped values in tests are written so that secret scanners do not take them for keys.
+- The release archives no longer record the login name of whoever built them, nor the dates of the files on that machine: every file carries the commit's date and `root`.
 
 ### Known limits
 

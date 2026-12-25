@@ -1,6 +1,8 @@
 # Release
 
-Nothing in this repository publishes by itself. `make packages` builds everything locally; each upload below is a separate step that a person takes.
+Nothing in this repository publishes by itself. `make packages` builds everything locally. Pushing a version tag makes GitHub build a release and leave it as a **draft**; publishing the draft, and every upload to a registry or a store, is a separate step that a person takes.
+
+No release has been made yet, so the release workflow has never run on GitHub. Its commands were run by hand on one machine, in two separate copies of one tagged commit.
 
 ## Before the first public release
 
@@ -14,13 +16,39 @@ Nothing in this repository publishes by itself. `make packages` builds everythin
 - [ ] `make test` passes on a clean checkout.
 - [ ] `packaging/test-deb.sh` passes. It needs Docker: it installs the package in a throwaway Ubuntu container with no network, uses the vault as its owner, checks that every other user is refused, then removes and purges it. The container has no systemd, so the script starts the service by hand with the unit's own command line.
 - [ ] `packaging/test-postgres.sh` passes. It needs Docker, `psql` and `openssl`: it starts PostgreSQL in a throwaway container with a test certificate and runs queries, cancels, refusals and the password guard through the broker.
+- [ ] `packaging/test-units.sh`, `packaging/test-guard.sh`, `packaging/test-clipboard.sh` and `packaging/test-tpm.sh` pass. They need Docker too.
+- [ ] `scripts/repro-check.sh` says "the same".
+
+## Cutting a release
+
+1. Bring the version in line everywhere: `extension/package.json`, `editors/vscode/package.json`, `editors/jetbrains/build.gradle.kts` and the two plugin manifests under `plugins/`. In `CHANGELOG.md`, rename "Unreleased" to the version.
+2. `python3 scripts/check-version.py 0.1.0` must end with "Every part says 0.1.0."
+3. Commit, push, and wait for CI to pass on that commit.
+4. Tag that commit and push the tag:
+
+       git tag -a v0.1.0 -m "claimtag 0.1.0"
+       git push origin v0.1.0
+
+   A release candidate is `v0.1.0-rc.1`. The manifests still say `0.1.0`, because a browser extension cannot say "candidate".
+5. Watch the `release` workflow. It has three jobs:
+
+   | Job | What it does | Rights |
+   | --- | --- | --- |
+   | build | Checks the version, then builds every file in the table below and a list of what the programs are built from (SPDX). | read the repository |
+   | rebuild | Builds the same tag again on a second machine. | read the repository |
+   | draft | Compares the two builds, has GitHub sign a statement of where the files came from, makes a draft release with the files and `SHA256SUMS`. Runs no build. | write releases, ask for a signature |
+
+   When the two builds differ, no draft is made.
+6. Read the draft on GitHub: the notes, the 21 or 22 files, `SHA256SUMS`. Then press "Publish release". Until then nobody else sees it.
+
+The draft holds the npm package and the wheels as files. It uploads them nowhere.
 
 ## What is built, and where it would go
 
 | Package | Built by | File | Goes to |
 | --- | --- | --- | --- |
 | Source | `git tag v0.1.0` | the repository | GitHub |
-| Programs | `goreleaser release` | `dist/claimtag_<v>_linux_<arch>.tar.gz`, `checksums.txt` | a GitHub release |
+| Programs | `goreleaser release` | `dist/claimtag_<v>_<linux or darwin>_<arch>.tar.gz`, `dist/claimtag_<v>_windows_<arch>.zip` | a GitHub release |
 | Ubuntu and Debian | `goreleaser release` | `dist/claimtag_<v>_<arch>.deb` | a GitHub release (an apt repository comes later) |
 | npm | `packaging/build-packages.py` | `dist/npm/claimtag-<v>.tgz` | `npm publish dist/npm/claimtag-<v>.tgz` |
 | PyPI | `packaging/build-packages.py` | `dist/pypi/*.whl` | `twine upload dist/pypi/*.whl` |
@@ -34,9 +62,39 @@ Nothing in this repository publishes by itself. `make packages` builds everythin
 
 The npm package and the wheels take the version given to `build-packages.py`. The programs inside take theirs from the git tag, so tag first, then build, and the two agree.
 
+## Checking a download
+
+For the person who downloads a release.
+
+    sha256sum --check --ignore-missing SHA256SUMS
+    gh attestation verify claimtag_0.1.0_linux_amd64.tar.gz -R OWNER/claimtag
+
+The first line says the file is the one the release lists. The second asks GitHub for the signed statement that this exact file was built by the `release` workflow of this repository from the tagged commit. It proves where the file came from. It does not prove that the source is free of faults, and it rests on GitHub's own signing service.
+
+To depend on nobody, build it yourself and compare:
+
+    git checkout v0.1.0
+    scripts/verify-release.sh 0.1.0 path/to/SHA256SUMS
+
+`claimtag version`, and `go version -m` on any of the programs, show the commit a program was built from.
+
+## The same commit gives the same files
+
+The archives, the `.deb`, the npm package and the wheels come out byte for byte the same wherever and whenever the tagged commit is built. Every file in them carries the commit's date and `root` as its owner, the programs are built with `-trimpath`, and nothing records the builder's name, folder or clock. `scripts/repro-check.sh` builds the last commit twice in two folders and compares all 35 files (20 programs and 15 packages); CI runs it on every push.
+
+What must be the same for that:
+
+- The Go version. `go.mod` names it, and Go fetches that version by itself.
+- The GoReleaser version, named in `.github/workflows/release.yml`. It packs the archives and the `.deb`.
+- For the npm package and the wheels also the npm and Python on the building machine, because they do the compressing. With another version the package can differ while the programs inside are the same; unpack both to compare.
+
+Not reproducible, and not claimed to be: the browser extension's zip files, the `.vsix` and the JetBrains plugin. Their build tools record the time of the build. They are in `SHA256SUMS` and in the signed statement, built once.
+
+What was tested: two builds on one Linux machine, in different folders, a few seconds apart, of the ordinary snapshot and of a tagged commit. Not tested: two different machines, another operating system, another day's package mirrors.
+
 ## Order
 
-1. Tag, build, and run `make test` against the tagged commit.
-2. Publish the source and the GitHub release.
+1. Tag, and let the workflow build the draft ("Cutting a release" above).
+2. Publish the draft.
 3. npm and PyPI, which cannot be undone: a version number can never be used again.
 4. The stores. Each has a review that takes days.
