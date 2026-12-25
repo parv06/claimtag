@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>claimtag</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <h1>claimtag</h1>
+    <p id="vault" class="line">Checking the vault…</p>
+    <p id="site" class="line"></p>
+    <label class="row"><input type="checkbox" id="allow" /> <span>Leave this site alone (originals pass)</span></label>
+    <label class="row"><input type="checkbox" id="every" /> <span>Protect every site</span></label>
+    <p class="hint" id="every-hint">Off: only the AI chat sites in the built-in list are protected.</p>
+    <h2>Last masked</h2>
+    <ul id="recent"><li class="hint">Nothing yet.</li></ul>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

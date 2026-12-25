@@ -1,0 +1,12 @@
+:root { color-scheme: light dark; }
+body { font: 13px/1.45 system-ui, sans-serif; width: 320px; margin: 0; padding: 12px 14px; }
+h1 { font-size: 15px; margin: 0 0 8px; }
+h2 { font-size: 12px; margin: 14px 0 4px; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.7; }
+.line { margin: 4px 0; }
+.row { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0 0; }
+.hint { opacity: 0.7; margin: 4px 0; }
+.good { color: #1a7f37; } .warn { color: #9a6700; }
+ul { margin: 0; padding: 0; list-style: none; }
+li { padding: 3px 0; overflow-wrap: anywhere; }
+code { font-size: 12px; }
+@media (prefers-color-scheme: dark) { .good { color: #3fb950; } .warn { color: #d29922; } }
