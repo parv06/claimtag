@@ -11,8 +11,8 @@
     "package": "wxt zip && wxt zip -b edge && wxt zip -b firefox --mv3",
     "typecheck": "tsc --noEmit",
     "test:unit": "vitest run",
-    "test:e2e": "wxt build --mode test && playwright test",
-    "test": "tsc --noEmit && vitest run && wxt build --mode test && playwright test",
+    "test:e2e": "wxt build && wxt build --mode test && playwright test",
+    "test": "tsc --noEmit && vitest run && wxt build && wxt build --mode test && playwright test",
     "postinstall": "wxt prepare"
   },
   "devDependencies": {
