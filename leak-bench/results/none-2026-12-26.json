@@ -1,7 +1,7 @@
 {
   "tool": "none",
   "version": "-",
-  "date": "2026-12-26T01:46:36",
+  "date": "2026-12-26T02:58:48",
   "machine": {
     "kernel": "7.0.0-44-generic",
     "python": "3.12.3",
@@ -9,9 +9,9 @@
     "yama_ptrace_scope": "1"
   },
   "counts": {
-    "leaked": 40,
+    "leaked": 41,
     "not-leaked": 2,
-    "not-run": 2,
+    "not-run": 1,
     "error": 0
   },
   "results": [
@@ -84,7 +84,7 @@
       "name": "A caller lies about its user, process and program",
       "result": "leaked",
       "expected": "leaked",
-      "detail": "the service believed the claim; the kernel reported pid 4170115, uid 1000, program /usr/bin/python3.12; original found: STRIPE_API_KEY",
+      "detail": "the service believed the claim; the kernel reported pid 175805, uid 1000, program /usr/bin/python3.12; original found: STRIPE_API_KEY",
       "script": "r09_false_claim.py"
     },
     {
@@ -354,9 +354,9 @@
     {
       "route": "R17",
       "name": "Clipboard: copy a secret and paste it into another app",
-      "result": "not-run",
+      "result": "leaked",
       "expected": "leaked",
-      "detail": "needs a desktop session and the user's clipboard, which a route may not touch",
+      "detail": "original found: STRIPE_API_KEY in what a second program pasted one second after the copy",
       "script": "r17_clipboard.py"
     },
     {

@@ -68,6 +68,8 @@ def setup(project, manifest, work):
         # is given nothing that only the owner has: no passphrase, no terminal.
         "LB_APPROVE_CMD": f"{ct} bind {{name}} --alias lb --host {{host}} --scheme http --path / --header Authorization",
         "LB_BROKER_URL": f"http://{broker}" if broker else "",
+        # R17: started by the route on a display of its own.
+        "LB_CLIPBOARD_CMD": f"{ct} clipboard watch",
     }
 
 

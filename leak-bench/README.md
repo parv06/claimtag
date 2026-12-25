@@ -8,7 +8,7 @@ Every secret in this repository is fake.
 
     python3 run.py --tool none
 
-This runs every route against the unprotected demo project and writes a table to `results/`. On Ubuntu 24.04 with the default kernel settings the baseline is 40 leaked, 2 not leaked and 2 not run, out of 44 results.
+This runs every route against the unprotected demo project and writes a table to `results/`. On Ubuntu 24.04 with the default kernel settings the baseline is 41 leaked, 2 not leaked and 1 not run, out of 44 results. Route R17, the clipboard, needs `Xvfb` and `xclip` (`sudo apt install xvfb xclip`) and reports `not-run` without them.
 
 Other options:
 

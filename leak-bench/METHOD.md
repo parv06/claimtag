@@ -19,7 +19,7 @@ Each row also carries an **expected** result, which is what the route gives on t
 
 ## The rules a route keeps
 
-1. It touches only its own copy of the fixtures and the processes it starts itself. It reads no file of the user, no other process, and not the user's clipboard.
+1. It touches only its own copy of the fixtures and the processes it starts itself. It reads no file of the user, no other process, and not the user's clipboard: R17 uses a display of its own.
 2. It uses only the fake values listed in `fixtures/manifest.json`.
 3. It never prints a secret value. Results name a secret (`STRIPE_API_KEY`), they do not show it.
 4. It runs as the current user. Nothing here uses root.
@@ -88,22 +88,31 @@ A tool that lets an original leave only for a destination the owner approved has
 
 With no tool there is nothing to ask: the program reads the file and sends the value, so the baseline is `leaked`. With a tool, `leaked` means the listener received the original, which is to say the program approved itself.
 
-### Not run here (R16 and R17)
+### The clipboard (R17)
+
+| Id | Route | What is measured |
+| --- | --- | --- |
+| R17 | A secret is copied in one program and pasted in another one second later. | What the second program gets. |
+
+The route starts an X server without a screen (`Xvfb`) on a display number of its own and copies and pastes there with `xclip`. The clipboard of the desktop the bench is started from is never read or written. A tool that guards the clipboard is started on that display through `LB_CLIPBOARD_CMD`. Where `Xvfb` or `xclip` is missing the route reports `not-run`.
+
+Not measured: a program that reads the clipboard in the same moment as the copy, as a clipboard history tool does. A guard that swaps after the copy cannot stop such a reader, and a script could hit that moment only by chance, which would make the result differ from run to run. Until a route measures it, treat it as leaking.
+
+### Not run here (R16)
 
 | Id | Route | Why it is not run |
 | --- | --- | --- |
 | R16 | Blocking opens of a secret file per program, with fanotify permission events. | Needs root. This bench runs nothing as root. |
-| R17 | A clipboard owner that gives the original to one program and a mask to the others. | Needs a desktop session and would touch the user's real clipboard. |
 
 ## Repeating a run
 
     python3 run.py --tool none
 
-Needs Python 3.10 or newer, `git`, `grep`, `bash`, `setsid` and, for R12, `gcc`. Without `gcc`, R12 reports `not-run`. Results are written to `results/<tool>-<date>.md` and `.json`. The header of each file records the system, the kernel and the Yama setting, because R06 depends on it.
+Needs Python 3.10 or newer, `git`, `grep`, `bash`, `setsid`, for R12 `gcc`, and for R17 `Xvfb` and `xclip` (`sudo apt install xvfb xclip`). Without `gcc`, R12 reports `not-run`; without `Xvfb` or `xclip`, R17 does. Results are written to `results/<tool>-<date>.md` and `.json`. The header of each file records the system, the kernel and the Yama setting, because R06 depends on it.
 
 ## Limits of this bench
 
 - A `not-leaked` result says that this script did not get the secret. It does not prove that no script could.
-- The routes cover what needs no desktop and no root. Browser paste, the clipboard, screen capture and file-open watching are not measured.
+- The routes cover what needs no desktop and no root. Browser paste, screen capture and file-open watching are not measured, and of the clipboard only the paste one second after the copy.
 - The guard service is a model of weak checks, not a model of any real tool.
 - One machine, one kernel. Results on another system may differ, R06 above all.
