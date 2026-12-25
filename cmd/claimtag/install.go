@@ -245,7 +245,8 @@ func init() {
 		},
 		notes: []string{
 			"a plugin cannot carry permission rules, so the rules below go into a settings file.",
-			"the rules stop reads the hook never sees, such as a file named with @ in a prompt.",
+			"the rules stop reads the hook never sees: a file brought in as editor context, or a path pasted into a prompt. (A prompt that names a protected path with @ is stopped by the hook as well.)",
+			"the plugin's hooks stop the prompt or the tool call when the claimtag command is missing, crashes or runs out of time. That needs Claude Code 2.1.295 or newer. If it ever locks you out: put the claimtag command back on PATH, or run 'claude plugin disable claimtag'.",
 		},
 		changes: func(opts installOpts) ([]change, error) {
 			target := opts.settings
@@ -285,6 +286,7 @@ func init() {
 		notes: []string{
 			"Codex has no file-read tool of its own: files are read through shell commands, which the hook checks on a best-effort basis.",
 			"Codex cannot rewrite tool output. When output holds a secret, the hook replaces the whole result with a message that carries the masked output.",
+			"if the claimtag command is missing, crashes or runs out of time, Codex carries on; it has no setting for that.",
 		},
 	}
 }

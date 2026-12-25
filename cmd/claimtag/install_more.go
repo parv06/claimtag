@@ -100,6 +100,7 @@ func init() {
 			"Copilot's events do not carry their own name, so each hook passes it with --event.",
 			"a command hook cannot stop or change a prompt in Copilot: prompts are not checked.",
 			"Copilot treats a hook that fails to start as a refusal, so every tool call is denied on a machine where the claimtag command is missing.",
+			"a hook that runs out of time is skipped: Copilot then carries on with the tool call.",
 		},
 		changes: func(opts installOpts) ([]change, error) {
 			entry := func(event string, sec int) []any {
@@ -121,7 +122,8 @@ func init() {
 		title: "Grok Build (formerly Cursor), Agents Window: hooks in .cursor/hooks.json",
 		notes: []string{
 			"only the output of MCP tools can be replaced. For a shell command the hook can only tell the model not to repeat a secret it has already seen.",
-			"hooks do not fail closed: if the claimtag command is missing, the tool carries on.",
+			"hooks do not fail closed: if the claimtag command is missing, crashes or runs out of time, the tool carries on.",
+			"Grok Build has a failClosed setting for each hook. It is not set here: the hook prints nothing when it has no objection, and whether Grok Build would count that as a failure was not tried.",
 		},
 		changes: func(opts installOpts) ([]change, error) {
 			cmd := func(sec int) map[string]any {
@@ -148,6 +150,7 @@ func init() {
 			"the Gemini CLI pages carry a notice that the tool was replaced by Antigravity CLI in June 2026. This adapter follows the Gemini CLI format and was not tried with the newer tool.",
 			"a tool result cannot be edited, only replaced: when output holds a secret, the model gets a message that carries the masked output.",
 			"Gemini CLI asks before it runs a project hook it has not seen.",
+			"if the claimtag command is missing, crashes or runs out of time, Gemini CLI carries on; it has no setting for that.",
 		},
 		changes: func(opts installOpts) ([]change, error) {
 			group := func(matcher string, ms int) map[string]any {
@@ -173,6 +176,7 @@ func init() {
 			"the Windsurf hooks page now redirects to the Devin documentation, and this adapter follows the format written there. It was not tried with a Windsurf build.",
 			"tool output cannot be replaced: the hook can only tell the model not to repeat a secret it has already seen.",
 			"hooks do not load in an untrusted workspace.",
+			"if the claimtag command is missing, crashes or runs out of time, the tool carries on.",
 		},
 		changes: func(opts installOpts) ([]change, error) {
 			group := func(matcher string, sec int) map[string]any {
