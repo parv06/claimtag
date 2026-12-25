@@ -18,7 +18,12 @@ jobs:
       - run: test -z "$(gofmt -l cmd internal rules e2e)"
       - run: go vet ./...
       - run: go test -race ./...
+      # An X server without a screen, for the clipboard guard's tests. With
+      # CLAIMTAG_E2E_REQUIRE_X set they fail, and are not skipped, without it.
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb xclip
       - run: go test -race -tags e2e ./e2e/
+        env:
+          CLAIMTAG_E2E_REQUIRE_X: "1"
       # The tool is run on its own source: no string with the shape of a key
       # outside the fixtures, which .claimtagignore lists.
       - run: go build -o bin/ ./cmd/... && bin/claimtag scan --project . --strict
@@ -39,6 +44,8 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go build -o bin/ ./cmd/...
+      # Route R17 copies and pastes on a display of its own.
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb xclip
       - run: python3 run.py --tool claimtag --baseline baseline-claimtag.json
         working-directory: leak-bench
 
