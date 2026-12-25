@@ -129,7 +129,7 @@ Known weakness, stated on purpose: `lock` needs nothing, and a locked vault cann
 | `claimtag doctor` | Checks the service, the vault's files, the command on PATH, the hook (a self-test in the process, nothing opened and nothing logged), each AI tool's set-up, the project's top-level and AI-tool files, the browser bridge and two kernel settings. Changes nothing. Exit status 1 for a `fail` |
 | `claimtag reveal <name>` | Asks for the passphrase again, prints the original to the terminal only, and logs it. Refuses when standard output is not a terminal unless a flag says otherwise |
 | `claimtag run -- <cmd>` | Starts a command with the broker's addresses in its environment. Addresses are not secrets |
-| `claimtag log` | Shows the audit log |
+| `claimtag log` | Shows the audit log. The log file is limited to 16 MiB: a full file is renamed to end in `.1`, in place of the one before it, and a new one is begun, so at least 16 MiB of history is kept and at most 32 MiB of disk is used |
 | `claimtag status` | Vault and broker state |
 | `claimtag agents install <tool>` | Proposes the plugin or hook setup for an AI tool and shows every change before writing |
 | `claimtag ignore sync` | Writes the ignore files that AI tools read, after showing the change |

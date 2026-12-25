@@ -44,6 +44,7 @@ First public version of the source. No release has been tagged and no package ha
 
 ### Changed
 
+- The audit log no longer grows without end: at 16 MiB the file is put aside as `audit.log.1` and a new one is begun.
 - The fixed socket of the packaged service (`/run/claimtag/claimtagd.sock`) is tried on Linux only.
 - Fake key-shaped values in tests are written so that secret scanners do not take them for keys.
 
