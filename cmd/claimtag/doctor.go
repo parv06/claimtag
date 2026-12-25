@@ -118,6 +118,9 @@ func (d *doctor) service() (st *ipc.Status) {
 			d.add("info", fmt.Sprintf("%d secret(s) have no destination, so no app can use them through the broker", list-bound), "Give one with 'claimtag bind NAME ...' when an app needs it.")
 		}
 	}
+	if st.Initialized {
+		d.chip(sock, st)
+	}
 	if st.LockFailures > 0 {
 		d.add("warn", fmt.Sprintf("%d block(s) of memory that hold secrets could not be locked, so they may be written to swap", st.LockFailures),
 			"Raise the limit on locked memory for the service (ulimit -l, or LimitMEMLOCK in its unit).")
@@ -420,6 +423,34 @@ func (d *doctor) clipboard() {
 		return
 	}
 	d.add("info", "the clipboard is not guarded: a secret you copy stays on it for any program to paste", "Run 'claimtag clipboard install' (or 'claimtag clipboard watch' for this session only).")
+}
+
+// chip says what ties the vault to this machine. It asks the security chip
+// about itself and changes nothing.
+func (d *doctor) chip(sock string, st *ipc.Status) {
+	resp, err := ipc.Call(sock, &ipc.Request{Op: ipc.OpChip})
+	if err != nil || !resp.OK || resp.Chip == nil {
+		return // a service from before this request existed
+	}
+	c := resp.Chip
+	switch {
+	case st.Seal == ipc.SealChip && !c.Usable:
+		d.add("fail", "the vault is bound to a security chip, and no chip can be used here: "+c.Problem,
+			"If the chip is gone for good, open the vault with the passphrase and the recovery key: 'claimtag recover'. If the service is only kept from the chip, see docs/INSTALL.md, \"Binding the vault to the security chip\".")
+	case st.Seal == ipc.SealChip:
+		if st.Locked {
+			// Whether the chip here is the one the vault is bound to
+			// shows only when it is asked, with the passphrase.
+			d.add("ok", "the vault is bound to a security chip, and this machine has one that can be used", "")
+		} else {
+			d.add("ok", "the vault is bound to this machine's security chip: a copy of the vault file opens nowhere else", "")
+		}
+		if !c.HasRecovery {
+			d.add("warn", "the vault has no recovery key: when the chip is gone, reset or replaced, the vault is lost", "'claimtag tpm bind' binds it anew and shows a recovery key.")
+		}
+	case c.Usable:
+		d.add("info", "the vault opens with the passphrase alone, so a copy of the vault file can be attacked elsewhere by guessing the passphrase. This machine has a security chip that it can be bound to", "'claimtag tpm bind'")
+	}
 }
 
 // fileGuard says whether the file-open guard runs. The guard is a root
