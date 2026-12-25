@@ -132,12 +132,28 @@ class VaultClient(private val socket: Path = defaultSocket(System.getenv())) {
         private val SYSTEM_SOCKET: Path = Path.of("/run/claimtag/claimtagd.sock")
 
         /**
-         * The socket's place, by the same rules the Go programs use: the
-         * user's own service if it is there, otherwise the packaged service.
+         * The socket's place, by the same rules the Go programs use.
+         * Linux: the user's own service if it is there, otherwise the
+         * packaged service. macOS: ~/Library/Application Support/claimtag.
+         * Windows: %LOCALAPPDATA%\claimtag. The packaged service's fixed
+         * path is tried on Linux only.
          * "exists" is a parameter so that a test can stand in for the disk.
          */
-        fun defaultSocket(env: Map<String, String>, exists: (Path) -> Boolean = { java.nio.file.Files.exists(it) }): Path {
+        fun defaultSocket(
+            env: Map<String, String>,
+            osName: String = System.getProperty("os.name") ?: "",
+            home: String = System.getProperty("user.home") ?: "",
+            exists: (Path) -> Boolean = { java.nio.file.Files.exists(it) },
+        ): Path {
             env["CLAIMTAG_HOME"]?.takeIf { it.isNotEmpty() }?.let { return Path.of(it, "claimtagd.sock") }
+            val os = osName.lowercase()
+            if (os.contains("mac") || os.contains("darwin")) {
+                return Path.of(home, "Library", "Application Support", "claimtag", "claimtagd.sock")
+            }
+            if (os.contains("win")) {
+                val local = env["LOCALAPPDATA"]?.takeIf { it.isNotEmpty() } ?: Path.of(home, "AppData", "Local").toString()
+                return Path.of(local, "claimtag", "claimtagd.sock")
+            }
             val runtime = env["XDG_RUNTIME_DIR"]?.takeIf { it.isNotEmpty() }
                 ?: "/run/user/${uid()}"
             val own = Path.of(runtime, "claimtag", "claimtagd.sock")

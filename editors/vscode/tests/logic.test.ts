@@ -80,4 +80,14 @@ describe('socketPath', () => {
     expect(socketPath({ XDG_RUNTIME_DIR: '/run/u' }, (p) => p === system)).toBe(system);
     expect(socketPath({ XDG_RUNTIME_DIR: '/run/u' }, () => true)).toBe(own);
   });
+  it('uses each system\'s own folder', () => {
+    const none = () => false;
+    expect(socketPath({}, none, 'darwin', '/Users/u')).toBe('/Users/u/Library/Application Support/claimtag/claimtagd.sock');
+    expect(socketPath({}, none, 'win32', '/c/Users/u')).toBe('/c/Users/u/AppData/Local/claimtag/claimtagd.sock');
+    expect(socketPath({ LOCALAPPDATA: '/d/local' }, none, 'win32', '/c/Users/u')).toBe('/d/local/claimtag/claimtagd.sock');
+    // The packaged service's fixed path is tried on Linux only.
+    expect(socketPath({}, (p) => p === system, 'darwin', '/Users/u')).not.toBe(system);
+    expect(socketPath({}, (p) => p === system, 'win32', '/c/Users/u')).not.toBe(system);
+    expect(socketPath({ CLAIMTAG_HOME: '/x' }, none, 'win32', '/c/Users/u')).toBe('/x/claimtagd.sock');
+  });
 });

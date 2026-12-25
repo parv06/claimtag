@@ -99,5 +99,19 @@ class VaultClientTest {
         assertEquals(own, VaultClient.defaultSocket(env) { false })
         assertEquals(system, VaultClient.defaultSocket(env) { it == system })
         assertEquals(own, VaultClient.defaultSocket(env) { true })
+        // Each system's own folder. The packaged service's fixed path is tried on Linux only.
+        val none = emptyMap<String, String>()
+        assertEquals(
+            Path.of("/Users/u/Library/Application Support/claimtag/claimtagd.sock"),
+            VaultClient.defaultSocket(none, osName = "Mac OS X", home = "/Users/u") { it == system },
+        )
+        assertEquals(
+            Path.of("/c/Users/u/AppData/Local/claimtag/claimtagd.sock"),
+            VaultClient.defaultSocket(none, osName = "Windows 11", home = "/c/Users/u") { it == system },
+        )
+        assertEquals(
+            Path.of("/d/local/claimtag/claimtagd.sock"),
+            VaultClient.defaultSocket(mapOf("LOCALAPPDATA" to "/d/local"), osName = "Windows 11", home = "/c/Users/u") { false },
+        )
     }
 }

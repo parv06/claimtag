@@ -51,10 +51,24 @@ const MAX = 16 << 20;
 
 const SYSTEM_SOCKET = '/run/claimtag/claimtagd.sock';
 
-// socketPath follows the same rules as the Go programs: the user's own
-// service if it is there, otherwise the packaged service.
-export function socketPath(env: NodeJS.ProcessEnv = process.env, exists: (p: string) => boolean = fs.existsSync): string {
+// socketPath follows the same rules as the Go programs.
+//   Linux    the user's own service if it is there, otherwise the packaged service
+//   macOS    ~/Library/Application Support/claimtag
+//   Windows  %LOCALAPPDATA%\claimtag
+// On Windows the path is right, but Node cannot open it: Node reads a path
+// there as a named pipe, and the vault listens on an AF_UNIX socket. The
+// extension therefore shows the vault as not running on Windows.
+export function socketPath(
+  env: NodeJS.ProcessEnv = process.env,
+  exists: (p: string) => boolean = fs.existsSync,
+  platform: string = process.platform,
+  home: string = os.homedir(),
+): string {
   if (env.CLAIMTAG_HOME) return path.join(env.CLAIMTAG_HOME, 'claimtagd.sock');
+  if (platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'claimtag', 'claimtagd.sock');
+  if (platform === 'win32') {
+    return path.join(env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'claimtag', 'claimtagd.sock');
+  }
   const runtime = env.XDG_RUNTIME_DIR || path.join('/run/user', String(os.userInfo().uid));
   const own = path.join(runtime, 'claimtag', 'claimtagd.sock');
   return !exists(own) && exists(SYSTEM_SOCKET) ? SYSTEM_SOCKET : own;
