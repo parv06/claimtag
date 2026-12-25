@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 )
@@ -67,7 +68,47 @@ type Policy struct {
 }
 
 // DefaultProtected are the folders protected without being registered.
-var DefaultProtected = []string{".aws", ".ssh", ".config/gcloud"}
+var DefaultProtected = defaultProtected(runtime.GOOS)
+
+func defaultProtected(goos string) []string {
+	if goos == "windows" {
+		// gcloud keeps its files under AppData on Windows.
+		return []string{".aws", ".ssh", ".config/gcloud", "AppData/Roaming/gcloud"}
+	}
+	return []string{".aws", ".ssh", ".config/gcloud"}
+}
+
+// foldCase is true where file names differ only by upper and lower case and
+// still name the same file: the usual file systems of macOS and Windows.
+// There ~/.SSH is ~/.ssh, and the checks below must see it that way.
+var foldCase = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+
+// backslashes is true where a path may be written with either slash.
+var backslashes = runtime.GOOS == "windows"
+
+// norm brings a path, or a text that holds paths, into the one form the
+// comparisons use on this system.
+func norm(s string) string {
+	if backslashes {
+		s = strings.ReplaceAll(s, "\\", "/")
+	}
+	if foldCase {
+		s = strings.ToLower(s)
+	}
+	return s
+}
+
+// under reports whether path is dir or lies inside it.
+func under(path, dir string) bool {
+	path, dir = norm(path), strings.TrimRight(norm(dir), "/")
+	if !backslashes {
+		return path == dir || strings.HasPrefix(path, dir+string(filepath.Separator))
+	}
+	return path == dir || strings.HasPrefix(path, dir+"/")
+}
+
+// isRoot reports whether a path is the top of a file system: / or C:\.
+func isRoot(path string) bool { return filepath.Dir(path) == path }
 
 // NewPolicy builds the protected list: the defaults under home, and the
 // registered paths.
@@ -76,7 +117,7 @@ func NewPolicy(home string, registered []string) Policy {
 	seen := map[string]bool{}
 	add := func(path string) {
 		path = real(filepath.Clean(path))
-		if path != "/" && path != "." && !seen[path] {
+		if !isRoot(path) && path != "." && !seen[path] {
 			seen[path] = true
 			p.Protected = append(p.Protected, path)
 		}
@@ -135,7 +176,7 @@ func (p Policy) expand(path, cwd string) string {
 	switch {
 	case path == "~":
 		path = p.Home
-	case strings.HasPrefix(path, "~/"):
+	case strings.HasPrefix(path, "~/"), backslashes && strings.HasPrefix(path, "~\\"):
 		path = filepath.Join(p.Home, path[2:])
 	}
 	if !filepath.IsAbs(path) {
@@ -147,7 +188,7 @@ func (p Policy) expand(path, cwd string) string {
 // protects returns the protected entry that covers path, or "".
 func (p Policy) protects(abs string) string {
 	for _, prot := range p.Protected {
-		if abs == prot || strings.HasPrefix(abs, prot+string(filepath.Separator)) {
+		if under(abs, prot) {
 			return prot
 		}
 	}
@@ -156,10 +197,19 @@ func (p Policy) protects(abs string) string {
 
 // show writes a protected path the way a person would: ~/.ssh.
 func (p Policy) show(path string) string {
-	if p.Home != "" && strings.HasPrefix(path, p.Home+"/") {
-		return "~/" + path[len(p.Home)+1:]
+	if p.Home != "" && path != p.Home && under(path, p.Home) {
+		return "~/" + filepath.ToSlash(path[len(p.Home)+1:])
 	}
 	return path
+}
+
+// homeVariables are the ways a command names the home folder.
+func homeVariables() []string {
+	vars := []string{"${HOME}", "$HOME"}
+	if backslashes {
+		vars = append(vars, "$env:USERPROFILE", "${env:USERPROFILE}", "%USERPROFILE%", "$env:HOME", "%HOMEDRIVE%%HOMEPATH%")
+	}
+	return vars
 }
 
 // commandTouches returns the protected entry a shell command refers to, or "".
@@ -170,7 +220,7 @@ func (p Policy) show(path string) string {
 func (p Policy) commandTouches(command, cwd string) string {
 	// The home folder written as a variable.
 	text := command
-	for _, v := range []string{"${HOME}", "$HOME"} {
+	for _, v := range homeVariables() {
 		text = strings.ReplaceAll(text, v, p.Home)
 	}
 	// 1. Words of the command that are paths.
@@ -195,10 +245,15 @@ func (p Policy) commandTouches(command, cwd string) string {
 	// other characters.
 	for _, prot := range p.Protected {
 		forms := []string{prot}
-		if p.Home != "" && strings.HasPrefix(prot, p.Home+"/") {
-			forms = append(forms, "~/"+prot[len(p.Home)+1:])
+		if p.Home != "" && prot != p.Home && under(prot, p.Home) {
+			forms = append(forms, "~/"+filepath.ToSlash(prot[len(p.Home)+1:]))
 		}
+		// On macOS and Windows the text is compared without regard to case,
+		// and on Windows without regard to which slash is used. norm keeps
+		// every character in its place, so positions in text stay valid.
+		text := norm(text)
 		for _, f := range forms {
+			f = norm(f)
 			if i := strings.Index(text, f); i >= 0 {
 				end := i + len(f)
 				if end == len(text) || !isNameByte(text[end]) {
