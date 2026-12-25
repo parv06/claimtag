@@ -1,0 +1,17 @@
+{
+  "description": "claimtag: protected paths, prompt check, output masking, session note. Needs the claimtag command on PATH.",
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [ { "type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code"], "timeout": 10 } ] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code"], "timeout": 10 } ] }
+    ],
+    "PreToolUse": [
+      { "matcher": "*", "hooks": [ { "type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code"], "timeout": 10 } ] }
+    ],
+    "PostToolUse": [
+      { "matcher": "*", "hooks": [ { "type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code"], "timeout": 20 } ] }
+    ]
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "claimtag",
+  "description": "claimtag: keep real secrets away from AI tools",
+  "owner": { "name": "claimtag" },
+  "plugins": [
+    {
+      "name": "claimtag",
+      "source": "./plugins/claude-code",
+      "description": "Protected paths, prompt check, output masking and a read-only MCP server, backed by a local vault"
+    }
+  ]
+}
