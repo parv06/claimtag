@@ -70,14 +70,17 @@ func readPassphrase(prompt string, fd int) ([]byte, error) {
 		}
 		return trimNewline(raw), nil
 	}
-	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	in, out, err := openTerminal()
 	if err != nil {
 		return nil, errors.New("a passphrase is needed and there is no terminal to ask on (see --passphrase-fd)")
 	}
-	defer tty.Close()
-	fmt.Fprint(tty, prompt)
-	pass, err := term.ReadPassword(int(tty.Fd()))
-	fmt.Fprintln(tty)
+	defer in.Close()
+	if out != in {
+		defer out.Close()
+	}
+	fmt.Fprint(out, prompt)
+	pass, err := term.ReadPassword(int(in.Fd()))
+	fmt.Fprintln(out)
 	return pass, err
 }
 

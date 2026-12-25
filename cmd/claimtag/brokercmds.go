@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"syscall"
 
 	"claimtag/internal/ipc"
 	"claimtag/internal/vault"
@@ -117,6 +116,5 @@ func cmdRun(args []string) error {
 	if err != nil {
 		return err
 	}
-	// The command replaces this process: its exit status and signals are its own.
-	return syscall.Exec(path, args, append(os.Environ(), extra...))
+	return execCommand(path, args, append(os.Environ(), extra...))
 }

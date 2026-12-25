@@ -166,7 +166,7 @@ func cmdProtect(args []string) error {
 		if err != nil {
 			return err
 		}
-		if abs == "/" {
+		if filepath.Dir(abs) == abs { // the top of a file system: / or C:\
 			return errors.New("the whole file system cannot be protected")
 		}
 		registered = append(registered, abs)
