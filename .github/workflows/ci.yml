@@ -19,6 +19,9 @@ jobs:
       - run: go vet ./...
       - run: go test -race ./...
       - run: go test -race -tags e2e ./e2e/
+      # The tool is run on its own source: no string with the shape of a key
+      # outside the fixtures, which .claimtagignore lists.
+      - run: go build -o bin/ ./cmd/... && bin/claimtag scan --project . --strict
       # The programs must at least build for every system and processor.
       - run: |
           for os in linux darwin windows; do for arch in amd64 arm64; do

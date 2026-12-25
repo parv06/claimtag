@@ -1,0 +1,9 @@
+# Paths that 'claimtag scan --project' and 'claimtag scan --staged' leave out.
+# One glob per line; a name that ends in / is a folder, at any depth.
+
+# Made-up values that the tests need in clear.
+fixtures/
+
+# Build output. The extension's bundle carries the made-up example of every
+# key format.
+extension/.output/
