@@ -2,7 +2,7 @@
 
 claimtag keeps real secrets away from AI tools. Project files hold random masks; a local vault holds the originals and lets one out only for a destination you approved.
 
-This package carries the three claimtag programs for Linux (x64 and arm64): `claimtag`, `claimtagd` and `claimtag-host`. It has no install script and no dependency.
+This package carries the three claimtag programs for Linux, macOS and Windows (x64 and arm64): `claimtag`, `claimtagd` and `claimtag-host`. It has no install script and no dependency.
 
     npm install -g claimtag
     claimtagd &
@@ -15,3 +15,5 @@ This gives you the development setup: the vault runs as you. The Debian package 
 Read "What this does not stop" in the project's README before you rely on it.
 
 Licence: Apache-2.0.
+
+Linux is the tested system. macOS and Windows support is experimental; see `docs/PLATFORMS.md` in the source repository.

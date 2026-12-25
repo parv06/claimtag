@@ -1,0 +1,62 @@
+# Platforms
+
+claimtag runs on Linux, macOS and Windows. The design is the same on all three: a local vault service, a command line, and a broker that makes the API call for your app. What differs is how each system is asked to do each job, and how far that job can be done.
+
+**How far each one has been tested matters more than anything else on this page:**
+
+| System | State |
+| --- | --- |
+| Linux | Unit tests, end-to-end tests with the real programs, the leak bench, and an install-use-remove test of the `.deb` in a container. Developed and run on Ubuntu 24.04. |
+| macOS | **Experimental.** The code compiles and passes `go vet` for x86-64 and ARM64. The parts that only read text (the `lsof` reader, folder choice, the launchd file) have unit tests that run on Linux. It has not been run on a Mac by the author. The CI job "go (macOS, experimental)" runs the tests on a real Mac. |
+| Windows | **Experimental.** The same: it compiles, passes `go vet`, and its table reader and path rules have unit tests that run on Linux. It has not been run on Windows by the author. The CI job "go (Windows, experimental)" runs the unit tests there; the end-to-end tests do not run on Windows yet. |
+
+Until the experimental jobs are green and someone has used it on a real machine, treat macOS and Windows support as a preview.
+
+## How each job is done
+
+| Job | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| Where the command line reaches the vault | Unix socket in `$XDG_RUNTIME_DIR/claimtag/` | Unix socket in `~/Library/Application Support/claimtag/` | AF_UNIX socket in `%LOCALAPPDATA%\claimtag\` |
+| Who may connect | The socket file is for your user only (mode 0600) | The same | The folder is in your profile, which other users cannot open |
+| Who is calling, on the socket | `SO_PEERCRED` for the user, and a process handle (`SO_PEERPIDFD`, Linux 6.5+) | `LOCAL_PEERCRED` for the user, `LOCAL_PEERPID` for the process | The peer's process id (`SIO_AF_UNIX_GETPEERPID`), then the user from that process's token |
+| Who is calling, on the broker | The kernel's socket table, `/proc/net/tcp` | The system's own `/usr/sbin/lsof`, once per connection | The system's connection table (`GetExtendedTcpTable`) |
+| Keys kept out of swap | `mlock` | `mlock` | `VirtualLock` |
+| Keys kept out of crash dumps | `MADV_DONTDUMP`, core dumps off | Core dumps off | Crash dialog off |
+| Memory closed to your other programs | Yes: the process is marked non-dumpable | Mostly: debuggers are refused (`PT_DENY_ATTACH`) | **No** |
+| Vault as a separate system user | Yes, with the `.deb` | No | No |
+| Start at sign-in (`claimtag service install`) | systemd user unit | launchd agent | A value under `HKCU\...\CurrentVersion\Run` |
+| Vault file | `~/.local/share/claimtag/vault.json` | `~/Library/Application Support/claimtag/vault.json` | `%LOCALAPPDATA%\claimtag\vault.json` |
+| Audit log | `~/.local/state/claimtag/audit.jsonl` | `~/Library/Logs/claimtag/audit.jsonl` | `%LOCALAPPDATA%\claimtag\audit.jsonl` |
+| Protected-path list | `~/.config/claimtag/protected-paths` | `~/Library/Application Support/claimtag/protected-paths` | `%APPDATA%\claimtag\protected-paths` |
+| Passphrase prompt | The terminal (`/dev/tty`) | The terminal (`/dev/tty`) | The console (`CONIN$`) |
+| Passphrase from a script (`--passphrase-fd`) | Yes | Yes | No |
+| Browser bridge is announced by | A file below `~/.config` (Firefox: `~/.mozilla`) | A file below `~/Library/Application Support` | A registry key that points at a file |
+| Protected paths compared | Exactly | Without regard to upper and lower case | Without regard to case or to which slash is used |
+
+Set `CLAIMTAG_HOME` to keep the socket, the vault, the log and the list in one folder of your choice, on every system.
+
+## What is weaker outside Linux
+
+Read these before you rely on macOS or Windows.
+
+1. **No separate system user.** On Linux the `.deb` runs the vault as the user `claimtag`, so a program running as you cannot stop it, replace it or read its files. On macOS and Windows the vault runs as you. A program running as you can stop the vault, replace its programs and read the (encrypted) vault file. This is the same as the Linux development setup.
+
+2. **Windows: your other programs can read the vault's memory.** Windows lets one program of a user read the memory of another program of the same user, and this version does not change that. While the vault is unlocked, a program running as you that sets out to read its memory can get the originals. `claimtag status` reports this. Lock the vault when you are not using it (`claimtag lock`), or use Linux for secrets where this matters.
+
+3. **The caller's process is not pinned.** Linux gives the vault a handle to the calling process, so the program name in the log is known to belong to the caller. macOS and Windows give only a number, which is looked up a moment later. The *user* is certain on all three and is what the vault decides on; the program name in the audit log is best effort on macOS and Windows.
+
+4. **macOS: the broker asks `lsof`.** macOS has no table of connections that a program may read without special rights. For each new connection to the broker, the vault runs the system's own `lsof` to find the caller. That costs time on the first request of a connection (not measured yet) and it finds only programs of your own user; anyone else is refused as unidentified.
+
+5. **Windows needs a recent build.** AF_UNIX sockets need Windows 10 version 1803 or newer. Asking for the peer's process id needs a newer build still. On a build without it the vault cannot identify callers and refuses every request. That is the safe direction, but the tool is then of no use there.
+
+6. **Windows: no passphrase from a script.** `--passphrase-fd` relies on numbered file descriptors, which Windows programs do not inherit in the same way. On Windows the passphrase is typed at the console.
+
+7. **File rights on Windows.** The vault file and the socket have no access bits of their own; they rely on your profile folder being closed to other users, which is the Windows default. If you move them with `CLAIMTAG_HOME`, choose a folder with the same protection.
+
+8. **Not available outside Linux:** the `.deb`, the separate-user service, and the `--owner` options of `claimtagd`.
+
+## Hooks, browsers and editors
+
+- **AI tool hooks** are the same program on every system (`claimtag hook --agent NAME`). The files `claimtag agents install` writes are the same; the Copilot hook file carries both a `bash` and a `powershell` command. Which shell tool names each AI tool uses on Windows is taken from its documentation and has not been checked against the running tools.
+- **Browser extension.** `claimtag browser install` writes the bridge's file where each system's browsers look for it, and on Windows also sets the registry key. The extension itself is the same package.
+- **Editor plugins** look for the vault's socket in the same folders as the command line. The JetBrains plugin can open that socket on all three systems. The VS Code plugin cannot on Windows: Node reads a socket path there as a named pipe, and the vault listens on an AF_UNIX socket, so on Windows the VS Code plugin shows the vault as not running. Neither plugin has been run inside an editor on macOS or Windows.

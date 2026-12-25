@@ -76,7 +76,7 @@ A program with root can read the vault's memory while it is unlocked, replace th
 - Opens of secret files by programs that are not AI tools with a hook. (The file-open watcher is on the "Not now" list.)
 - A secret that leaked before install: git history, old chats. It must be changed at its provider.
 - Servers, CI pipelines and containers.
-- Windows and macOS.
+- On macOS and Windows: a separate system user for the vault, and on Windows any protection of the vault's memory from your other programs. See "Other systems" below.
 - Human error at the prompt: `reveal` is the only action that asks for the passphrase, but a tired person can still run it.
 
 ## Assumptions
@@ -84,8 +84,23 @@ A program with root can read the vault's memory while it is unlocked, replace th
 1. The kernel is honest: peer credentials, process handles and `/proc/<pid>/exe` tell the truth.
 2. The owner's account is not already compromised when the vault is unlocked.
 3. The passphrase is strong and is typed only into the terminal, never into an AI tool.
-4. Linux 6.5 or newer, for process handles on socket peers. Ubuntu 24.04 ships 6.8.
-5. Yama `ptrace_scope` is 1 (Ubuntu's default). With 0, any same-user program can read another's memory.
+4. On Linux: version 6.5 or newer, for process handles on socket peers. Ubuntu 24.04 ships 6.8.
+5. On Linux: Yama `ptrace_scope` is 1 (Ubuntu's default). With 0, any same-user program can read another's memory.
+
+## Other systems
+
+Everything above describes Linux, where the claims are tested. macOS and Windows support is experimental and weaker in these ways; `PLATFORMS.md` has the detail.
+
+| | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| The caller's user is certain | Yes | Yes | Yes |
+| The caller's program is pinned to the caller | Yes (Linux 6.5+) | No, best effort | No, best effort |
+| The vault's memory is closed to your other programs | Yes | Debuggers are refused | **No** |
+| The vault can run as a separate system user | Yes | No | No |
+| Protected paths that differ only in case are caught | Not needed | Yes | Yes |
+| Tested on a real machine | Yes | No | No |
+
+On Windows, loophole 3 ("malware with admin rights") widens to "a program running as you that reads the vault's memory while it is unlocked". No admin rights are needed for that there.
 
 ## How these claims are checked
 

@@ -1,19 +1,85 @@
 # Install
 
-Linux only. Tested on Ubuntu 24.04.
+claimtag runs on Linux, macOS and Windows. Linux is the tested system. **macOS and Windows support is experimental**: it compiles and its unit tests pass, but it has not been run on a real Mac or Windows machine by the author. [PLATFORMS.md](PLATFORMS.md) says what differs and what is weaker.
 
-There are two ways to run the vault. Pick one.
+No package has been published yet, so every install below builds from the source. You need [Go](https://go.dev/dl/) 1.26 or newer and git.
+
+| System | Install | Starts at sign-in through |
+| --- | --- | --- |
+| Linux | `scripts/install.sh`, or the `.deb` for a separate system user | systemd |
+| macOS | `scripts/install.sh` | launchd |
+| Windows | `scripts\install.ps1` | the Run key of your account |
+
+## Linux
+
+    git clone https://github.com/parv06/claimtag.git
+    cd claimtag
+    scripts/install.sh               # builds and installs into ~/.local/bin, no sudo
+    claimtag service install         # shows a systemd user unit, asks, then starts the vault
+    claimtag init                    # sets the passphrase
+
+If `~/.local/bin` is not on your `PATH`, the script tells you the line to add.
+
+This is the "development setup" of the table below: the vault runs as you. For the stronger setup, where the vault runs as its own system user, build and install the `.deb` (next section).
+
+## macOS
+
+Install Go and git first, for example with Homebrew: `brew install go git`.
+
+    git clone https://github.com/parv06/claimtag.git
+    cd claimtag
+    scripts/install.sh               # builds and installs into ~/.local/bin, no sudo
+    export PATH="$HOME/.local/bin:$PATH"     # add this line to ~/.zshrc to keep it
+    claimtag service install         # shows a launchd agent, asks, then starts the vault
+    claimtag init                    # sets the passphrase
+
+The vault's files are in `~/Library/Application Support/claimtag/`, its log in `~/Library/Logs/claimtag/`.
+
+To remove it: `claimtag service uninstall`, then delete the three programs from `~/.local/bin` and, if you no longer need the secrets, the folder above.
+
+## Windows
+
+Windows 10 (a recent build) or Windows 11. Install Go and git first, for example: `winget install GoLang.Go Git.Git`. Then, in PowerShell:
+
+    git clone https://github.com/parv06/claimtag.git
+    cd claimtag
+    powershell -ExecutionPolicy Bypass -File scripts\install.ps1
+
+The script builds the three programs into `%LOCALAPPDATA%\Programs\claimtag` and adds that folder to your own `PATH`. It asks for no admin rights. Open a **new** terminal, then:
+
+    claimtag service install         # shows a registry value, asks, then starts the vault
+    claimtag init                    # sets the passphrase
+
+The vault's files are in `%LOCALAPPDATA%\claimtag\`. On Windows the passphrase is always typed at the console; `--passphrase-fd` does not work there.
+
+To remove it: `claimtag service uninstall`, end `claimtagd` in Task Manager, then delete `%LOCALAPPDATA%\Programs\claimtag` and, if you no longer need the secrets, `%LOCALAPPDATA%\claimtag`.
+
+## After the install, on every system
+
+    claimtag add STRIPE_KEY          # the value is asked for, hidden; it is never an argument
+    claimtag mask-file .env          # the file now holds masks
+    claimtag agents                  # the AI tools claimtag can guard
+    claimtag agents install claude-code
+    claimtag status
+
+After you sign out or restart, the vault is locked. `claimtag unlock` opens it.
+
+## Two ways to run the vault on Linux
 
 | | Development setup | Packaged install |
 | --- | --- | --- |
 | The vault runs as | you | its own system user, `claimtag` |
-| Started by | you, in a terminal | systemd, at boot |
+| Started by | you, or `claimtag service install` | systemd, at boot |
 | Files | under your home folder | `/var/lib/claimtag`, owned by `claimtag`, closed to you |
 | A program running as you can | stop the vault, replace its programs | neither; it can only send requests, which are checked and logged |
+| Available on | Linux, macOS, Windows | Linux only |
 
 ## Packaged install (Ubuntu and Debian)
 
-    sudo apt install ./claimtag_<version>_amd64.deb
+Build the package (this needs [GoReleaser](https://goreleaser.com)), then install it:
+
+    goreleaser release --snapshot --clean
+    sudo apt install ./dist/claimtag_<version>_amd64.deb
 
 The package:
 
@@ -48,22 +114,23 @@ Because the service cannot see home folders, the list of protected paths (`claim
 
 Before you purge, `claimtag reveal NAME` gives you back any secret you still need. There is no other copy.
 
-## Development setup
+## Development setup, by hand
 
     go build -o bin/ ./cmd/...
     bin/claimtagd &
     bin/claimtag init
 
-The socket is under `$XDG_RUNTIME_DIR/claimtag/`, the vault under `~/.local/share/claimtag/`, the log under `~/.local/state/claimtag/`. Set `CLAIMTAG_HOME` to keep all three in one folder.
+On Linux the socket is under `$XDG_RUNTIME_DIR/claimtag/`, the vault under `~/.local/share/claimtag/`, the log under `~/.local/state/claimtag/`. The folders on macOS and Windows are listed in [PLATFORMS.md](PLATFORMS.md). Set `CLAIMTAG_HOME` to keep everything in one folder.
 
 If both exist, the `claimtag` command talks to your own service, not to the packaged one.
 
 ## From npm or PyPI
 
-Both packages carry the same three programs for Linux (x86-64 and arm64) and nothing else. They give you the development setup; neither creates the system user or the service.
+Neither package has been published yet. When they are, both will carry the same three programs for Linux, macOS and Windows (x86-64 and ARM64) and nothing else. They give you the development setup; neither creates the system user or the service.
 
     npm install -g claimtag
     pipx install claimtag
+    claimtag service install
 
 ## The other parts
 

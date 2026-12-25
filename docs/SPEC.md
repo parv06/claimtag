@@ -217,4 +217,4 @@ The Debian package runs `claimtagd` as the system user `claimtag`, started by sy
 
 ## 17. Out of scope for version 1
 
-Windows, macOS, a PostgreSQL broker, the TPM backend, a clipboard helper, a GNOME Shell extension, a file-open watcher, publishing to any store, anything paid, a desktop app.
+A separate system user for the vault on macOS and Windows (both run the vault as the signed-in user; see `PLATFORMS.md`), a PostgreSQL broker, the TPM backend, a clipboard helper, a GNOME Shell extension, a file-open watcher, publishing to any store, anything paid, a desktop app.
