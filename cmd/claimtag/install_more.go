@@ -103,7 +103,9 @@ func init() {
 		},
 		changes: func(opts installOpts) ([]change, error) {
 			entry := func(event string, sec int) []any {
-				return []any{map[string]any{"type": "command", "bash": "claimtag hook --agent copilot --event " + event, "timeoutSec": sec}}
+				cmd := "claimtag hook --agent copilot --event " + event
+				// Copilot runs "bash" on Linux and macOS and "powershell" on Windows.
+				return []any{map[string]any{"type": "command", "bash": cmd, "powershell": cmd, "timeoutSec": sec}}
 			}
 			doc := map[string]any{"version": 1, "hooks": map[string]any{
 				"sessionStart": entry("sessionStart", 10),

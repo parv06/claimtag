@@ -242,7 +242,7 @@ func init() {
 			case "PreToolUse":
 				ev.Kind, ev.Tool = PreTool, c.Tool
 				switch c.Tool {
-				case "Bash":
+				case "Bash", "PowerShell", "shell":
 					ev.Command = str(c.Input, "command")
 				case "apply_patch":
 					patch := str(c.Input, "command")

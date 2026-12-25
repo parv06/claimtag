@@ -215,10 +215,17 @@ func addStrings(doc map[string]any, key1, key2 string, items []string) (added []
 // Code. They also cover what no hook sees, such as a file named with @.
 func claudeDenyRules(p hook.Policy) []string {
 	var rules []string
+	home := filepath.ToSlash(p.Home)
 	for _, path := range p.Protected {
-		pattern := "/" + path + "/**" // "//abs" is an absolute path in Claude Code's rule syntax
-		if p.Home != "" && strings.HasPrefix(path, p.Home+"/") {
-			pattern = "~/" + path[len(p.Home)+1:] + "/**"
+		// Rules are written with forward slashes on every system.
+		slashed := filepath.ToSlash(path)
+		pattern := "/" + slashed + "/**" // "//abs" is an absolute path in Claude Code's rule syntax
+		if vol := filepath.VolumeName(path); vol != "" {
+			// Windows: C:\Users\x becomes //c/Users/x.
+			pattern = "//" + strings.ToLower(strings.TrimSuffix(vol, ":")) + slashed[len(vol):] + "/**"
+		}
+		if home != "" && strings.HasPrefix(slashed, home+"/") {
+			pattern = "~/" + slashed[len(home)+1:] + "/**"
 		}
 		// A Read rule does not cover notebook edits, so Edit is denied too.
 		rules = append(rules, "Read("+pattern+")", "Edit("+pattern+")")
