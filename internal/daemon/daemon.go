@@ -12,8 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"claimtag/internal/audit"
 	"claimtag/internal/identity"
 	"claimtag/internal/ipc"
@@ -68,21 +66,6 @@ type Extension interface {
 	VaultChanged()
 }
 
-// Harden makes this process's memory unreadable to other programs of the
-// same user and keeps it out of core dumps. The service calls it before it
-// touches any secret.
-func Harden() error {
-	if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
-		return fmt.Errorf("could not mark the process non-dumpable: %w", err)
-	}
-	return unix.Setrlimit(unix.RLIMIT_CORE, &unix.Rlimit{Cur: 0, Max: 0})
-}
-
-func dumpable() bool {
-	v, err := unix.PrctlRetInt(unix.PR_GET_DUMPABLE, 0, 0, 0, 0)
-	return err != nil || v != 0
-}
-
 // New prepares the service: folders, the audit log, and the vault file if one exists.
 func New(cfg Config) (*Server, error) {
 	for _, p := range []string{cfg.Paths.Socket, cfg.Paths.Vault, cfg.Paths.Audit} {
@@ -94,7 +77,7 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{cfg: cfg, uid: os.Getuid(), log: log}
+	s := &Server{cfg: cfg, uid: identity.CurrentUID(), log: log}
 	if cfg.Owner != nil {
 		s.uid = *cfg.Owner
 	}
@@ -122,17 +105,14 @@ func (s *Server) Listen() error {
 			return err
 		}
 	}
+	if len(sock) > paths.MaxSocketPath() {
+		return fmt.Errorf("the socket's path is too long for this system (%d characters, at most %d): set CLAIMTAG_HOME to a shorter folder", len(sock), paths.MaxSocketPath())
+	}
 	// The socket is for the service's own user only. When the service
 	// answers another user, that user must be able to connect, so the
-	// socket is open to all; every caller is still checked by its user id,
-	// which comes from the kernel.
-	mask := 0o177
-	if s.uid != os.Getuid() {
-		mask = 0o111
-	}
-	old := unix.Umask(mask)
-	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sock, Net: "unix"})
-	unix.Umask(old)
+	// socket is open to all; every caller is still checked by its user,
+	// which comes from the operating system.
+	ln, err := listenSocket(sock, s.uid != identity.CurrentUID())
 	if err != nil {
 		return err
 	}

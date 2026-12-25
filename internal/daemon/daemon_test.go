@@ -3,6 +3,7 @@ package daemon
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -108,6 +109,9 @@ func TestIdleLock(t *testing.T) {
 // A service that answers another user refuses this test's own user, and its
 // socket is open so that the owner can connect.
 func TestOwnerIsTheOnlyUserAnswered(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("a service that answers another user is the packaged Linux install")
+	}
 	dir, err := os.MkdirTemp("", "ctd") // a short path: a socket's path has a length limit
 	if err != nil {
 		t.Fatal(err)
@@ -145,6 +149,9 @@ func TestOwnerIsTheOnlyUserAnswered(t *testing.T) {
 
 // By default the socket is for the service's own user only.
 func TestSocketIsPrivateByDefault(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no access bits on a socket file; its folder is the user's own")
+	}
 	sock, _ := startServer(t, 0)
 	info, err := os.Stat(sock)
 	if err != nil || info.Mode().Perm() != 0o600 {
