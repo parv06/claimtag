@@ -1,0 +1,150 @@
+# Builds a release when a version tag is pushed, and leaves it as a DRAFT:
+# nothing is public until the owner presses "Publish release" on GitHub.
+# Nothing is uploaded to npm, PyPI, or a browser or editor store.
+#
+# Three jobs:
+#   build    every file of the release, with read-only rights
+#   rebuild  the same tag again on a second machine
+#   draft    compares the two, has GitHub sign where the files came from,
+#            and makes the draft. Only this job may write, and it runs no
+#            build.
+#
+# docs/RELEASE.md has the steps for the person who tags.
+name: release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build every file
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: The version of this release
+        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - name: The tag, every manifest and the changelog agree
+        run: python3 scripts/check-version.py "$VERSION"
+      # The programs, the archives and the .deb. The settings upload nothing.
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.7
+          args: release --clean
+      - name: The npm package and the wheels
+        run: python3 packaging/build-packages.py "$VERSION"
+      # What the programs are built from, read from the programs themselves
+      # and from the lock files, before any build tool is installed here.
+      - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: .
+          format: spdx-json
+          output-file: dist/claimtag_${{ env.VERSION }}.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: The browser extension
+        run: npm ci && npm run package
+        working-directory: extension
+      - name: The VS Code plugin
+        run: npm ci && npm run package
+        working-directory: editors/vscode
+      - name: The JetBrains plugin
+        run: ./gradlew buildPlugin
+        working-directory: editors/jetbrains
+      - name: Gather the files and list their SHA-256
+        run: sh scripts/release-files.sh "$VERSION" release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error
+          retention-days: 14
+
+  rebuild:
+    name: build again on a second machine
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.7
+          args: release --clean
+      - run: python3 packaging/build-packages.py "$VERSION"
+      - run: sh scripts/release-files.sh "$VERSION" rebuild --rebuildable
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rebuild
+          path: rebuild/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+  draft:
+    name: compare, sign where it came from, draft the release
+    needs: [build, rebuild]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # make the draft release and attach its files
+      id-token: write # prove to the signing service that this workflow asks
+      attestations: write # store the signed statement with the repository
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rebuild
+          path: rebuild
+      - name: The files are the ones the build listed
+        run: sha256sum --check --strict SHA256SUMS
+        working-directory: release
+      - name: Both machines built the same files
+        run: sh scripts/compare-sums.sh release/SHA256SUMS rebuild/SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: release/SHA256SUMS
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          python3 scripts/release-notes.py "$version" "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/notes.md"
+          pre=""
+          case "$version" in *-rc.*) pre="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag $pre \
+            --title "claimtag $version" --notes-file "$RUNNER_TEMP/notes.md" release/*
