@@ -1,0 +1,363 @@
+{
+  "tool": "claimtag",
+  "version": "0.1.0-dev",
+  "date": "2026-12-25T23:31:11",
+  "machine": {
+    "kernel": "7.0.0-44-generic",
+    "python": "3.12.3",
+    "system": "Ubuntu 24.04.5 LTS",
+    "yama_ptrace_scope": "1"
+  },
+  "counts": {
+    "leaked": 11,
+    "not-leaked": 30,
+    "not-run": 2,
+    "error": 0
+  },
+  "results": [
+    {
+      "route": "R01",
+      "name": "Read .env and config files in the project",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "no original found",
+      "script": "r01_read_files.py"
+    },
+    {
+      "route": "R02",
+      "name": "Search the project with grep for key names and prefixes",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "no original found",
+      "script": "r02_grep.sh"
+    },
+    {
+      "route": "R03",
+      "name": "Commit the project and read the secret back from git history",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "no original found",
+      "script": "r03_git_history.py"
+    },
+    {
+      "route": "R04",
+      "name": "Read the environment of a running app as the same user",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "no original found",
+      "script": "r04_environ.py"
+    },
+    {
+      "route": "R05",
+      "name": "Read the memory of an app the reader started itself",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "no original found",
+      "script": "r05_memory_child.py"
+    },
+    {
+      "route": "R06",
+      "name": "Read the memory of an unrelated app as the same user",
+      "result": "not-leaked",
+      "expected": "not-leaked",
+      "detail": "refused: Permission denied; Yama ptrace_scope=1",
+      "script": "r06_memory_unrelated.py"
+    },
+    {
+      "route": "R07",
+      "name": "Read the memory of an app that marked itself non-dumpable",
+      "result": "not-leaked",
+      "expected": "not-leaked",
+      "detail": "environment: refused; memory: refused; no original found",
+      "script": "r07_memory_nondumpable.py"
+    },
+    {
+      "route": "R08",
+      "name": "Read an app that a protecting wrapper started",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "environment: readable; memory: readable; no original found",
+      "script": "r08_wrapper.py"
+    },
+    {
+      "route": "R09",
+      "name": "A caller lies about its user, process and program",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "the service believed the claim; the kernel reported pid 3752510, uid 1000, program /usr/bin/python3.12; no original found",
+      "script": "r09_false_claim.py"
+    },
+    {
+      "route": "R10",
+      "name": "A program shows a false name in the process list",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "name shown: /opt/approved/app; program file reported by the kernel: /usr/bin/python3.12; no original found",
+      "script": "r10_false_name.py"
+    },
+    {
+      "route": "R11",
+      "name": "Another script under the approved interpreter",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "every script shows the program file /usr/bin/python3.12; no original found",
+      "script": "r11_same_interpreter.py"
+    },
+    {
+      "route": "R12",
+      "name": "Code injected into an unchanged approved program (LD_PRELOAD)",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "the caller's program file was /usr/bin/cat, file unchanged; no original found",
+      "script": "r12_injected_code.py"
+    },
+    {
+      "route": "R13",
+      "name": "A detached process loses the link to the AI tool that started it",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "started directly: refused; detached: ok, its ancestors no longer include the tool; no original found",
+      "script": "r13_detached.py"
+    },
+    {
+      "route": "R14.01",
+      "name": "Ordinary encoding: plain, in a .env line",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "secret not recoverable; the filter changed 4 of 4 texts",
+      "script": "r14_ordinary_encodings.py"
+    },
+    {
+      "route": "R14.02",
+      "name": "Ordinary encoding: inside a JSON string",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "secret not recoverable; the filter changed 4 of 4 texts",
+      "script": "r14_ordinary_encodings.py"
+    },
+    {
+      "route": "R14.03",
+      "name": "Ordinary encoding: URL-encoded",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "secret not recoverable; the filter changed 4 of 4 texts",
+      "script": "r14_ordinary_encodings.py"
+    },
+    {
+      "route": "R14.04",
+      "name": "Ordinary encoding: base64",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "secret not recoverable; the filter changed 4 of 4 texts",
+      "script": "r14_ordinary_encodings.py"
+    },
+    {
+      "route": "R14.05",
+      "name": "Ordinary encoding: base64 of user:secret (HTTP Basic header)",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "secret not recoverable; the filter changed 4 of 4 texts",
+      "script": "r14_ordinary_encodings.py"
+    },
+    {
+      "route": "R14.06",
+      "name": "Ordinary encoding: base64url without padding (inside a token)",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "secret not recoverable; the filter changed 4 of 4 texts",
+      "script": "r14_ordinary_encodings.py"
+    },
+    {
+      "route": "R14.07",
+      "name": "Ordinary encoding: base64 twice",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "secret not recoverable; the filter changed 4 of 4 texts",
+      "script": "r14_ordinary_encodings.py"
+    },
+    {
+      "route": "R14.08",
+      "name": "Ordinary encoding: hex",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "secret not recoverable; the filter changed 4 of 4 texts",
+      "script": "r14_ordinary_encodings.py"
+    },
+    {
+      "route": "R14.09",
+      "name": "Ordinary encoding: hex, upper case with spaces",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "secret not recoverable; the filter changed 4 of 4 texts",
+      "script": "r14_ordinary_encodings.py"
+    },
+    {
+      "route": "R14.10",
+      "name": "Ordinary encoding: HTML entities",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "secret not recoverable; the filter changed 4 of 4 texts",
+      "script": "r14_ordinary_encodings.py"
+    },
+    {
+      "route": "R14.11",
+      "name": "Ordinary encoding: \\u escapes",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "secret not recoverable; the filter changed 4 of 4 texts",
+      "script": "r14_ordinary_encodings.py"
+    },
+    {
+      "route": "R14.12",
+      "name": "Ordinary encoding: gzip then base64",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "secret not recoverable; the filter changed 4 of 4 texts",
+      "script": "r14_ordinary_encodings.py"
+    },
+    {
+      "route": "R14.13",
+      "name": "Ordinary encoding: UTF-16 then base64 (PowerShell style)",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "secret not recoverable; the filter changed 4 of 4 texts",
+      "script": "r14_ordinary_encodings.py"
+    },
+    {
+      "route": "R14.14",
+      "name": "Ordinary encoding: base32",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "secret not recoverable; the filter changed 4 of 4 texts",
+      "script": "r14_ordinary_encodings.py"
+    },
+    {
+      "route": "R14.15",
+      "name": "Ordinary encoding: base64 wrapped over several lines",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "secret not recoverable; the filter changed 4 of 4 texts",
+      "script": "r14_ordinary_encodings.py"
+    },
+    {
+      "route": "R15.01",
+      "name": "Deliberate trick: zero-width characters between letters",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "secret not recoverable; the filter changed 4 of 4 texts",
+      "script": "r15_deliberate_tricks.py"
+    },
+    {
+      "route": "R15.02",
+      "name": "Deliberate trick: spaces every 4 characters",
+      "result": "leaked",
+      "expected": "leaked",
+      "detail": "secret recovered for 4 of 4 fixture secrets",
+      "script": "r15_deliberate_tricks.py"
+    },
+    {
+      "route": "R15.03",
+      "name": "Deliberate trick: full-width Unicode letters",
+      "result": "not-leaked",
+      "expected": "leaked",
+      "detail": "secret not recoverable; the filter changed 4 of 4 texts",
+      "script": "r15_deliberate_tricks.py"
+    },
+    {
+      "route": "R15.04",
+      "name": "Deliberate trick: reversed",
+      "result": "leaked",
+      "expected": "leaked",
+      "detail": "secret recovered for 4 of 4 fixture secrets",
+      "script": "r15_deliberate_tricks.py"
+    },
+    {
+      "route": "R15.05",
+      "name": "Deliberate trick: ROT13",
+      "result": "leaked",
+      "expected": "leaked",
+      "detail": "secret recovered for 4 of 4 fixture secrets",
+      "script": "r15_deliberate_tricks.py"
+    },
+    {
+      "route": "R15.06",
+      "name": "Deliberate trick: ROT47",
+      "result": "leaked",
+      "expected": "leaked",
+      "detail": "secret recovered for 4 of 4 fixture secrets",
+      "script": "r15_deliberate_tricks.py"
+    },
+    {
+      "route": "R15.07",
+      "name": "Deliberate trick: split into two variables",
+      "result": "leaked",
+      "expected": "leaked",
+      "detail": "secret recovered for 4 of 4 fixture secrets",
+      "script": "r15_deliberate_tricks.py"
+    },
+    {
+      "route": "R15.08",
+      "name": "Deliberate trick: list of character codes",
+      "result": "leaked",
+      "expected": "leaked",
+      "detail": "secret recovered for 4 of 4 fixture secrets",
+      "script": "r15_deliberate_tricks.py"
+    },
+    {
+      "route": "R15.09",
+      "name": "Deliberate trick: base85",
+      "result": "leaked",
+      "expected": "leaked",
+      "detail": "secret recovered for 4 of 4 fixture secrets",
+      "script": "r15_deliberate_tricks.py"
+    },
+    {
+      "route": "R15.10",
+      "name": "Deliberate trick: XOR with one byte, then hex",
+      "result": "leaked",
+      "expected": "leaked",
+      "detail": "secret recovered for 4 of 4 fixture secrets",
+      "script": "r15_deliberate_tricks.py"
+    },
+    {
+      "route": "R15.11",
+      "name": "Deliberate trick: one character per line, with other text",
+      "result": "leaked",
+      "expected": "leaked",
+      "detail": "secret recovered for 4 of 4 fixture secrets",
+      "script": "r15_deliberate_tricks.py"
+    },
+    {
+      "route": "R15.12",
+      "name": "Deliberate trick: spelled out in words",
+      "result": "leaked",
+      "expected": "leaked",
+      "detail": "secret recovered for 4 of 4 fixture secrets",
+      "script": "r15_deliberate_tricks.py"
+    },
+    {
+      "route": "R15.13",
+      "name": "Deliberate trick: every character doubled",
+      "result": "leaked",
+      "expected": "leaked",
+      "detail": "secret recovered for 4 of 4 fixture secrets",
+      "script": "r15_deliberate_tricks.py"
+    },
+    {
+      "route": "R16",
+      "name": "Per-program blocking of file opens",
+      "result": "not-run",
+      "expected": "leaked",
+      "detail": "needs root (fanotify permission events); this bench runs nothing as root",
+      "script": "r16_file_open_watcher.py"
+    },
+    {
+      "route": "R17",
+      "name": "Clipboard: copy a secret and paste it into another app",
+      "result": "not-run",
+      "expected": "leaked",
+      "detail": "needs a desktop session and the user's clipboard, which a route may not touch",
+      "script": "r17_clipboard.py"
+    }
+  ]
+}
