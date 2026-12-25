@@ -1,0 +1,55 @@
+{
+  "name": "claimtag",
+  "displayName": "claimtag",
+  "description": "Shows which secret a claimtag mask stands for, and warns when a secret the vault knows is written in clear.",
+  "version": "0.1.0",
+  "publisher": "claimtag",
+  "license": "Apache-2.0",
+  "private": true,
+  "engines": { "vscode": "^1.96.0" },
+  "categories": ["Other"],
+  "keywords": ["secrets", "security", "env", "mask"],
+  "main": "./dist/extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": true },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "commands": [
+      { "command": "claimtag.status", "title": "claimtag: Show vault status" },
+      { "command": "claimtag.ignoreSync", "title": "claimtag: Write the ignore files AI tools read" },
+      { "command": "claimtag.replaceAll", "title": "claimtag: Replace every known secret in this file with its mask" }
+    ],
+    "configuration": {
+      "title": "claimtag",
+      "properties": {
+        "claimtag.checkOpenFiles": {
+          "type": "boolean",
+          "default": true,
+          "description": "Ask the local vault whether an open file holds a secret it knows. The text goes to the vault on this machine and nowhere else."
+        },
+        "claimtag.command": {
+          "type": "string",
+          "default": "claimtag",
+          "scope": "machine",
+          "description": "The claimtag command, used for \"ignore sync\"."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js",
+    "typecheck": "tsc --noEmit",
+    "test": "tsc --noEmit && vitest run",
+    "package": "npm run build && vsce package --no-dependencies --out claimtag-vscode.vsix"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/vscode": "~1.96.0",
+    "@vscode/vsce": "^3.6.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  }
+}
