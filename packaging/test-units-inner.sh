@@ -1,0 +1,120 @@
+#!/bin/sh
+# Runs as root INSIDE a throwaway container that has a real systemd as its
+# first process. Installs the package and uses both services the way systemd
+# starts them. Every value here is fake. Started by packaging/test-units.sh.
+fails=0
+ok()   { echo "ok    $1"; }
+bad()  { echo "FAIL  $1"; fails=$((fails+1)); }
+check(){ desc=$1; shift; if "$@" >/dev/null 2>&1; then ok "$desc"; else bad "$desc"; fi; }
+deny() { desc=$1; shift; if "$@" >/dev/null 2>&1; then bad "$desc"; else ok "$desc"; fi; }
+as()   { u=$1; shift; runuser -u "$u" -- sh -c "$*"; }
+mainpid() { systemctl show -p MainPID --value "$1"; }
+
+FAKE='sk_''test_FAKEunittest000000000000000000000000'
+umask 077
+mkdir -p /t && chmod 755 /t
+printf '%s\n' 'FAKE-unit-test-passphrase-not-real' > /t/pass
+printf '%s' "$FAKE" > /t/value
+useradd -m dev
+chown dev /t/pass /t/value
+
+echo "== install under systemd"
+SUDO_USER=dev dpkg -i /pkg/claimtag.deb > /t/install.log 2>&1 && ok "dpkg -i" || { bad "dpkg -i"; cat /t/install.log; }
+
+echo "== the vault, as systemd starts it"
+i=0; while ! systemctl is-active --quiet claimtagd && [ $i -lt 50 ]; do sleep 0.2; i=$((i+1)); done
+check "claimtagd.service is active" systemctl is-active --quiet claimtagd
+check "it is enabled for the next start" systemctl is-enabled --quiet claimtagd
+vp=$(mainpid claimtagd)
+check "it runs as the user claimtag" sh -c "[ \"\$(stat -c %U /proc/$vp)\" = claimtag ]"
+check "it has no capabilities" grep -q '^CapBnd:[[:space:]]*0000000000000000$' /proc/$vp/status
+check "its system calls are filtered" grep -q '^Seccomp:[[:space:]]*2$' /proc/$vp/status
+check "it cannot gain new rights" grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/$vp/status
+check "owner: status" as dev claimtag status
+check "owner: init" as dev 'claimtag init --passphrase-fd 3 3</t/pass'
+check "owner: add a secret from standard input" as dev 'claimtag add UNIT_TEST_KEY </t/value'
+out=$(as dev 'claimtag filter </t/value')
+case "$out" in *ctag_*) ok "owner: filter returns a mask";; *) bad "owner: filter returns a mask";; esac
+case "$out" in *"$FAKE"*) bad "filter output is free of the original";; *) ok "filter output is free of the original";; esac
+check "the vault keeps its memory locked" sh -c "awk '/^VmLck:/ {exit !(\$2 > 0)}' /proc/$vp/status"
+deny  "the original is not in the journal" sh -c "journalctl -u claimtagd --no-pager | grep -qF '$FAKE'"
+systemctl restart claimtagd
+i=0; while ! as dev 'claimtag status' >/dev/null 2>&1 && [ $i -lt 50 ]; do sleep 0.2; i=$((i+1)); done
+check "after a restart the owner unlocks and finds the secret" as dev 'claimtag unlock --passphrase-fd 3 3</t/pass && claimtag list | grep -q UNIT_TEST_KEY'
+
+echo "== the file-open guard, as systemd starts it"
+install -d -o dev -g dev -m 0700 /home/dev/.aws /home/dev/.ssh
+printf 'FAKE-aws-credentials-unit-test\n' > /home/dev/.aws/credentials
+printf 'FAKE-private-key-unit-test\n' > /home/dev/.ssh/id_ed25519
+printf 'public: not a secret\n' > /home/dev/.ssh/id_ed25519.pub
+printf 'notes: not a secret\n' > /home/dev/notes.txt
+chown dev:dev /home/dev/.aws/credentials /home/dev/.ssh/id_ed25519 /home/dev/.ssh/id_ed25519.pub /home/dev/notes.txt
+chmod 644 /home/dev/notes.txt
+# A stand-in for an AI tool: the shell under a name that is on the list.
+cp "$(readlink -f /bin/sh)" /usr/local/bin/claude && chmod 755 /usr/local/bin/claude
+
+deny  "the guard is off after the install" systemctl is-active --quiet claimtag-guard
+check "with the guard off, the stand-in tool reads the file" as dev "claude -c 'cat /home/dev/.aws/credentials' | grep -q FAKE"
+check "the packaged settings are valid" claimtag-guard check
+systemctl enable --now claimtag-guard > /t/enable.log 2>&1 && ok "systemctl enable --now claimtag-guard" || { bad "systemctl enable --now claimtag-guard"; cat /t/enable.log; journalctl -u claimtag-guard --no-pager | tail -20; }
+check "claimtag-guard.service is active" systemctl is-active --quiet claimtag-guard
+gp=$(mainpid claimtag-guard)
+check "it runs as root with five capabilities and no others" grep -q '^CapBnd:[[:space:]]*0000000000281005$' /proc/$gp/status
+check "it cannot gain new rights" grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/$gp/status
+check "its system calls are filtered" grep -q '^Seccomp:[[:space:]]*2$' /proc/$gp/status
+check "the journal says what it guards" sh -c "journalctl -u claimtag-guard --no-pager | grep -q 'guarding [0-9]* file'"
+check "status: running, enforce" sh -c "claimtag-guard status | grep -q 'mode enforce'"
+check "status can be read by the owner" as dev 'claimtag-guard status'
+check "an ordinary program reads the file" as dev 'cat /home/dev/.aws/credentials | grep -q FAKE'
+deny  "the stand-in tool is refused the credentials" as dev "claude -c 'cat /home/dev/.aws/credentials'"
+deny  "the stand-in tool is refused the private key" as dev "claude -c 'cat /home/dev/.ssh/id_ed25519'"
+check "the stand-in tool reads the public key" as dev "claude -c 'cat /home/dev/.ssh/id_ed25519.pub' | grep -q public"
+check "the stand-in tool reads an unprotected file" as dev "claude -c 'cat /home/dev/notes.txt' | grep -q notes"
+printf 'FAKE-netrc-unit-test\n' > /home/dev/.netrc; chown dev:dev /home/dev/.netrc
+deny  "a file that appeared after the start is refused at once" as dev "claude -c 'cat /home/dev/.netrc'"
+sleep 0.5
+check "the log names the tool" sh -c "claimtag-guard log --denied | grep -q 'Claude Code'"
+check "the log is root:adm 0640" sh -c '[ "$(stat -c "%U:%G %a" /var/log/claimtag/guard.log)" = "root:adm 640" ]'
+deny  "the owner cannot read the log without sudo" as dev 'cat /var/log/claimtag/guard.log'
+deny  "the log holds nothing from a file" grep -q FAKE /var/log/claimtag/guard.log
+deny  "the journal holds nothing from a file" sh -c "journalctl -u claimtag-guard --no-pager | grep -q FAKE"
+
+echo "== the guard is started anew when it dies or hangs"
+kill -9 "$gp"
+i=0; while { [ "$(mainpid claimtag-guard)" = "$gp" ] || ! systemctl is-active --quiet claimtag-guard; } && [ $i -lt 50 ]; do sleep 0.2; i=$((i+1)); done
+gp2=$(mainpid claimtag-guard)
+check "killed: systemd started it again" sh -c "[ '$gp2' != '$gp' ] && [ '$gp2' != 0 ] && systemctl is-active --quiet claimtag-guard"
+deny  "and the stand-in tool is refused again" as dev "claude -c 'cat /home/dev/.aws/credentials'"
+# Hung: the process is stopped, so it answers nobody. A program that opens
+# a protected file now waits. systemd misses the guard's sign of life and
+# starts it anew; the kernel lets the waiting program through.
+kill -STOP "$gp2"
+( as dev "claude -c 'cat /home/dev/.aws/credentials'" > /t/waited.out 2>&1; echo $? > /t/waited.code ) &
+sleep 2
+deny  "while the guard hangs, a program at a protected file waits" test -e /t/waited.code
+i=0; while { [ "$(mainpid claimtag-guard)" = "$gp2" ] || [ "$(mainpid claimtag-guard)" = 0 ]; } && [ $i -lt 45 ]; do sleep 1; i=$((i+1)); done
+gp3=$(mainpid claimtag-guard)
+check "hung: systemd started it again within $i seconds" sh -c "[ '$gp3' != '$gp2' ] && [ '$gp3' != 0 ]"
+i=0; while [ ! -e /t/waited.code ] && [ $i -lt 50 ]; do sleep 0.2; i=$((i+1)); done
+check "the program that waited was let go" test -e /t/waited.code
+i=0; while ! systemctl is-active --quiet claimtag-guard && [ $i -lt 50 ]; do sleep 0.2; i=$((i+1)); done
+deny  "and afterwards the stand-in tool is refused again" as dev "claude -c 'cat /home/dev/.aws/credentials'"
+
+echo "== exposure, as systemd rates the two units (0 is closed, 10 is open; for information)"
+systemd-analyze security --no-pager claimtagd.service claimtag-guard.service 2>/dev/null | grep -i "overall exposure" | sed 's/^[^O]*//'
+
+echo "== off again, and removal"
+systemctl disable --now claimtag-guard >/dev/null 2>&1
+deny  "disabled: not active" systemctl is-active --quiet claimtag-guard
+check "disabled: nothing is refused" as dev "claude -c 'cat /home/dev/.aws/credentials' | grep -q FAKE"
+check "status says it is not running" sh -c "claimtag-guard status | grep -q 'not running'"
+systemctl enable --now claimtag-guard >/dev/null 2>&1
+dpkg -P claimtag >/t/purge.log 2>&1 && ok "dpkg -P with both services running" || { bad "dpkg -P"; cat /t/purge.log; }
+deny  "the vault service is gone" systemctl is-active --quiet claimtagd
+deny  "the guard is gone" systemctl is-active --quiet claimtag-guard
+check "nothing is refused any more" as dev "claude -c 'cat /home/dev/.aws/credentials' | grep -q FAKE"
+deny  "no unit file is left" sh -c 'ls /usr/lib/systemd/system/claimtag* /etc/systemd/system/*.wants/claimtag*'
+
+echo "== $fails failed"
+[ "$fails" = 0 ] || { echo "--- journal: guard"; journalctl -u claimtag-guard --no-pager | tail -30; echo "--- journal: vault"; journalctl -u claimtagd --no-pager | tail -15; }
+exit $fails
