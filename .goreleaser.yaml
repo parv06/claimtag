@@ -66,6 +66,7 @@ archives:
       - SECURITY.md
       - docs/*.md
       - packaging/systemd/claimtagd.service
+      - packaging/systemd/claimtagd-tpm.conf
       - packaging/systemd/claimtag-guard.service
       - packaging/guard/guard.conf
       - src: plugins
@@ -95,6 +96,11 @@ nfpms:
         dst: /etc/claimtag/owner
         type: config|noreplace
         file_info: { mode: 0644, owner: root, group: root }
+      # For the owner who binds the vault to the security chip: not in force
+      # until it is copied into place.
+      - src: packaging/systemd/claimtagd-tpm.conf
+        dst: /usr/share/claimtag/systemd/claimtagd-tpm.conf
+        file_info: { mode: 0644, owner: root, group: root }
       # The file-open guard: installed, and off until the owner turns it on.
       - src: packaging/systemd/claimtag-guard.service
         dst: /usr/lib/systemd/system/claimtag-guard.service
@@ -114,6 +120,9 @@ nfpms:
         file_info: { mode: 0644, owner: root, group: root }
       - src: docs/THREAT-MODEL.md
         dst: /usr/share/doc/claimtag/THREAT-MODEL.md
+        file_info: { mode: 0644, owner: root, group: root }
+      - src: docs/CRYPTO.md
+        dst: /usr/share/doc/claimtag/CRYPTO.md
         file_info: { mode: 0644, owner: root, group: root }
       - src: README.md
         dst: /usr/share/doc/claimtag/README.md

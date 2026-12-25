@@ -35,6 +35,7 @@ check "owner file names dev" grep -qx dev /etc/claimtag/owner
 check "owner file is root 0644" sh -c '[ "$(stat -c "%U %a" /etc/claimtag/owner)" = "root 644" ]'
 check "three programs installed" sh -c 'command -v claimtag && command -v claimtagd && command -v claimtag-host'
 check "unit file installed" test -f /usr/lib/systemd/system/claimtagd.service
+check "the drop-in for the security chip is there, and not in force" sh -c 'test -r /usr/share/claimtag/systemd/claimtagd-tpm.conf && ! test -e /etc/systemd/system/claimtagd.service.d'
 check "the guard is installed" sh -c 'command -v claimtag-guard && test -f /usr/lib/systemd/system/claimtag-guard.service'
 check "the guard's settings are root 0644" sh -c '[ "$(stat -c "%U %a" /etc/claimtag/guard.conf)" = "root 644" ]'
 deny  "the guard is not turned on by the install" sh -c 'ls /etc/systemd/system/*.wants/claimtag-guard.service'

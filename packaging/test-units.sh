@@ -5,6 +5,7 @@
 # force. Nothing is installed on this machine; the container is deleted.
 #
 #   packaging/test-units.sh [PACKAGE.deb]
+#   CLAIMTAG_TEST_REAL_TPM=1 packaging/test-units.sh    also binds a vault to this machine's security chip
 #
 # Needs Docker, a user who may start privileged containers, and network
 # access the first time, to build a small image with systemd in it.
@@ -65,4 +66,8 @@ echo "systemd is up ($state): $(docker exec "$name" systemctl --version | head -
 if docker exec "$name" test -w /proc/sys/kernel/core_uses_pid || docker exec "$name" test -w /sys/kernel/mm; then
   echo "the container could write this machine's kernel settings: stopping"; exit 1
 fi
-docker exec "$name" sh /test.sh
+# CLAIMTAG_TEST_REAL_TPM=1 lets the vault service in the container use this
+# machine's own security chip for one run of what it does when everything is
+# right: bind, unlock, release. Nothing is stored in the chip and no wrong
+# authorization is offered. Without it the chip is not opened.
+docker exec -e CLAIMTAG_TEST_REAL_TPM="${CLAIMTAG_TEST_REAL_TPM:-}" "$name" sh /test.sh

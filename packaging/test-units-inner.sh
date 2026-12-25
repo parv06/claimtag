@@ -42,6 +42,52 @@ systemctl restart claimtagd
 i=0; while ! as dev 'claimtag status' >/dev/null 2>&1 && [ $i -lt 50 ]; do sleep 0.2; i=$((i+1)); done
 check "after a restart the owner unlocks and finds the secret" as dev 'claimtag unlock --passphrase-fd 3 3</t/pass && claimtag list | grep -q UNIT_TEST_KEY'
 
+echo "== the vault and the security chip"
+# The service sees no device until the owner copies the drop-in into place.
+check "without the drop-in the service sees no chip" sh -c "runuser -u dev -- claimtag tpm status | grep -q 'not usable'"
+check "the drop-in is in the package" test -r /usr/share/claimtag/systemd/claimtagd-tpm.conf
+groupadd -f -r tss
+mkdir -p /etc/systemd/system/claimtagd.service.d
+cp /usr/share/claimtag/systemd/claimtagd-tpm.conf /etc/systemd/system/claimtagd.service.d/tpm.conf
+real=no
+if [ -n "$CLAIMTAG_TEST_REAL_TPM" ] && [ -c /dev/tpmrm0 ]; then
+  # This container's own name for the device; the machine's is not changed.
+  chgrp tss /dev/tpmrm0 && chmod 660 /dev/tpmrm0 && real=yes
+fi
+systemctl daemon-reload
+systemctl restart claimtagd
+i=0; while ! as dev 'claimtag status' >/dev/null 2>&1 && [ $i -lt 50 ]; do sleep 0.2; i=$((i+1)); done
+check "with the drop-in the service starts" systemctl is-active --quiet claimtagd
+vp=$(mainpid claimtagd)
+tss=$(getent group tss | cut -d: -f3)
+check "it is in the group tss" sh -c "grep '^Groups:' /proc/$vp/status | grep -qw '$tss'"
+check "it still has no capabilities" grep -q '^CapBnd:[[:space:]]*0000000000000000$' /proc/$vp/status
+check "its system calls are still filtered" grep -q '^Seccomp:[[:space:]]*2$' /proc/$vp/status
+check "every device but the chip's is closed to it" sh -c '[ "$(systemctl show -p DevicePolicy --value claimtagd)" = closed ] && systemctl show -p DeviceAllow --value claimtagd | grep -q "^/dev/tpmrm0 rw$"'
+check "the owner unlocks as before" as dev 'claimtag unlock --passphrase-fd 3 3</t/pass'
+if [ "$real" = yes ]; then
+  echo "   (using this machine's own security chip)"
+  check "tpm status: the chip is usable" sh -c "runuser -u dev -- claimtag tpm status | grep -q ', usable'"
+  as dev 'claimtag tpm bind --allow-pipe --passphrase-fd 3 3</t/pass' > /t/bind.out 2>&1 && ok "tpm bind" || { bad "tpm bind"; grep -v '^    [0-9A-Z]' /t/bind.out; }
+  check "a recovery key was shown" grep -Eq '^    ([0-9A-Z]{4}-){8}[0-9A-Z]{4}$' /t/bind.out
+  check "status: bound to a security chip" sh -c "runuser -u dev -- claimtag status | grep -q 'bound to a security chip'"
+  deny  "the recovery key is not in the vault file" sh -c "grep -qF \"\$(grep -Eo '([0-9A-Z]{4}-){8}[0-9A-Z]{4}' /t/bind.out)\" /var/lib/claimtag/vault.json"
+  deny  "the recovery key is not in the journal" sh -c "journalctl -u claimtagd --no-pager | grep -qF \"\$(grep -Eo '([0-9A-Z]{4}-){8}[0-9A-Z]{4}' /t/bind.out)\""
+  systemctl restart claimtagd
+  i=0; while ! as dev 'claimtag status' >/dev/null 2>&1 && [ $i -lt 50 ]; do sleep 0.2; i=$((i+1)); done
+  check "after a restart the passphrase and the chip unlock it" as dev 'claimtag unlock --passphrase-fd 3 3</t/pass'
+  out=$(as dev 'claimtag filter </t/value')
+  case "$out" in *ctag_*) ok "the secret is there";; *) bad "the secret is there";; esac
+  check "doctor says the vault is bound" sh -c "runuser -u dev -- claimtag doctor | grep -q 'bound to this machine'"
+  check "tpm unbind" as dev 'claimtag tpm unbind --passphrase-fd 3 3</t/pass'
+  deny  "status no longer speaks of the chip" sh -c "runuser -u dev -- claimtag status | grep -q 'security chip'"
+else
+  # No chip that this service may open: said so, and nothing is changed.
+  check "tpm status says why the chip is not usable" sh -c "runuser -u dev -- claimtag tpm status | grep -Eq 'not usable: .*(does not exist|may not be opened)'"
+  deny  "tpm bind is refused" as dev 'claimtag tpm bind --no-recovery-key --passphrase-fd 3 3</t/pass'
+  check "the vault still opens with the passphrase" as dev 'claimtag lock && claimtag unlock --passphrase-fd 3 3</t/pass && claimtag list | grep -q UNIT_TEST_KEY'
+fi
+
 echo "== the file-open guard, as systemd starts it"
 install -d -o dev -g dev -m 0700 /home/dev/.aws /home/dev/.ssh
 printf 'FAKE-aws-credentials-unit-test\n' > /home/dev/.aws/credentials
