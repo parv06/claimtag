@@ -150,6 +150,13 @@ Neither package has been published yet. When they are, both will carry the same 
 
 `doctor` changes nothing. Each line is `ok`, `info`, `warn` or `fail`, and a line that needs something done names the command under it. It exits with an error only for a `fail`: something that is meant to protect you and does not work, such as a `claimtag` command the hooks cannot find or an original written in the project.
 
+To guard the clipboard (Linux, X11 and GNOME under Wayland):
+
+    claimtag clipboard install   # shows the systemd user unit, asks, then starts the guard at each sign-in
+    claimtag clipboard status
+
+A copied secret is then swapped for its mask a moment after the copy. `claimtag clipboard copy NAME` puts an original on the clipboard for one paste when you need one. `CLIPBOARD.md` has the limits.
+
 To check every commit:
 
     claimtag precommit install   # shows the hook, asks, then writes .git/hooks/pre-commit

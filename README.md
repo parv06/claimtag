@@ -178,6 +178,8 @@ Supported: Claude Code, Codex, GitHub Copilot, Grok Build, Gemini CLI, Windsurf,
 
 **Git.** `claimtag precommit install` adds a hook to the repository you are in. It runs `claimtag scan --staged` before every commit and stops one that holds a secret the vault knows, a string with the shape of a well-known key (66 kinds, from AWS to xAI), or a secret-looking value in a `.env` file. For the [pre-commit](https://pre-commit.com) framework the repository carries a `.pre-commit-hooks.yaml` with the hook `claimtag-scan`.
 
+**Clipboard (Linux).** `claimtag clipboard install` starts a guard each time you sign in to the desktop. When you copy text that holds a secret the vault knows, the clipboard is taken over with the same text, masked. `claimtag clipboard copy NAME` is for the times you do want the original: one paste, then it is gone. It works on X11 and on GNOME under Wayland; [docs/CLIPBOARD.md](docs/CLIPBOARD.md) says what it cannot do.
+
 **Editors.** Plugins for VS Code and JetBrains IDEs are in `editors/`. They show what a mask stands for and warn when an original is typed into a file.
 
 ## Everyday commands
@@ -199,6 +201,7 @@ Supported: Claude Code, Codex, GitHub Copilot, Grok Build, Gemini CLI, Windsurf,
 | `claimtag lock` / `unlock` | Close and open the vault |
 | `claimtag log` | Who asked for what |
 | `claimtag reveal NAME` | Print an original, after the passphrase is entered again |
+| `claimtag clipboard watch` | Linux: swap a copied secret for its mask. `clipboard install` starts it at sign-in; `clipboard copy NAME` puts an original on the clipboard for one paste |
 | `claimtag service install` / `uninstall` / `status` | Start the vault at sign-in |
 
 `claimtag` with no arguments lists every command.
@@ -214,6 +217,7 @@ Supported: Claude Code, Codex, GitHub Copilot, Grok Build, Gemini CLI, Windsurf,
 | Browser extension | Masks secrets as you paste, type or drop them into a web page | `extension/` |
 | Editor plugins | Hover on a mask, a warning on an original, a quick fix | `editors/` |
 | Ignore files | Writes `.aiignore`, `.cursorignore` and the like for key files that cannot be masked | `claimtag ignore sync` |
+| Clipboard guard | Linux: swaps a copied secret for its mask, on X11 and on GNOME under Wayland ([docs/CLIPBOARD.md](docs/CLIPBOARD.md)) | `claimtag clipboard` |
 | Test bench | Runs known leak routes against the tool and reports which ones leak | `leak-bench/` |
 
 ## Linux, macOS and Windows compared
@@ -230,6 +234,7 @@ The design is the same everywhere. How the operating system is asked differs, an
 | Starts at sign-in through | systemd | launchd | your account's Run key |
 | Protected paths in another case (`~/.SSH`) are caught | Not needed | Yes | Yes |
 | Passphrase from a script (`--passphrase-fd`) | Yes | Yes | No |
+| Clipboard guard | X11, and GNOME under Wayland | No | No |
 | VS Code plugin reaches the vault | Yes | Expected, not run | No |
 
 On Windows, a program running as you can read the vault's memory while it is unlocked. Lock the vault when you are not using it. The full table, with the system calls behind each row and the file locations, is in [docs/PLATFORMS.md](docs/PLATFORMS.md).
@@ -286,7 +291,7 @@ Yes. It is random and opens nothing without your vault.
 
 ## Documents
 
-[SPEC](docs/SPEC.md) · [THREAT-MODEL](docs/THREAT-MODEL.md) · [COMPARISON](docs/COMPARISON.md) · [PLATFORMS](docs/PLATFORMS.md) · [INSTALL](docs/INSTALL.md) · [CRYPTO](docs/CRYPTO.md) · [PROTOCOL](docs/PROTOCOL.md) · [BROKER](docs/BROKER.md) · [INTEGRATIONS](docs/INTEGRATIONS.md) · [PERFORMANCE](docs/PERFORMANCE.md) · [RELEASE](docs/RELEASE.md)
+[SPEC](docs/SPEC.md) · [THREAT-MODEL](docs/THREAT-MODEL.md) · [COMPARISON](docs/COMPARISON.md) · [PLATFORMS](docs/PLATFORMS.md) · [INSTALL](docs/INSTALL.md) · [CRYPTO](docs/CRYPTO.md) · [PROTOCOL](docs/PROTOCOL.md) · [BROKER](docs/BROKER.md) · [CLIPBOARD](docs/CLIPBOARD.md) · [INTEGRATIONS](docs/INTEGRATIONS.md) · [PERFORMANCE](docs/PERFORMANCE.md) · [RELEASE](docs/RELEASE.md)
 
 ## Contributing
 

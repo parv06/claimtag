@@ -39,6 +39,7 @@ First public version of the source. No release has been tagged and no package ha
 - `scripts/demo.sh`, a two-minute demo with fake secrets, and `docs/COMPARISON.md`.
 - `claimtag scan --project`, `--staged` and `--ai-tools`: a whole folder, what `git commit` would record, and the settings files AI tools keep in the home folder and the project. Findings as text, `--json` or `--sarif`. In a `.env` file a value under a secret-sounding name, and a password inside an address, are reported too. `.claimtagignore` and the words `claimtag:allow` leave things out.
 - `claimtag precommit install`: a git hook that stops a commit holding a secret, and `.pre-commit-hooks.yaml` for the pre-commit framework.
+- `claimtag clipboard watch` (Linux): swaps a copied known secret for its mask, on X11 and on GNOME under Wayland through XWayland. `clipboard install` starts it at sign-in. `clipboard copy NAME` puts an original on the clipboard for one paste. The X11 protocol is spoken directly, with no new dependency. See `docs/CLIPBOARD.md` for what it cannot do and what was tested.
 - `claimtag doctor`: one command that checks the service, the vault, the hooks of every AI tool, the project and the machine, and names the fix for each fault.
 - 51 more key formats (66 in all), among them xAI, Groq, Google OAuth, PyPI, Docker Hub, Shopify, DigitalOcean, Supabase, Doppler, HashiCorp Vault, Terraform Cloud, Tailscale, 1Password, age, Slack and Discord webhooks.
 

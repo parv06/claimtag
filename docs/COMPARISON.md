@@ -24,7 +24,7 @@ Read this before you choose. Several good tools work on the same problem, and fo
 
 - **No hardware-bound key.** The vault key comes from your passphrase alone. Varlock and 1Password bind theirs to the security chip.
 - **No team features**: no sharing, no central policy, no rotation.
-- **No clipboard guard and no file-open watcher** yet.
+- **A clipboard guard on Linux only** (X11, and GNOME under Wayland), and no file-open watcher yet.
 - **Young and unreviewed.** One author, no outside review of the cryptography, no release yet, and macOS and Windows support that has not run on a real machine. A tool with years of use and an audit is the safer choice for anything that matters today.
 
 ## Which to choose

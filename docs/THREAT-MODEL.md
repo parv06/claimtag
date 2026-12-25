@@ -68,6 +68,7 @@ A program with root can read the vault's memory while it is unlocked, replace th
 | Which code runs inside a caller | The program file is certain. | Every Python or Node script shows the interpreter as its program file, and code can be injected into an unchanged program with `LD_PRELOAD`. |
 | An app that must hold the key itself | Not offered in version 1. `reveal` needs the passphrase and is logged. | Once an original is handed out, the same user can read it from that program's environment or memory. |
 | Secrets in tool output | Known secrets are replaced by masks where the AI tool lets a hook change output. | Tools that only allow a block, and the disguises of point 2. |
+| A secret copied in one desktop program and pasted into another (Linux) | `claimtag clipboard watch` swaps a copied known secret for its mask, on X11 and on GNOME under Wayland. | The swap comes a few milliseconds after the copy: a program that reads the clipboard at once, as a clipboard history tool does, gets the original. Not on macOS, Windows, KDE or Sway. The vault must be unlocked. `CLIPBOARD.md` has the details and what was tested. |
 | A secret typed or pasted into a website | Masked on the AI chat sites on the list, or on every site when the switch is on. | Sites not covered, images, PDFs and archives, other browsers, desktop apps. |
 | A same-user program against the vault (development setup) | The vault process is marked non-dumpable and locks its memory. | The same user can still replace the binary, edit the vault's settings or stop it. The packaged install narrows this with a separate system user and root-owned files. |
 | A stolen vault file | Encrypted; Argon2id slows guessing. | A weak passphrase. No hardware binding in version 1. |
@@ -77,7 +78,7 @@ A program with root can read the vault's memory while it is unlocked, replace th
 ## Not addressed at all in version 1
 
 - Screenshots, screen sharing and AI that reads the screen. The tool never displays an original except through `reveal`.
-- The clipboard outside the browser. (A clipboard helper is on the "Not now" list.)
+- The clipboard outside the browser on macOS and Windows, and on Wayland desktops other than GNOME.
 - Opens of secret files by programs that are not AI tools with a hook. (The file-open watcher is on the "Not now" list.)
 - A secret that leaked before install: git history, old chats. It must be changed at its provider.
 - Servers, CI pipelines and containers.
