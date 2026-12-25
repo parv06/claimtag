@@ -13,6 +13,7 @@ Nothing in this repository publishes by itself. `make packages` builds everythin
 - [ ] Someone other than the author has read `docs/CRYPTO.md` and `docs/THREAT-MODEL.md`.
 - [ ] `make test` passes on a clean checkout.
 - [ ] `packaging/test-deb.sh` passes. It needs Docker: it installs the package in a throwaway Ubuntu container with no network, uses the vault as its owner, checks that every other user is refused, then removes and purges it. The container has no systemd, so the script starts the service by hand with the unit's own command line.
+- [ ] `packaging/test-postgres.sh` passes. It needs Docker, `psql` and `openssl`: it starts PostgreSQL in a throwaway container with a test certificate and runs queries, cancels, refusals and the password guard through the broker.
 
 ## What is built, and where it would go
 

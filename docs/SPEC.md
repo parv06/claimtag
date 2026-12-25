@@ -46,6 +46,15 @@ A **binding** says where the broker may send the original:
 | `header` | `Authorization` | The header in which the mask arrives and the original leaves |
 | `header_scheme` | `Bearer` | Optional prefix inside the header value |
 
+A binding with the scheme `postgres` names a database server instead of an API. It has no methods, path or header, and three fields of its own:
+
+| Field | Example | Rule |
+| --- | --- | --- |
+| `host` | `db.example.com:5432` | Exact match. The port defaults to 5432 |
+| `database` | `shop` | Optional. The only database a connection may open |
+| `user` | `app` | Optional. The only user a connection may log in as |
+| `tls` | `verify` | `verify` (the default) or `off`; `off` only for a loopback address |
+
 A secret without a binding is never sent anywhere by the broker.
 
 ## 4. Masks
@@ -150,6 +159,10 @@ Then the broker builds the outgoing request to `scheme://host/<rest>`, puts the 
 - Hop-by-hop headers are dropped. The caller cannot set the outgoing `Host`.
 - The upstream address is resolved by the broker. A binding to a public host that resolves to a loopback or private address is refused unless the binding says so.
 
+### PostgreSQL
+
+A second listener on `127.0.0.1` speaks the PostgreSQL protocol. The app connects with the mask as its password; the mask selects the secret. After the checks (caller's user, protocol version, unlocked vault, known mask, a `postgres` binding, the binding's database and user), the broker connects to the bound server over verified TLS, logs in with the original (SCRAM-SHA-256, MD5, or clear text inside TLS) and passes the connection through. It passes on requests to cancel a query, refuses plain statements that set a role's password, and closes a connection whose secret is locked, removed or rebound. Every connection and every refusal is logged with `"op": "pg-broker"`. Details and limits are in `BROKER.md`.
+
 ## 10. Audit log
 
 JSON lines, append-only, mode `0600`. One entry per request to the vault, the broker or the hook.
@@ -218,4 +231,4 @@ The Debian package runs `claimtagd` as the system user `claimtag`, started by sy
 
 ## 17. Out of scope for version 1
 
-A separate system user for the vault on macOS and Windows (both run the vault as the signed-in user; see `PLATFORMS.md`), a PostgreSQL broker, the TPM backend, a clipboard helper, a GNOME Shell extension, a file-open watcher, publishing to any store, anything paid, a desktop app.
+A separate system user for the vault on macOS and Windows (both run the vault as the signed-in user; see `PLATFORMS.md`), the TPM backend, a clipboard helper, a GNOME Shell extension, a file-open watcher, publishing to any store, anything paid, a desktop app.

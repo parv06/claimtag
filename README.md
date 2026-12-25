@@ -153,6 +153,13 @@ Say where the original may go, and run your app through the broker:
 
 In the app, call `CLAIMTAG_URL_STRIPE` in place of `https://api.stripe.com` and keep sending the key from `.env` as before. The key it sends is now the mask.
 
+The same works for a PostgreSQL password:
+
+    claimtag bind DB_PASSWORD --alias db --scheme postgres --host db.example.com --database shop --user app
+    claimtag run -- npm start        # the app finds the broker in CLAIMTAG_PGHOST and CLAIMTAG_PGPORT
+
+The app connects to that address in place of `db.example.com`, with the mask as its password. The vault logs in to the real server over verified TLS. [docs/BROKER.md](docs/BROKER.md) has the checks and the limits of both.
+
 After you sign out or restart, the vault is locked. `claimtag unlock` opens it.
 
 ## Connect your tools
@@ -195,7 +202,7 @@ Supported: Claude Code, Codex, GitHub Copilot, Grok Build, Gemini CLI, Windsurf,
 
 | Part | What it does | Where |
 | --- | --- | --- |
-| `claimtagd` | The vault service and the broker | `cmd/claimtagd` |
+| `claimtagd` | The vault service, the broker for HTTP APIs and the broker for PostgreSQL | `cmd/claimtagd` |
 | `claimtag` | The command line | `cmd/claimtag` |
 | AI tool hooks | Deny reads of protected paths, stop prompts that hold a secret, mask tool output | `plugins/`, `claimtag agents` |
 | MCP server | Lets an AI tool list masks and learn how to call the broker. Read only | `claimtag mcp` |
@@ -226,7 +233,7 @@ On Windows, a program running as you can read the vault's memory while it is unl
 
 Three things stay open in every version of this design. The full list, with the partly stopped routes, is in [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md).
 
-1. **A tool that uses a key without seeing it.** The broker puts the original in for any program of yours that sends a valid mask to the bound destination. An AI tool that can run your app, or `curl`, can therefore spend the key at that one destination. It cannot learn the key or send it elsewhere. The log records each use.
+1. **A tool that uses a key without seeing it.** The broker puts the original in for any program of yours that sends a valid mask to the bound destination. An AI tool that can run your app, or `curl`, can therefore spend the key at that one destination. It cannot learn the key or send it elsewhere. The log records each use. A database password is the widest case: a tool with the mask can run any statement the bound database user may run.
 
 2. **A disguised secret, where an original is present.** The matcher finds a known secret in clear and through ordinary encodings up to three deep. A program that holds an original can reverse it, split it or encrypt it, and no matcher will know. This is why the design keeps originals out of files in the first place.
 

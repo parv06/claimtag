@@ -24,6 +24,10 @@ First public version of the source. No release has been tagged and no package ha
 - Protected paths are matched without regard to case on macOS and Windows, and with either slash on Windows.
 - Release archives, the npm package and the wheels now carry programs for all three systems.
 - `claimtag import FILE`: stores the secrets of a `.env` file and masks the file in one step.
+- **PostgreSQL broker.** `claimtag bind NAME --scheme postgres --host H [--database D] [--user U]`: the app connects to the broker with the mask as its password, and the vault logs in to the real server over verified TLS (SCRAM-SHA-256, MD5, or clear text inside TLS). Query cancel is passed on; a plain statement that sets a role's password is refused. Tested against PostgreSQL 16 by `packaging/test-postgres.sh`.
+- The leak bench fails when a route listed as stopped in `leak-bench/baseline-claimtag.json` leaks again, and runs on every push.
+- Code scanning (CodeQL), daily dependency checks, nightly fuzzing of the matcher and a weekly OpenSSF Scorecard run.
+- `scripts/demo.sh`, a two-minute demo with fake secrets, and `docs/COMPARISON.md`.
 
 ### Changed
 

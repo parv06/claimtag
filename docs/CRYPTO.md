@@ -77,6 +77,19 @@ Known gaps, stated plainly:
 - The broker copies an original into an ordinary string for the outgoing request header, because Go's HTTP client takes headers as strings. The copy cannot be overwritten and lives until the garbage collector reuses the memory.
 - If the process is over its `RLIMIT_MEMLOCK`, a buffer is used unlocked. `claimtag status` reports how often that happened.
 
+## PostgreSQL login
+
+The PostgreSQL broker logs in to a database server with an original. It implements the client side of the login messages PostgreSQL defines; the cryptographic steps inside them come from the standard library and `golang.org/x/crypto`, and nothing is invented.
+
+- **SCRAM-SHA-256** (RFC 5802, RFC 7677), as PostgreSQL uses it: `SaltedPassword = PBKDF2-HMAC-SHA-256(password, salt, i)` from `golang.org/x/crypto/pbkdf2`, then `ClientKey`, `StoredKey`, `ClientProof` and `ServerSignature` with `crypto/hmac` and `crypto/sha256`. The client nonce is 18 bytes from `crypto/rand`. The server's signature is compared in constant time, and a login that the server accepts without proving that it knows the password is refused. The iteration count the server asks for must lie between 1 and 1,000,000. The test checks the exchange against the example in RFC 7677.
+- **No channel binding.** The broker sends the `n,,` header. The server is authenticated by its TLS certificate.
+- **MD5** (`"md5" + hex(md5(hex(md5(password + user)) + salt))`), because servers older than PostgreSQL 14 ask for it by default. MD5 is weak; the exchange is inside TLS unless the binding is to a loopback address with `--tls off`.
+- **Clear text** only inside TLS.
+- **TLS to the server**: `crypto/tls`, version 1.2 or later, system certificate store, the certificate must name the bound host. No option weakens this for a remote host.
+- **TLS towards the app**: a P-256 certificate made at start with `crypto/ecdsa` and `crypto/x509`, signed by nobody. It protects nothing and is not meant to; see `BROKER.md`.
+
+In memory, the password is used inside the vault's own callback and the derived keys are overwritten after the proof is built. A clear-text password message is overwritten after it is written, but `crypto/tls` keeps its own copy of what it encrypts.
+
 ## What this does not give
 
 - **No hardware binding.** A copy of the vault file can be attacked offline, at the speed Argon2id allows. The passphrase is the only barrier. The `keyseal.Sealer` interface is where a TPM backend would go.

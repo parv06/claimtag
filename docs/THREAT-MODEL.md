@@ -39,6 +39,8 @@ The broker attaches the original for any local caller that sends a valid mask to
 - What remains: everything inside the binding. Data fetched with the key can be sent elsewhere by the caller.
 - What to do: give the tool low-permission keys and test data. Bind as narrowly as the API allows.
 
+A database password is the widest case. A binding to a PostgreSQL server can name one database and one user, and nothing narrower: a program with the mask can run any statement that user may run. It can also turn "use" into "know": a database user can usually give itself a new password. The broker refuses the plain statement that does this and logs it, but SQL can be built at run time, so that guard stops accidents and not intent. Give the tool a database user with few rights, and limit at the server where that user may connect from.
+
 ### 2. A disguised secret, in a place where an original is present
 
 The matcher finds known secrets by exact match, also through ordinary encodings up to three deep (base64, hex, base32, URL-encoding, backslash escapes, HTML character references, gzip, UTF-16; the list is in `PERFORMANCE.md`). A program that holds an original can reverse it, split it, XOR it, encrypt it or spell it out, and the matcher will not see it. The leak bench measures it: 15 of 15 ordinary encodings are masked, and 2 of 13 deliberate tricks (zero-width characters and full-width letters). The other 11 pass.

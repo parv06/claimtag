@@ -72,11 +72,15 @@ An error message never contains a value.
     {"alias": "stripe", "scheme": "https", "host": "api.stripe.com", "methods": ["GET", "POST"],
      "path_prefix": "/v1/", "header": "Authorization", "header_scheme": "Bearer", "allow_private": false}
 
+For a database server, with no methods, path or header:
+
+    {"alias": "db", "scheme": "postgres", "host": "db.example.com:5432", "database": "shop", "user": "app", "tls": "verify"}
+
 `hits`: one object per replacement, `{"id": "...", "mask": "...", "form": "plain"}`. `form` names the encoding in which the secret was found.
 
 `status`:
 
-    {"version": "...", "initialized": true, "locked": false, "secrets": 3, "broker": "127.0.0.1:PORT",
+    {"version": "...", "initialized": true, "locked": false, "secrets": 3, "broker": "127.0.0.1:PORT", "pg_broker": "127.0.0.1:PORT",
      "memory_lock_failures": 0, "dumpable": false}
 
 ## The one message that carries an original to a client
@@ -103,7 +107,7 @@ One JSON object per line, appended to `audit.jsonl` (mode `0600`).
 
 The log never holds a value, a passphrase, or the text that was masked.
 
-Requests to the broker are logged with `"op": "broker"`. Their caller comes from the kernel's socket table: the user id is certain, the process is best effort, and `verified` is always false. See `BROKER.md`.
+Requests to the broker are logged with `"op": "broker"`, and connections through the PostgreSQL broker with `"op": "pg-broker"`. Their caller comes from the kernel's socket table: the user id is certain, the process is best effort, and `verified` is always false. See `BROKER.md`.
 
 ## The packaged service
 
