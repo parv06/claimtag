@@ -126,27 +126,28 @@ func privateAddr(ip net.IP) bool {
 
 var errPrivateAddr = errors.New("the upstream host resolved to a private address")
 
-func (b *Broker) client(roots *x509.CertPool, allowPrivate bool) *http.Client {
-	dialer := &net.Dialer{
-		Timeout: 15 * time.Second,
-		// The check runs on the address the connection is really made to,
-		// after name resolution, so a name cannot be pointed elsewhere
-		// between a check and the connection.
-		ControlContext: func(ctx context.Context, network, address string, _ syscall.RawConn) error {
-			host, _, err := net.SplitHostPort(address)
-			if err != nil {
-				return err
-			}
-			ip := net.ParseIP(host)
-			if ip == nil {
-				return errors.New("no address")
-			}
-			if !allowPrivate && privateAddr(ip) {
-				return errPrivateAddr
-			}
-			return nil
-		},
+// privateGuard checks the address a connection is really made to, after name
+// resolution, so a name cannot be pointed elsewhere between a check and the
+// connection.
+func privateGuard(allowPrivate bool) func(context.Context, string, string, syscall.RawConn) error {
+	return func(ctx context.Context, network, address string, _ syscall.RawConn) error {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return err
+		}
+		ip := net.ParseIP(host)
+		if ip == nil {
+			return errors.New("no address")
+		}
+		if !allowPrivate && privateAddr(ip) {
+			return errPrivateAddr
+		}
+		return nil
 	}
+}
+
+func (b *Broker) client(roots *x509.CertPool, allowPrivate bool) *http.Client {
+	dialer := &net.Dialer{Timeout: 15 * time.Second, ControlContext: privateGuard(allowPrivate)}
 	return &http.Client{
 		Transport: &http.Transport{
 			Proxy:                 nil, // never through a proxy, whatever the environment says
@@ -264,7 +265,7 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request, entry *audit.Entr
 	}
 	var meta *vault.Meta
 	for _, m := range v.List() {
-		if m.Binding != nil && m.Binding.Alias == alias {
+		if m.Binding != nil && m.Binding.Alias == alias && m.Binding.Scheme != vault.SchemePostgres {
 			m := m
 			meta = &m
 			break
