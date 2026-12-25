@@ -1,0 +1,77 @@
+package vault
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+var (
+	aliasRE  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+	headerRE = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
+	hostRE   = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$`)
+	schemeRE = regexp.MustCompile(`^[A-Za-z0-9-]{0,32}$`)
+)
+
+var knownMethods = map[string]bool{"GET": true, "HEAD": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true, "OPTIONS": true}
+
+// headers the broker sets itself, or that would change where a request goes.
+var forbiddenHeaders = map[string]bool{"host": true, "content-length": true, "transfer-encoding": true,
+	"connection": true, "origin": true, "upgrade": true, "te": true, "trailer": true}
+
+// Validate checks a binding and puts it into its stored form: methods in upper
+// case and sorted, host in lower case.
+func (b *Binding) Validate() error {
+	if !aliasRE.MatchString(b.Alias) {
+		return errors.New("an alias is 1 to 32 lower-case letters, digits or '-'")
+	}
+	b.Scheme = strings.ToLower(b.Scheme)
+	b.Host = strings.ToLower(b.Host)
+	if !hostRE.MatchString(b.Host) || strings.HasPrefix(b.Host, ".") || strings.Contains(b.Host, "..") {
+		return errors.New("the host must be a plain host name, with an optional port: no wildcard, path or user name")
+	}
+	name := b.Host
+	if h, _, err := net.SplitHostPort(b.Host); err == nil {
+		name = h
+	}
+	switch b.Scheme {
+	case "https":
+	case "http":
+		// Clear text is only for a service on this machine, such as a test server.
+		if ip := net.ParseIP(name); !(name == "localhost" || (ip != nil && ip.IsLoopback())) {
+			return errors.New("the scheme http is allowed only for a loopback address; use https")
+		}
+	default:
+		return errors.New("the scheme must be https")
+	}
+	if len(b.Methods) == 0 {
+		return errors.New("a binding needs at least one method")
+	}
+	seen := map[string]bool{}
+	var methods []string
+	for _, m := range b.Methods {
+		m = strings.ToUpper(strings.TrimSpace(m))
+		if !knownMethods[m] {
+			return fmt.Errorf("unknown method %q", m)
+		}
+		if !seen[m] {
+			seen[m] = true
+			methods = append(methods, m)
+		}
+	}
+	sort.Strings(methods)
+	b.Methods = methods
+	if !strings.HasPrefix(b.PathPrefix, "/") || strings.ContainsAny(b.PathPrefix, "?#\\ ") || strings.Contains(b.PathPrefix, "..") {
+		return errors.New("the path prefix must start with '/' and may not contain '..', '?', '#' or spaces")
+	}
+	if !headerRE.MatchString(b.Header) || forbiddenHeaders[strings.ToLower(b.Header)] {
+		return errors.New("that header cannot carry a secret")
+	}
+	if !schemeRE.MatchString(b.HeaderScheme) {
+		return errors.New("the header scheme may contain only letters, digits and '-'")
+	}
+	return nil
+}
