@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"os/user"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -28,15 +29,25 @@ func main() {
 	owner := fs.String("owner", "", "answer this user (a name or a user id) instead of the user the service runs as")
 	ownerFile := fs.String("owner-file", "", "read the owner from this file; used by the packaged service")
 	fs.Bool("foreground", true, "run in the foreground (the only mode)")
+	background := fs.Bool("background", false, "Windows: let go of the console window; used when the service starts at sign-in")
 	version := fs.Bool("version", false, "print the version and exit")
 	fs.Parse(os.Args[1:])
 	if *version {
 		fmt.Println("claimtagd", daemon.Version)
 		return
 	}
-	ownerUID, err := resolveOwner(*owner, *ownerFile)
-	if err == nil && os.Geteuid() == 0 {
+	var ownerUID *int
+	var err error
+	switch {
+	case (*owner != "" || *ownerFile != "") && runtime.GOOS != "linux":
+		err = fmt.Errorf("--owner and --owner-file are for the packaged Linux service; on this system the service answers the user who runs it")
+	case os.Geteuid() == 0:
 		err = fmt.Errorf("refusing to run as root; the packaged service runs as the user claimtag")
+	default:
+		ownerUID, err = resolveOwner(*owner, *ownerFile)
+	}
+	if err == nil && *background {
+		detach()
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "claimtagd:", err)
