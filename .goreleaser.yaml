@@ -1,3 +1,5 @@
+# Builds the programs for Linux, macOS and Windows, on x86-64 and ARM64,
+# and the .deb for Linux.
 # A dry run only: `goreleaser release --snapshot --clean`.
 # Nothing here uploads, signs or announces anything.
 version: 2
@@ -13,7 +15,7 @@ builds:
     main: ./cmd/claimtag
     binary: claimtag
     env: [CGO_ENABLED=0]
-    goos: [linux]
+    goos: [linux, darwin, windows]
     goarch: [amd64, arm64]
     flags: [-trimpath]
     ldflags: ["-s -w -X claimtag/internal/daemon.Version={{ .Version }}"]
@@ -22,7 +24,7 @@ builds:
     main: ./cmd/claimtagd
     binary: claimtagd
     env: [CGO_ENABLED=0]
-    goos: [linux]
+    goos: [linux, darwin, windows]
     goarch: [amd64, arm64]
     flags: [-trimpath]
     ldflags: ["-s -w -X claimtag/internal/daemon.Version={{ .Version }}"]
@@ -31,7 +33,7 @@ builds:
     main: ./cmd/claimtag-host
     binary: claimtag-host
     env: [CGO_ENABLED=0]
-    goos: [linux]
+    goos: [linux, darwin, windows]
     goarch: [amd64, arm64]
     flags: [-trimpath]
     ldflags: ["-s -w"]
@@ -41,6 +43,9 @@ archives:
   - id: tarball
     formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    format_overrides:
+      - goos: windows
+        formats: [zip]
     files:
       - LICENSE
       - NOTICE
