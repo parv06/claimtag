@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"claimtag/internal/daemon"
+	"claimtag/internal/identity"
 	"claimtag/internal/ipc"
 	"claimtag/internal/leakscan"
 	"claimtag/internal/paths"
@@ -233,8 +234,10 @@ func TestAllowedRequestReachesTheBoundHostWithTheOriginal(t *testing.T) {
 		log[0].Dest.Alias != "api" || log[0].Dest.Status != 200 || log[0].Dest.Method != "POST" || len(log[0].SecretIDs) != 1 {
 		t.Fatalf("audit entry: %+v", log)
 	}
-	if log[0].Caller.UID != os.Getuid() {
-		t.Errorf("the log names uid %d as the caller, want %d", log[0].Caller.UID, os.Getuid())
+	// identity.CurrentUID, not os.Getuid: Windows has no numeric user id, and
+	// the service uses the last part of the user's identifier in its place.
+	if log[0].Caller.UID != identity.CurrentUID() {
+		t.Errorf("the log names uid %d as the caller, want %d", log[0].Caller.UID, identity.CurrentUID())
 	}
 	if log[0].Caller.PID != os.Getpid() {
 		t.Errorf("the log names pid %d as the caller, want this test, %d (best effort)", log[0].Caller.PID, os.Getpid())

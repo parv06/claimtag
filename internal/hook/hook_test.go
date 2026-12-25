@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -59,6 +60,26 @@ func testHome(t *testing.T) (home, project string, p Policy) {
 	// A link inside the project that points into a protected folder.
 	os.Symlink(filepath.Join(home, ".ssh"), filepath.Join(project, "innocent"))
 	return home, project, NewPolicy(home, []string{filepath.Join(home, "vaults")})
+}
+
+// fillPaths puts the test's folders into an event. The event is JSON, so the
+// paths are written the way JSON needs them: on Windows a path holds
+// backslashes, and each must be doubled.
+func fillPaths(home, project string) *strings.Replacer {
+	return strings.NewReplacer("@HOME@", jsonInner(home), "@PROJECT@", jsonInner(project))
+}
+
+// needsLink skips a case that goes through the test's symbolic link on a
+// system that did not let the test create one. Windows allows it only to an
+// administrator or with Developer Mode on.
+func needsLink(t *testing.T, project, event string) {
+	t.Helper()
+	if !strings.Contains(event, "innocent/") {
+		return
+	}
+	if info, err := os.Lstat(filepath.Join(project, "innocent")); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Skip("this system did not let the test create a symbolic link")
+	}
 }
 
 type expect struct {
@@ -143,7 +164,8 @@ func TestTable(t *testing.T) {
 	home, project, policy := testHome(t)
 	for _, c := range table {
 		t.Run(c.name, func(t *testing.T) {
-			event := strings.NewReplacer("@HOME@", home, "@PROJECT@", project).Replace(c.event)
+			needsLink(t, project, c.event)
+			event := fillPaths(home, project).Replace(c.event)
 			v := &fakeVault{}
 			out := Run(c.agent, []byte(event), Hint{}, v, policy).Stdout
 			if c.want.silent {
@@ -187,7 +209,7 @@ func TestAnswerShapes(t *testing.T) {
 	home, project, policy := testHome(t)
 	run := func(agent, event string) map[string]any {
 		t.Helper()
-		event = strings.NewReplacer("@HOME@", home, "@PROJECT@", project).Replace(event)
+		event = fillPaths(home, project).Replace(event)
 		var m map[string]any
 		if err := json.Unmarshal(Run(agent, []byte(event), Hint{}, &fakeVault{}, policy).Stdout, &m); err != nil {
 			t.Fatal(err)
@@ -232,7 +254,7 @@ func TestAnswerShapes(t *testing.T) {
 // session note says that masking is off, and nothing else gets in the way.
 func TestVaultDown(t *testing.T) {
 	home, project, policy := testHome(t)
-	fill := strings.NewReplacer("@HOME@", home, "@PROJECT@", project)
+	fill := fillPaths(home, project)
 	v := &fakeVault{down: true}
 	for _, agent := range []string{"claude-code", "codex"} {
 		out := Run(agent, []byte(fill.Replace(`{"hook_event_name":"PreToolUse","cwd":"@PROJECT@","tool_name":"Bash","tool_input":{"command":"cat ~/.ssh/id_ed25519"}}`)), Hint{}, v, policy).Stdout
@@ -260,16 +282,25 @@ func TestVaultDown(t *testing.T) {
 
 func TestPolicy(t *testing.T) {
 	home, _, p := testHome(t)
-	if len(p.Protected) != 4 {
+	// The built-in list is three folders, and four on Windows, where gcloud
+	// keeps its files in one more place. The test's own "vaults" folder comes
+	// on top.
+	builtIn := 3
+	if runtime.GOOS == "windows" {
+		builtIn = 4
+	}
+	if len(p.Protected) != builtIn+1 {
 		t.Fatalf("protected list: %v", p.Protected)
 	}
+	// An absolute path as this system writes one: /opt/keys, or C:\opt\keys.
+	keys := filepath.Join(filepath.VolumeName(home)+string(filepath.Separator), "opt", "keys")
 	file := filepath.Join(home, "protected-paths")
-	os.WriteFile(file, []byte("# comment\n\n"+home+"/vaults\nrelative/ignored\n  /opt/keys  \n"), 0o600)
+	os.WriteFile(file, []byte("# comment\n\n"+home+"/vaults\nrelative/ignored\n  "+keys+"  \n"), 0o600)
 	got := ReadRegistered(file)
-	if len(got) != 3 || got[2] != "/opt/keys" {
+	if len(got) != 3 || got[2] != keys {
 		t.Fatalf("registered: %q", got)
 	}
-	if q := NewPolicy(home, got); len(q.Protected) != 5 {
+	if q := NewPolicy(home, got); len(q.Protected) != builtIn+2 {
 		t.Errorf("a relative entry must be ignored: %v", q.Protected)
 	}
 	if ReadRegistered(filepath.Join(home, "missing")) != nil {

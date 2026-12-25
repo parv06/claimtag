@@ -29,7 +29,12 @@ func TestProtectedPathsIgnoreCaseWhereTheFileSystemDoes(t *testing.T) {
 		t.Error("a path that is not protected was refused")
 	}
 
-	// Where case matters, ~/.SSH is a different folder and stays open.
+	// Where case matters, ~/.SSH is a different folder and stays open. This
+	// can only be shown on a file system where case matters: on the others
+	// the system itself resolves .SSH to the folder .ssh.
+	if _, err := os.Stat(filepath.Join(home, ".SSH")); err == nil {
+		return
+	}
 	foldCase = false
 	p = NewPolicy(home, nil)
 	if p.protects(p.expand(filepath.Join(home, ".SSH", "id_ed25519"), home)) != "" {

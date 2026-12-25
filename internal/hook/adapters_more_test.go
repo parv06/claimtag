@@ -69,10 +69,14 @@ var moreTable = []struct {
 
 func TestMoreAdapters(t *testing.T) {
 	home, project, policy := testHome(t)
-	fill := strings.NewReplacer("@HOME@", home, "@PROJECT@", project)
+	fill := fillPaths(home, project)
+	// An environment variable holds the path as it is; only the JSON event
+	// needs it escaped.
+	plain := strings.NewReplacer("@HOME@", home, "@PROJECT@", project)
 	for _, c := range moreTable {
 		t.Run(c.name, func(t *testing.T) {
-			hint := Hint{Event: c.hintEvent, Getenv: func(k string) string { return fill.Replace(c.env[k]) }}
+			needsLink(t, project, c.event)
+			hint := Hint{Event: c.hintEvent, Getenv: func(k string) string { return plain.Replace(c.env[k]) }}
 			out := Run(c.agent, []byte(fill.Replace(c.event)), hint, &fakeVault{}, policy)
 			all := string(out.Stdout) + out.Stderr
 			if c.silent {

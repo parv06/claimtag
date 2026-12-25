@@ -43,9 +43,12 @@ func TestFoldersPerSystem(t *testing.T) {
 	none := func(string) string { return "" }
 	j := filepath.Join
 
+	// The expected paths are written with '/', and compared in the form of
+	// the system the test runs on: the code joins with that system's separator.
+	f := filepath.FromSlash
 	l := resolveFor("linux", none, "/home/u", 1000)
-	if l.Socket != "/run/user/1000/claimtag/claimtagd.sock" || l.Vault != "/home/u/.local/share/claimtag/vault.json" ||
-		l.Audit != "/home/u/.local/state/claimtag/audit.jsonl" || l.Protected != "/home/u/.config/claimtag/protected-paths" {
+	if l.Socket != f("/run/user/1000/claimtag/claimtagd.sock") || l.Vault != f("/home/u/.local/share/claimtag/vault.json") ||
+		l.Audit != f("/home/u/.local/state/claimtag/audit.jsonl") || l.Protected != f("/home/u/.config/claimtag/protected-paths") {
 		t.Errorf("linux: %+v", l)
 	}
 
