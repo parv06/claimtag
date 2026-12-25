@@ -2,16 +2,51 @@
 
 [![ci](https://github.com/parv06/claimtag/actions/workflows/ci.yml/badge.svg)](https://github.com/parv06/claimtag/actions/workflows/ci.yml)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue.svg)](LICENSE)
-![Platform: Linux](https://img.shields.io/badge/platform-Linux-lightgrey.svg)
+![Platforms: Linux, macOS, Windows](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey.svg)
 ![Status: early](https://img.shields.io/badge/status-early-orange.svg)
 
-claimtag keeps real secrets away from AI tools.
+**claimtag keeps your real API keys and passwords away from AI tools.**
 
-Your project files hold random **masks** such as `ctag_k3v9x2m7q4w8z1b6n5c0d2f7g9`. The originals live in a local **vault**. An original leaves the vault only inside an HTTPS request to a destination you approved, or when you ask for it yourself with your passphrase.
+Your project files hold random **masks** such as `ctag_k3v9x2m7q4w8z1b6n5c0d2f7g9`. The real values, the **originals**, live in a local **vault** on your own machine. An original leaves the vault only inside an HTTPS request to a destination you approved, or when you ask for it yourself with your passphrase.
 
-An AI coding tool that reads your `.env`, runs `printenv`, or commits your config file gets masks. A mask opens nothing.
+So when an AI coding tool reads your `.env`, runs `printenv`, pastes your config into its context or commits it to git, it gets masks. A mask opens nothing.
 
-> **Status: early.** Version 0.1, Linux only, one developer, no outside security review yet. Read [What this does not stop](#what-this-does-not-stop) before you rely on it.
+> **Status: early.** Version 0.1, one developer, no outside security review yet. Linux is the tested system; macOS and Windows support is experimental. Read [What this does not stop](#what-this-does-not-stop) before you rely on it.
+
+## Contents
+
+- [Who it is for](#who-it-is-for)
+- [The problem, in one minute](#the-problem-in-one-minute)
+- [How it works](#how-it-works)
+- [Install](#install): [Linux](#linux) · [macOS](#macos) · [Windows](#windows)
+- [First steps](#first-steps)
+- [Connect your tools](#connect-your-tools)
+- [Everyday commands](#everyday-commands)
+- [What is in the box](#what-is-in-the-box)
+- [Linux, macOS and Windows compared](#linux-macos-and-windows-compared)
+- [What this does not stop](#what-this-does-not-stop)
+- [How the claims are checked](#how-the-claims-are-checked)
+- [Questions](#questions)
+
+## Who it is for
+
+| If you… | claimtag helps by… |
+| --- | --- |
+| **build with AI and are new to security** ("vibe coding" with Claude Code, Codex, Copilot, Cursor-style tools) | keeping your keys out of the AI's reach without you having to learn how secrets leak. You run a few commands once; after that your `.env` holds masks and your app still works. |
+| **are a developer who pastes logs and config into chat sites** | masking a known secret in the browser as you paste, type or drop it into a web page. |
+| **work in a team or on client projects** | making a committed or shared config file harmless: a mask in git, in a screenshot or in a ticket opens nothing. |
+| **maintain an open-source project** | letting you run AI tools in a repository without your own publish tokens sitting in files those tools read. |
+| **care about what your tools did** | keeping a log of which program asked the vault for what, and what it received. The log never holds a secret. |
+
+You do not need to know cryptography or change your code much. The one change to an app is the address it calls: the vault's local broker in place of the provider.
+
+## The problem, in one minute
+
+An AI coding tool works by reading your files and running commands. Your keys are in those files and in the environment of those commands. So the keys end up in the tool's context, and from there they can go to the model provider, into a log, into a commit, or into the hands of whatever text told the tool what to do next.
+
+Telling the tool "do not read `.env`" helps a little. It does not help when the tool runs `cat`, `grep`, `printenv` or your test suite.
+
+claimtag takes the other road: **the key is not there to be read.**
 
 ## How it works
 
@@ -24,67 +59,147 @@ An AI coding tool that reads your `.env`, runs `printenv`, or commits your confi
                           ▼
                     https://api.stripe.com/v1/charges        Authorization: Bearer sk_live_…
 
-- **The vault** (`claimtagd`) holds the originals, encrypted with a key derived from your passphrase (Argon2id, AES-256-GCM; see [docs/CRYPTO.md](docs/CRYPTO.md)). It checks who is calling by asking the kernel, and logs every request.
-- **The broker** inside the vault makes the API call for your app. Each secret is bound to one host, a list of methods and a path prefix. Anything else is refused.
-- **The matcher** finds known secrets in text, also through ordinary encodings (base64, hex, URL-encoding and others), and puts masks in their place.
+The core logic, step by step:
+
+1. **Store.** `claimtag add NAME` asks for the value on a hidden prompt and gives it to the vault. The vault encrypts it with a key derived from your passphrase (Argon2id, AES-256-GCM; [docs/CRYPTO.md](docs/CRYPTO.md)) and keeps the unlocked key in memory that is locked out of swap.
+2. **Mask.** The vault makes a random mask for the secret. `claimtag mask-file .env` replaces the original in your files with that mask. Nothing in a mask is derived from the secret.
+3. **Bind.** `claimtag bind` says where a secret may go: one host, a path prefix, and the header it travels in. Anything else is refused.
+4. **Use without reveal.** Your app sends its request, with the mask, to the broker inside the vault. The broker checks who is calling, checks the binding, swaps the mask for the original and makes the HTTPS call itself. Your app never holds the original.
+5. **Guard the AI tool.** Hooks for each AI tool deny reads of protected folders (`~/.ssh`, `~/.aws` and those you add), stop a prompt that holds a known secret, and mask tool output where the tool allows it. The matcher finds a known secret in clear and through ordinary encodings (base64, hex, URL-encoding and others).
+6. **Check the caller.** Every request to the vault is checked against the operating system's own answer to "which user is at the other end of this connection". Nothing the caller says about itself is trusted.
+7. **Log.** Each request, with the calling program and the result, goes to an audit log. `claimtag log` shows it. The log holds names and masks, never values.
+
+The only command that shows you an original is `claimtag reveal NAME`, and it asks for your passphrase again.
+
+## Install
+
+No package has been published yet, so each install builds from this repository. You need [Go](https://go.dev/dl/) 1.26 or newer and git. None of the installs asks for admin rights.
+
+### Linux
+
+    git clone https://github.com/parv06/claimtag.git
+    cd claimtag
+    scripts/install.sh               # builds into ~/.local/bin
+    claimtag service install         # starts the vault at sign-in (systemd), after asking
+
+Ubuntu and Debian can instead use a `.deb` that runs the vault as its own system user, which is the stronger setup. See [docs/INSTALL.md](docs/INSTALL.md).
+
+### macOS
+
+    brew install go git
+    git clone https://github.com/parv06/claimtag.git
+    cd claimtag
+    scripts/install.sh               # builds into ~/.local/bin
+    export PATH="$HOME/.local/bin:$PATH"      # put this line in ~/.zshrc
+    claimtag service install         # starts the vault at sign-in (launchd), after asking
+
+### Windows
+
+In PowerShell, on Windows 11 or a recent Windows 10:
+
+    winget install GoLang.Go Git.Git
+    git clone https://github.com/parv06/claimtag.git
+    cd claimtag
+    powershell -ExecutionPolicy Bypass -File scripts\install.ps1
+
+Open a new terminal, then:
+
+    claimtag service install         # starts the vault at sign-in, after asking
+
+**macOS and Windows are experimental.** The programs build for both and their unit tests pass, but nobody has yet run them on a real Mac or Windows machine. Some protections are weaker there; the [comparison](#linux-macos-and-windows-compared) says which.
+
+## First steps
+
+The same on every system:
+
+    claimtag init                    # create the vault, choose a passphrase
+    claimtag add STRIPE_KEY          # the value is asked for, hidden; never an argument
+    claimtag mask-file .env          # your file now holds the mask
+
+Say where the original may go, and run your app through the broker:
+
+    claimtag bind STRIPE_KEY --alias stripe --host api.stripe.com --path /v1/ --header Authorization --header-scheme Bearer
+    claimtag run -- npm start        # the app finds the broker's address in CLAIMTAG_URL_STRIPE
+
+In the app, call `CLAIMTAG_URL_STRIPE` in place of `https://api.stripe.com` and keep sending the key from `.env` as before. The key it sends is now the mask.
+
+After you sign out or restart, the vault is locked. `claimtag unlock` opens it.
+
+## Connect your tools
+
+**AI coding tools.** claimtag writes each tool's hook file for you, shows it first and asks:
+
+    claimtag agents                  # lists the supported tools
+    claimtag agents install claude-code
+
+Supported: Claude Code, Codex, GitHub Copilot, Grok Build, Gemini CLI, Windsurf, Kiro. What a hook may do differs a lot from tool to tool; the table is in [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
+
+**Browser.** Build the extension in `extension/` (`npm install && npm run build`), load it in Chrome, Edge or Firefox, then let it reach the vault:
+
+    claimtag browser install --extension-id ID        # Chrome, Edge, Brave
+    claimtag browser install --browser firefox
+
+**Editors.** Plugins for VS Code and JetBrains IDEs are in `editors/`. They show what a mask stands for and warn when an original is typed into a file.
+
+## Everyday commands
+
+| Command | What it does |
+| --- | --- |
+| `claimtag status` | Is the vault running, is it unlocked |
+| `claimtag add NAME` / `remove NAME` / `list` | Manage secrets. `list` shows names and masks, never values |
+| `claimtag mask-file FILE…` | Replace known originals in files with masks |
+| `claimtag scan [FILE…]` | Report originals and strings that look like keys. Changes nothing |
+| `claimtag filter` | Copy standard input to standard output with originals masked |
+| `claimtag bind NAME …` | Say where the broker may send a secret |
+| `claimtag run -- COMMAND` | Start a command with the broker's addresses in its environment |
+| `claimtag protect PATH…` | Add folders no AI tool may open |
+| `claimtag lock` / `unlock` | Close and open the vault |
+| `claimtag log` | Who asked for what |
+| `claimtag reveal NAME` | Print an original, after the passphrase is entered again |
+| `claimtag service install` / `uninstall` / `status` | Start the vault at sign-in |
+
+`claimtag` with no arguments lists every command.
 
 ## What is in the box
 
 | Part | What it does | Where |
 | --- | --- | --- |
 | `claimtagd` | The vault service and the broker | `cmd/claimtagd` |
-| `claimtag` | The command line: add secrets, mask files, bind destinations, read the log | `cmd/claimtag` |
-| AI tool hooks | Deny reads of protected paths, stop prompts that hold a secret, mask tool output. Claude Code, Codex, GitHub Copilot, Grok Build, Gemini CLI, Windsurf, Kiro | `plugins/`, `claimtag agents` |
+| `claimtag` | The command line | `cmd/claimtag` |
+| AI tool hooks | Deny reads of protected paths, stop prompts that hold a secret, mask tool output | `plugins/`, `claimtag agents` |
 | MCP server | Lets an AI tool list masks and learn how to call the broker. Read only | `claimtag mcp` |
-| Browser extension | Masks secrets as you paste, type or drop them into a web page. Chrome, Edge, Firefox | `extension/` |
-| Editor plugins | Hover on a mask, a warning on an original, a quick fix. VS Code and JetBrains IDEs | `editors/` |
+| Browser extension | Masks secrets as you paste, type or drop them into a web page | `extension/` |
+| Editor plugins | Hover on a mask, a warning on an original, a quick fix | `editors/` |
 | Ignore files | Writes `.aiignore`, `.cursorignore` and the like for key files that cannot be masked | `claimtag ignore sync` |
+| Test bench | Runs known leak routes against the tool and reports which ones leak | `leak-bench/` |
 
-What each AI tool allows a hook to do differs a lot. The table is in [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
+## Linux, macOS and Windows compared
 
-## Quick start
+The design is the same everywhere. How the operating system is asked differs, and so does how much it can promise.
 
-Build from source (Linux, Go 1.26 or newer). No package has been published yet:
+| | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| Tested on a real machine | **Yes** | Not yet | Not yet |
+| The caller's user is checked by the system | Yes | Yes | Yes |
+| The vault's memory is closed to your other programs | Yes | Debuggers are refused | **No** |
+| The vault can run as a separate system user | Yes (`.deb`) | No | No |
+| Keys kept out of swap | Yes | Yes | Yes |
+| Starts at sign-in through | systemd | launchd | your account's Run key |
+| Protected paths in another case (`~/.SSH`) are caught | Not needed | Yes | Yes |
+| Passphrase from a script (`--passphrase-fd`) | Yes | Yes | No |
+| VS Code plugin reaches the vault | Yes | Expected, not run | No |
 
-    git clone https://github.com/parv06/claimtag.git
-    cd claimtag
-    go build -o bin/ ./cmd/...
-
-Start the vault and put a secret in. The value is read from a hidden prompt, never from an argument:
-
-    bin/claimtagd &
-    bin/claimtag init
-    bin/claimtag add STRIPE_KEY
-
-Replace the original in your files with its mask:
-
-    bin/claimtag mask-file .env
-
-Say where the original may go, and run your app through the broker:
-
-    bin/claimtag bind STRIPE_KEY --alias stripe --host api.stripe.com --path /v1/ --header Authorization --header-scheme Bearer
-    bin/claimtag run -- npm start        # the app finds the address in CLAIMTAG_URL_STRIPE
-
-Connect your AI tool:
-
-    bin/claimtag agents                  # lists the tools
-    bin/claimtag agents install claude-code
-
-See what happened:
-
-    bin/claimtag log
-
-The packaged install, where the vault runs as its own system user, is described in [docs/INSTALL.md](docs/INSTALL.md).
+On Windows, a program running as you can read the vault's memory while it is unlocked. Lock the vault when you are not using it. The full table, with the system calls behind each row and the file locations, is in [docs/PLATFORMS.md](docs/PLATFORMS.md).
 
 ## What this does not stop
 
 Three things stay open in every version of this design. The full list, with the partly stopped routes, is in [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md).
 
-1. **A tool that uses a key without seeing it.** The broker puts the original in for any program of yours that sends a valid mask to the bound destination. An AI tool that can run your app, or `curl`, can make the same API calls your app can. Bind each secret as narrowly as the API allows, and give AI tools low-permission keys and test data.
+1. **A tool that uses a key without seeing it.** The broker puts the original in for any program of yours that sends a valid mask to the bound destination. An AI tool that can run your app, or `curl`, can therefore spend the key at that one destination. It cannot learn the key or send it elsewhere. The log records each use.
 
-2. **A disguised secret, where an original is present.** The matcher finds a known secret in clear and through ordinary encodings up to three deep. A program that holds an original can reverse it, split it, XOR it or encrypt it, and the matcher will not see it. The test bench measures this: 15 of 15 ordinary encodings are masked, and 2 of 13 deliberate tricks. Detection is a safety net for accidents, not a wall.
+2. **A disguised secret, where an original is present.** The matcher finds a known secret in clear and through ordinary encodings up to three deep. A program that holds an original can reverse it, split it or encrypt it, and no matcher will know. This is why the design keeps originals out of files in the first place.
 
-3. **Malware with admin rights.** A program with root can read the vault's memory while it is unlocked, replace the programs and record your passphrase. Nothing on the same machine stops that.
+3. **Malware with admin rights.** A program with root or administrator rights can read the vault's memory while it is unlocked, replace the programs and record your passphrase. Nothing on the same machine stops that.
 
 Also not stopped:
 
@@ -92,24 +207,45 @@ Also not stopped:
 - **Shell commands an AI tool runs.** The hook reads the command's text. A path built at run time gets past it.
 - **Failed commands, and tools that do not let a hook change output.** Their output reaches the model unmasked. See the table in `docs/INTEGRATIONS.md`.
 - **Images, PDFs and archives** in the browser, sites the extension has no permission for, and desktop apps.
-- **A program running as you, in the development setup.** It can stop the vault or replace its programs. The packaged install narrows this with a separate system user.
-- **Windows and macOS.** Not supported yet.
+- **A program running as you**, wherever the vault runs as you too: the development setup on Linux, and every setup on macOS and Windows. It can stop the vault or replace its programs. The Linux `.deb` narrows this with a separate system user.
+- **A secret that already leaked.** If a key was in git history or an old chat before you installed this, change it at its provider.
 
 ## How the claims are checked
 
 - `go test -race ./...` and `go test -race -tags e2e ./e2e/` in this repository. The end-to-end tests run the real programs and scan every file and every line of output for an original.
 - The test bench in [`leak-bench/`](leak-bench/) runs the leak routes against the tool and reports which ones leak, including the ones that still do. Run it with `cd leak-bench && python3 run.py --tool claimtag`.
 - The browser extension has Playwright tests against a real vault; the editor plugins have their own tests.
+- `packaging/test-deb.sh` installs, uses, removes and purges the `.deb` in a throwaway container.
 
-Not checked yet: an outside review, the AI tools themselves (the hook formats were tested against events written after each tool's documentation, not against the running tools, except that Claude Code's plugin validator passes), and Firefox and Edge.
+All of the above was run on Linux. Not checked yet: an outside review; macOS and Windows on real machines; the AI tools themselves (the hook formats were tested against events written after each tool's documentation, not against the running tools, except that Claude Code's plugin validator passes); and Firefox and Edge.
+
+## Questions
+
+**Does claimtag send my secrets or any data anywhere?**
+No. There is no telemetry and no account. The only network call the vault makes is the one your app asked for, to the host you bound the secret to.
+
+**What if I forget the passphrase?**
+The secrets in the vault are lost. There is no recovery and no other copy. Keep the originals in your provider's dashboard or a password manager as well.
+
+**Do I have to change my app?**
+One thing: the address it calls. The app keeps reading its key from `.env`; that key is now a mask, and the broker's address comes from an environment variable that `claimtag run` sets.
+
+**My app talks to a database, not an HTTP API.**
+The broker handles HTTPS APIs only in this version. A secret you cannot route through the broker can still be kept out of files and prompts, but your app then needs the original, and wherever an original is, it can leak.
+
+**Can the AI tool just ask the vault for the secret?**
+It can ask. Only `reveal` returns an original, and `reveal` needs your passphrase, which the tool does not have. Every request is logged. Never type the passphrase into an AI tool.
+
+**Is a mask safe to commit?**
+Yes. It is random and opens nothing without your vault.
 
 ## Documents
 
-[SPEC](docs/SPEC.md) · [THREAT-MODEL](docs/THREAT-MODEL.md) · [CRYPTO](docs/CRYPTO.md) · [PROTOCOL](docs/PROTOCOL.md) · [BROKER](docs/BROKER.md) · [INTEGRATIONS](docs/INTEGRATIONS.md) · [PERFORMANCE](docs/PERFORMANCE.md) · [INSTALL](docs/INSTALL.md)
+[SPEC](docs/SPEC.md) · [THREAT-MODEL](docs/THREAT-MODEL.md) · [PLATFORMS](docs/PLATFORMS.md) · [INSTALL](docs/INSTALL.md) · [CRYPTO](docs/CRYPTO.md) · [PROTOCOL](docs/PROTOCOL.md) · [BROKER](docs/BROKER.md) · [INTEGRATIONS](docs/INTEGRATIONS.md) · [PERFORMANCE](docs/PERFORMANCE.md) · [RELEASE](docs/RELEASE.md)
 
 ## Contributing
 
-Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md) first. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+Issues and pull requests are welcome, and reports from macOS and Windows machines are especially useful right now. Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md) first. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Security
 
