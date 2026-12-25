@@ -1,0 +1,178 @@
+# AI tool integrations
+
+One program answers every tool's hooks: `claimtag hook --agent NAME`. It reads one event as JSON on standard input, decides with the same rules for every tool (`internal/hook/hook.go`), and answers in that tool's own format (`internal/hook/adapters*.go`).
+
+Official pages were read on 25 December 2026. Where a page disagreed with the original design, the page won, and the difference is listed under each tool.
+
+## What the hook does
+
+| Moment | Action |
+| --- | --- |
+| Session start | Tells the model that claimtag has joined the session: what a mask is, that originals are not available, how to use the broker, and whether the vault is unlocked |
+| Prompt submitted | If the prompt holds a known original, the prompt is stopped and the answer names the mask to use |
+| Before a tool call | Refuses a file tool or shell command that names a protected path: `~/.aws`, `~/.ssh`, `~/.config/gcloud`, and paths added with `claimtag protect` |
+| Before a tool call | Refuses a call whose input holds a known original (a file about to be written, a command about to run, a message about to be sent) |
+| After a tool call | Replaces known originals in the output with masks, where the tool lets a hook do that |
+
+If the vault is locked or not running, the protected paths are still refused, the session note says that masking is off, and nothing else is touched. A broken event gives no output and exit status 0: the hook never stops the AI tool from working.
+
+Every refusal and every masked output is written to the audit log as `hook:<what>`, with the tool's name as a claim.
+
+## Limits that hold for every tool
+
+- **Shell commands are checked by reading their text.** A command can reach a file through a variable, a script, or a program that builds the path itself. The check catches the plain cases (`cat ~/.ssh/id_ed25519`, `$HOME`, `..`, a symbolic link, a path glued to a redirect) and nothing cleverer.
+- **A hook runs as the user, beside the AI tool.** The tool, or a program it starts, can read a protected file without calling any tool the hook sees. The hook stops the ordinary route, not a determined one. See `THREAT-MODEL.md`.
+- **Only known secrets are masked**, in clear or in an ordinary encoding. See `PERFORMANCE.md`.
+- **A stopped prompt was still typed.** It can remain in the tool's own history files on disk.
+- **The `claimtag` command must be on PATH** for the hooks and the MCP server to start. If it is not, each tool treats the hook as failed and carries on.
+
+## Claude Code
+
+Sources: [plugins](https://code.claude.com/docs/en/plugins), [plugins reference](https://code.claude.com/docs/en/plugins-reference), [hooks](https://code.claude.com/docs/en/hooks), [permissions](https://code.claude.com/docs/en/permissions).
+
+Files: `plugins/claude-code/` (`.claude-plugin/plugin.json`, `hooks/hooks.json`, `.mcp.json`) and the marketplace file `.claude-plugin/marketplace.json` at the top of the repository.
+
+Load it:
+
+    claude --plugin-dir /path/to/claimtag/plugins/claude-code          # one session
+    claude plugin marketplace add /path/to/claimtag                    # or install
+    claude plugin install claimtag@claimtag
+    claimtag agents install claude-code                                # proposes the permission rules below
+
+Check: `claude plugin validate plugins/claude-code` passes (one warning: no icon, which matters only for the public directory).
+
+| Event | What the hook answers |
+| --- | --- |
+| `SessionStart` | `hookSpecificOutput.additionalContext` |
+| `UserPromptSubmit` | `decision: "block"` with `reason`, and `suppressOriginalPrompt: true` so the prompt is not shown again |
+| `PreToolUse` (all tools) | `hookSpecificOutput.permissionDecision: "deny"` with a reason |
+| `PostToolUse` (all tools) | `hookSpecificOutput.updatedToolOutput`: the tool's own result with only the text inside it changed |
+
+Differences from the original design, and limits:
+
+- **Output can be replaced for every tool**, built-in and MCP, through `updatedToolOutput`. The design expected this for some tools only. The replacement must keep the tool's own structure, so the hook copies the structure and changes only strings. If Claude Code rejects a structure, it shows the model the original output: this fails open, and was not tested against a live session.
+- **A failed tool call cannot be masked.** A command that exits with an error fires `PostToolUseFailure`, which can only add context. Its output reaches the model unmasked.
+- **A prompt cannot be rewritten**, only stopped.
+- **A file named with `@` in a prompt fires no hook.** A `Read` deny rule covers it, which is why `claimtag agents install claude-code` proposes rules.
+- **A plugin cannot carry permission rules.** `agents install` shows `Read(...)` and `Edit(...)` deny rules for every protected path and writes them to a settings file only after a yes. Default file: `~/.claude/settings.json`.
+- **Hooks fail open** on a crash or a timeout (10 seconds; 20 for output). `"onFailure": "block"` exists and is not used, because a hook that cannot start would then stop every tool call.
+- **Not verified:** the plugin was validated but not loaded into a live Claude Code session during the build.
+
+## Codex
+
+Sources: [build plugins](https://developers.openai.com/codex/plugins/build/), [hooks](https://developers.openai.com/codex/hooks) (now redirects to learn.chatgpt.com/docs/hooks).
+
+Files: `plugins/codex/` (`.codex-plugin/plugin.json`, `hooks/hooks.json`, `.mcp.json`) and the marketplace file `.agents/plugins/marketplace.json`.
+
+Load it:
+
+    codex plugin marketplace add /path/to/claimtag
+
+then install "claimtag" in the Codex app and approve its hooks with `/hooks`.
+
+| Event | What the hook answers |
+| --- | --- |
+| `SessionStart` | `hookSpecificOutput.additionalContext` |
+| `UserPromptSubmit` | `decision: "block"` with `reason` |
+| `PreToolUse` | `hookSpecificOutput.permissionDecision: "deny"` with a reason |
+| `PostToolUse` | `decision: "block"` with a `reason` that carries the masked output |
+
+Differences from the original design, and limits:
+
+- **Codex cannot rewrite tool output.** A hook can only replace the whole result with a message. The hook does that when the output holds an original, and puts the masked output into the message, so the model keeps the content.
+- **Codex has no file-read tool.** Files are read with shell commands, so the protected list is enforced only by the best-effort reading of commands. Patches (`apply_patch`) are checked by the files they name.
+- **Some tools fire no hook**: hosted tools such as web search, and further input to a running command.
+- **Codex runs no plugin hook until the user has approved it**, and asks again when the hook file changes.
+- **A plugin with hooks is not accepted in the public Codex directory.** It stays a local install.
+- **Not verified:** no validation command exists for Codex plugins. The wrapper key of `hooks/hooks.json`, the use of `.mcp.json` for a local command, and the manifest's `interface` block follow the page's description and were not loaded into Codex.
+
+## The five further tools
+
+These are set up per project with `claimtag agents install NAME --project DIR`. The command prints the file it would write, and writes it only after a yes (or with `--yes`). Where the file is shared with the user's own hooks, only claimtag's entries are added.
+
+None of the five was run against the tool itself during the build. The adapters are tested against events written after each official page.
+
+| Tool | Name | File written | Stop a prompt | Refuse a tool call | Mask tool output |
+| --- | --- | --- | --- | --- | --- |
+| GitHub Copilot | `copilot` | `.github/hooks/claimtag.json` | No | Yes | Yes |
+| Grok Build | `grok-build` | `.cursor/hooks.json` (merged) | Yes | Yes | MCP tools only; a warning otherwise |
+| Gemini CLI | `gemini-cli` | `.gemini/settings.json` (merged) | Yes | Yes | Yes, by replacing the result with a message |
+| Windsurf | `windsurf` | `.devin/hooks.v1.json` (merged) | Yes | Yes | No; a warning |
+| Kiro | `kiro` | `.kiro/hooks/claimtag.json` | Yes | Yes | No; a warning |
+
+"A warning" means the secret has already reached the model, and the hook adds a note telling it not to repeat, store or send it. That is a request, not a protection.
+
+### GitHub Copilot
+
+Source: [hooks reference](https://docs.github.com/en/copilot/reference/hooks-reference).
+
+- Events do not carry their own name, so every hook passes it: `claimtag hook --agent copilot --event preToolUse`.
+- Refusal: `{"permissionDecision": "deny", "permissionDecisionReason": ...}`. Output: `{"modifiedResult": {"resultType": "success", "textResultForLlm": ...}}`.
+- **A command hook cannot stop or change a prompt.** Prompts are not checked.
+- **Copilot fails closed.** A `preToolUse` hook that crashes or cannot start denies the tool call. On a machine without the `claimtag` command, a project with this hook file refuses every tool call. A timeout fails open.
+- Not verified: the names of a tool's arguments are not on the page. The adapter takes `command` as the shell command and `path`, `file_path` or `filePath` as a file. MCP tools are not in the page's tool table.
+
+### Grok Build (formerly Cursor)
+
+Source: [hooks](https://docs.grok.com/build/agents-window/hooks). This is the Agents Window format; the Terminal UI reads other files (`.grok/hooks/`) and is not covered.
+
+- Events used: `sessionStart`, `beforeSubmitPrompt`, `beforeShellExecution`, `beforeReadFile`, `beforeMCPExecution`, `preToolUse` (for `Write`), `postToolUse`.
+- `beforeReadFile` carries the file's content, so a file that still holds an original is refused before the model sees it. This is the only tool where that is possible.
+- Refusal: `{"permission": "deny", "user_message": ..., "agent_message": ...}`; a prompt: `{"continue": false, "user_message": ...}`.
+- **Only MCP output can be replaced** (`updated_mcp_tool_output`). Shell output cannot.
+- Hooks fail open, and project hooks run without a trust step.
+
+### Gemini CLI
+
+Sources: [hooks](https://geminicli.com/docs/hooks/), [reference](https://geminicli.com/docs/hooks/reference/).
+
+- **The pages carry a notice that Gemini CLI was replaced by Antigravity CLI in June 2026.** The adapter follows the Gemini CLI format and was not tried with the newer tool.
+- Events used: `SessionStart`, `BeforeAgent` (the prompt), `BeforeTool`, `AfterTool`.
+- Refusal: `{"decision": "deny", "reason": ...}`. For `AfterTool` the same answer replaces the result with the reason, so the reason carries the masked output.
+- Not verified: the names of a tool's arguments.
+
+### Windsurf
+
+Source: the [Cascade hooks page](https://docs.windsurf.com/windsurf/cascade/hooks) now redirects to the Devin documentation; the adapter follows the [hooks overview](https://docs.devin.ai/cli/extensibility/hooks/overview.md) there.
+
+- Events used: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`. Refusal: `{"decision": "block", "reason": ...}`.
+- The event has no working folder; the adapter reads `DEVIN_PROJECT_DIR`.
+- **Tool output cannot be replaced.**
+- Not verified: whether a Windsurf build reads this file at all, and the fields for the prompt and for tool output, which are on a page that was not read.
+
+### Kiro
+
+Source: [hooks](https://kiro.dev/docs/hooks/) with its pages on types and actions.
+
+- A refusal is the exit status 2 with the reason on standard error. The session note is plain text on standard output. The prompt comes in the environment variable `USER_PROMPT`.
+- **Kiro's pages disagree** on which exit status blocks: one says any non-zero status, one says 2. The hook uses 2, which both accept.
+- **Tool output cannot be replaced.**
+- Not verified: the name of the prompt trigger (the file uses `UserPromptSubmit`), and the field that carries tool output.
+
+## Ignore files
+
+`claimtag ignore sync --project DIR` writes a managed block into the ignore files AI tools read, after showing the change. Lines outside the block are kept.
+
+| File | Tool | How it was checked |
+| --- | --- | --- |
+| `.geminiignore` | Gemini CLI | official page |
+| `.kiroignore` | Kiro | official page |
+| `.cursorignore` | Grok Build | research notes only |
+| `.codeiumignore` | Windsurf | research notes only |
+| `.aiignore` | JetBrains AI Assistant, Junie | research notes only |
+
+The block lists files that hold key material as a whole and cannot be masked (`*.pem`, `id_ed25519`, `*.tfstate` and so on), and registered protected paths inside the project. `.env` is not listed: it holds masks and tools may read it.
+
+An ignore file is a request that a tool honours. It is not a barrier, and GitHub Copilot has none: its content exclusion is set in the repository or organisation settings.
+
+## Browsers and editors
+
+| Where | Package | Tested how |
+| --- | --- | --- |
+| Chrome | `extension/` (`npm run package`) | Playwright, in its own Chromium, against a real vault: paste, typing, text drop, file drop and file choice, in a textarea, a one-line input and a contenteditable element, with and without the vault |
+| Edge | the same code, its own zip | built, not run in Edge |
+| Firefox | the same code, Manifest V3, its own zip | built, not run in Firefox |
+| VS Code | `editors/vscode/` (`npm run package`) | unit tests, and the client against a real vault. Not run inside VS Code |
+| JetBrains IDEs | `editors/jetbrains/` (`./gradlew buildPlugin`) | unit tests, and the client against a real vault. Plugin Verifier: compatible with IntelliJ IDEA 2026.3.2. Not run inside an IDE |
+
+The browser extension reaches the vault through `claimtag-host`, which Chrome or Firefox starts. `claimtag browser install` writes the small file that allows it, after showing it. The bridge has two operations, "mask this text" and "what is the vault's state", and none that returns an original.
