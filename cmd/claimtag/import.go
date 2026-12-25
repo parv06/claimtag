@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"strings"
@@ -14,7 +15,7 @@ import (
 )
 
 func init() {
-	register("import", "import FILE [--all | --name A,B] [--shape] [--yes]", "store the secrets of a .env file in the vault and put masks in the file", cmdImport)
+	register("import", "import FILE|- [--all | --name A,B] [--shape] [--yes]", "store the secrets of a .env file in the vault and put masks in the file ('-' reads NAME=value lines from standard input)", cmdImport)
 }
 
 // envEntry is one NAME=value line of a .env file.
@@ -64,10 +65,22 @@ func cmdImport(args []string) error {
 	yes := fs.Bool("yes", false, "do not ask")
 	pos, err := parse(fs, args)
 	if err != nil || len(pos) != 1 {
-		return errors.New("usage: claimtag import FILE [--all | --name A,B] [--shape] [--yes]")
+		return errors.New("usage: claimtag import FILE|- [--all | --name A,B] [--shape] [--yes]")
 	}
 	path := pos[0]
-	data, err := os.ReadFile(path)
+	// "-" takes NAME=value lines from another program, for example the
+	// export command of a password manager. There is then no file to mask.
+	fromStdin := path == "-"
+	var data []byte
+	if fromStdin {
+		if stdinIsTerminal() {
+			return errors.New("'import -' reads NAME=value lines from another program, for example: op inject -i .env.tpl | claimtag import - --yes")
+		}
+		path = "standard input"
+		data, err = io.ReadAll(io.LimitReader(os.Stdin, maxFileSize))
+	} else {
+		data, err = os.ReadFile(path)
+	}
 	if err != nil {
 		return err
 	}
@@ -99,7 +112,11 @@ func cmdImport(args []string) error {
 		fmt.Println("Nothing to import: no line of " + path + " looks like a secret. Name one with --name, or use --all.")
 		return nil
 	}
-	fmt.Println("These values of " + path + " go into the vault, and the file gets their masks:")
+	if fromStdin {
+		fmt.Println("These values from standard input go into the vault:")
+	} else {
+		fmt.Println("These values of " + path + " go into the vault, and the file gets their masks:")
+	}
 	for _, e := range take {
 		fmt.Println("  " + e.Name)
 	}
@@ -109,6 +126,11 @@ func cmdImport(args []string) error {
 	if len(inURL) > 0 {
 		fmt.Println("Holding a password inside an address: " + strings.Join(inURL, ", ") + ".")
 		fmt.Println("  A whole address is stored as one secret. To mask the password wherever it appears, also add it by itself with: claimtag add NAME")
+	}
+	if fromStdin && !*yes {
+		// Standard input is taken by the data, so there is nobody to ask.
+		fmt.Println("Nothing was stored. Run it again with --yes to store them.")
+		return nil
 	}
 	if !*yes && !confirm("\nStore these and change the file? [y/N] ") {
 		fmt.Println("Nothing was changed.")
@@ -126,7 +148,11 @@ func cmdImport(args []string) error {
 		fmt.Printf("  %s is stored. Its mask is %s\n", resp.Secret.Name, resp.Secret.Mask)
 	}
 	if stored == 0 {
-		return errors.New("nothing was stored, so the file was not changed")
+		return errors.New("nothing was stored")
+	}
+	if fromStdin {
+		fmt.Println("Put each mask where its value was, for example in your .env file.")
+		return nil
 	}
 	if _, err := maskOneFile(path, *shape, false, namesByID()); err != nil {
 		return fmt.Errorf("the secrets are stored, but %s could not be changed: %w", path, err)

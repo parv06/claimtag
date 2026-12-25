@@ -286,3 +286,26 @@ func TestImportEnvFile(t *testing.T) {
 	}
 	w.assertClean()
 }
+
+// "import -" takes NAME=value lines from another program's output.
+func TestImportFromStandardInput(t *testing.T) {
+	w := start(t)
+	w.ok("", fx.Passphrase, "init")
+	secret := "FAKE-piped-in-token-0003-not-real"
+	lines := "REGION=eu\nSERVICE_TOKEN=" + secret + "\n"
+	if res := w.ok(lines, "", "import", "-"); !strings.Contains(res.stdout, "Nothing was stored") {
+		t.Fatalf("without --yes: %s", res.stdout)
+	}
+	if list := w.ok("", "", "list").stdout; strings.Contains(list, "SERVICE_TOKEN") {
+		t.Fatal("import - stored a secret without --yes")
+	}
+	res := w.ok(lines, "", "import", "-", "--yes")
+	if strings.Contains(res.stdout, secret) || !maskRE.MatchString(res.stdout) {
+		t.Fatalf("output: %s", res.stdout)
+	}
+	list := w.ok("", "", "list").stdout
+	if !strings.Contains(list, "SERVICE_TOKEN") || strings.Contains(list, "REGION") {
+		t.Errorf("the vault's list is wrong:\n%s", list)
+	}
+	w.assertClean()
+}
