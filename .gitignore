@@ -7,3 +7,7 @@ node_modules/
 build/
 .gradle/
 *.tmp
+
+# Python byte code
+__pycache__/
+*.pyc

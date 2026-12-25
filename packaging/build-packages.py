@@ -10,6 +10,7 @@ Nothing is uploaded.
 import base64
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -119,11 +120,20 @@ def build_wheel(version: str, target) -> Path:
     return path
 
 
+def wheel_version(version: str) -> str:
+    """The version as Python packaging writes it: 1.2.3-rc.1 is 1.2.3rc1 there."""
+    found = re.fullmatch(r"(\d+\.\d+\.\d+)(?:-rc\.(\d+))?", version)
+    if not found:
+        sys.exit(f"{version!r} is not a version this project releases: 1.2.3 or 1.2.3-rc.1")
+    return found.group(1) + (f"rc{found.group(2)}" if found.group(2) else "")
+
+
 def main() -> None:
     version = sys.argv[1] if len(sys.argv) > 1 else "0.1.0"
+    for_wheels = wheel_version(version)
     print(build_npm(version).relative_to(ROOT))
     for target in TARGETS:
-        print(build_wheel(version, target).relative_to(ROOT))
+        print(build_wheel(for_wheels, target).relative_to(ROOT))
 
 
 if __name__ == "__main__":
