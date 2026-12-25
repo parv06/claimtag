@@ -82,8 +82,10 @@ One file. Summary here; the exact construction is in `docs/CRYPTO.md`.
     type Sealer interface {
         Seal(dataKey []byte) (wrapped []byte, err error)
         Unseal(wrapped []byte) (dataKey []byte, err error)
-        Kind() string   // "passphrase-argon2id"; later "tpm2"
+        Kind() string   // "passphrase-argon2id", or "tpm2+passphrase-argon2id"
     }
+
+Two sealers exist. The first needs the passphrase. The second (`claimtag tpm bind`, Linux) needs the passphrase and, with it, either a secret that only this machine's TPM 2.0 chip gives out or a recovery key that the owner wrote down; a copy of the vault file then opens on no other machine. `Vault.Rekey` moves a vault from one to the other and changes the passphrase: it makes a new data key and encrypts every secret again. The construction, and what the binding does not give, is in `docs/CRYPTO.md`.
 
 In the daemon: the process is marked non-dumpable, core dumps are disabled and key memory is locked. The data key is dropped after an idle time (lock), after which the passphrase is needed again.
 
@@ -251,4 +253,4 @@ The package also installs `claimtag-guard`, a second service that is off until t
 
 ## 17. Out of scope for version 1
 
-A separate system user for the vault on macOS and Windows (both run the vault as the signed-in user; see `PLATFORMS.md`), the TPM backend, a clipboard guard for macOS, Windows and Wayland desktops other than GNOME, a GNOME Shell extension, a file-open guard for macOS and Windows, publishing to any store, anything paid, a desktop app.
+A separate system user for the vault on macOS and Windows (both run the vault as the signed-in user; see `PLATFORMS.md`), a hardware-bound vault key on macOS and Windows, a clipboard guard for macOS, Windows and Wayland desktops other than GNOME, a GNOME Shell extension, a file-open guard for macOS and Windows, publishing to any store, anything paid, a desktop app.

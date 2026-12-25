@@ -1,6 +1,6 @@
 # Cryptography
 
-Everything here comes from the Go standard library and `golang.org/x/crypto`. Nothing is home-made. This page states the exact construction so that a reviewer can check it against the code in `internal/keyseal` and `internal/vault`.
+Everything here comes from the Go standard library and `golang.org/x/crypto`. Nothing is home-made. This page states the exact construction so that a reviewer can check it against the code in `internal/keyseal`, `internal/vault` and `internal/tpm`.
 
 No outside review has taken place yet.
 
@@ -11,6 +11,8 @@ No outside review has taken place yet.
 | Random values (keys, nonces, salts, ids, masks) | `crypto/rand` | everywhere |
 | Key from passphrase | Argon2id, `golang.org/x/crypto/argon2` | `keyseal` |
 | Wrapping the data key | AES-256-GCM, `crypto/aes` and `crypto/cipher` | `keyseal` |
+| A second secret that only this machine has (optional) | A sealed object of the TPM 2.0 chip; the chip's own cryptography | `tpm`, `keyseal` |
+| Joining the passphrase's key with the second secret | HKDF-SHA-256, `crypto/hkdf` | `keyseal` |
 | Working keys from the data key | HKDF-SHA-256, `crypto/hkdf` | `vault` |
 | Encrypting each secret | AES-256-GCM | `vault` |
 | Authenticating the whole file | HMAC-SHA-256, `crypto/hmac` | `vault` |
@@ -18,7 +20,7 @@ No outside review has taken place yet.
 
 ## Keys
 
-1. **Data key `DK`.** 32 random bytes, made once when the vault is created. It never changes and is never stored in clear.
+1. **Data key `DK`.** 32 random bytes, made when the vault is created and never stored in clear. It is replaced, and every secret encrypted again, when the passphrase is changed and when the vault is bound to the security chip or released from it.
 2. **Wrapping key `KEK`.** `Argon2id(passphrase, salt, time=3, memory=64 MiB, threads=4, length=32)`. The salt is 16 random bytes. The parameters are the second recommended option of RFC 9106, section 4, and are stored in the file next to the salt.
 3. **Record key `K_enc`.** `HKDF-SHA-256(secret=DK, salt=none, info="claimtag v1 record encryption", length=32)`.
 4. **File key `K_mac`.** `HKDF-SHA-256(secret=DK, salt=none, info="claimtag v1 file authentication", length=32)`.
@@ -32,6 +34,47 @@ No outside review has taken place yet.
 Because the parameters are inside the authenticated data, an attacker who edits them in the file (to weaken them or to make an unlock exhaust memory) makes the unwrap fail. Parameters outside fixed bounds are refused before Argon2id runs: memory between 19 MiB and 4 GiB, time between 1 and 64, threads between 1 and 64.
 
 A wrong passphrase and a changed file give the same error. The code does not tell them apart.
+
+## Binding to the security chip
+
+`claimtag tpm bind` (or `claimtag init --tpm`) ties the vault to the machine's TPM 2.0 chip. Opening it then takes two things: the passphrase, and a second secret that only this chip gives out. The file records this as `seal_kind` `tpm2+passphrase-argon2id`.
+
+    K_p   = Argon2id(passphrase, salt, time=3, memory=64 MiB, threads=4, length=32)       as before
+    A     = HKDF-SHA-256(secret=K_p, salt=none, info="claimtag keyseal v1 chip authorization", length=32)
+    M     = 32 random bytes, the machine secret
+    (public, private) = TPM2_Create(parent, sealed data = M, authorization = A)            kept in the file
+    W_c   = HKDF-SHA-256(secret=K_p || M, salt=none, info="claimtag keyseal v1 chip wrapping key", length=32)
+    chip slot = AES-256-GCM(key=W_c, nonce=12 random bytes, plaintext=DK, aad=C_chip("chip"))
+
+To unlock, the service derives `K_p` and `A`, has the chip load the sealed object and give `M` back against `A`, derives `W_c` and unwraps `DK`.
+
+- **The sealed object** is a keyed-hash object that neither signs nor decrypts, with the attributes `fixedTPM`, `fixedParent`, `userWithAuth` and `noDA`, and no policy. Its two parts are useless without the chip that made them.
+- **The parent** is an ECC P-256 storage key of the owner hierarchy, with the attributes of the usual storage root key and an empty point. The chip derives it from its own seed every time, so nothing is stored in the chip. The file names it `owner-ecc-p256-v1`; that template never changes.
+- **`A` is derived from the passphrase**, so the chip gives `M` only to who knows the passphrase. Trailing zero bytes of `A` are dropped, because the chip drops them from what it stores.
+- **`noDA`**: the chip's lock against guessing (which it shares among everything that uses it, a disk-unlock PIN for example) is never touched. A wrong passphrase is refused by the chip and counted nowhere in it. The service's own slow-down of wrong tries applies as before.
+- **`C_chip(slot)`** is the bytes `"claimtag keyseal v1 tpm2+passphrase-argon2id" 0x00`, then, each with an 8-byte length in front: the slot's name, the salt, the parent's name, the two parts of the sealed object, and `F("claimtag vault v1", vault_id)`; then the Argon2 time and memory as 4-byte numbers and the thread count as one byte.
+
+**The recovery key.** A chip can be reset, and a mainboard can die. Unless the owner says no, binding also makes a recovery key `R`: 20 random bytes (160 bits), shown once as 36 letters and digits (32 for the key, 4 as a spell check: the first 20 bits of `SHA-256("claimtag recovery key check" 0x00 || R)`). It stands in for the chip, not for the passphrase:
+
+    W_r   = HKDF-SHA-256(secret=K_p || R, salt=none, info="claimtag keyseal v1 recovery wrapping key", length=32)
+    recovery slot = AES-256-GCM(key=W_r, nonce=12 random bytes, plaintext=DK, aad=C_chip("recovery"))
+
+`claimtag recover` opens the vault with the passphrase and `R`, and in the same step gives it a new data key and a new seal: for the chip of the machine it is on now, or for the passphrase alone. The key that was used is then worth nothing.
+
+**The chip's commands.** `internal/tpm` writes and reads six commands as the TPM 2.0 Library specification lays them out: `GetCapability`, `CreatePrimary`, `Create`, `Load`, `Unseal`, `FlushContext`. It holds no cryptography. Each command is authorized with a plain password authorization.
+
+What the binding gives:
+
+- A copy of the vault file (a backup, a synced folder, a stolen disk) opens on no other machine, whatever passphrase is tried, without the recovery key.
+- On the machine itself, every guess of the passphrase needs the chip: it cannot be spread over many machines or moved to faster hardware.
+
+What it does not give:
+
+- **Nothing against a program that runs on this machine with the rights of the vault service or of root**, while the vault is unlocked or when the passphrase is known to it.
+- **The traffic to the chip is not encrypted.** A password authorization sends `A` to the chip, and the chip sends `M` back, in clear. Someone who has opened the machine and listens on the chip's bus while the owner unlocks learns both. Encrypting that traffic takes the specification's session key derivation, which neither the Go standard library nor `golang.org/x/crypto` holds, and none is written here by hand.
+- **No tie to the state of the machine.** The sealed object has no PCR policy: the chip gives `M` whatever was booted. A policy would lock the owner out after ordinary firmware and boot updates.
+- **A weak passphrase stays weak against someone who has the machine.** Guessing is limited by the chip's speed, not stopped: about two guesses a second on the one real chip this was measured on (a firmware TPM, half a second for the chip's part).
+- **Trust in the chip.** A chip with a flaw, or a firmware TPM whose host is compromised, gives `M` away. The passphrase is still needed then.
 
 ## Encrypting a secret
 
@@ -62,7 +105,7 @@ A standard mask is `ctag_` and 26 characters of lower-case base32: the first 130
 
 ## Revealing
 
-`reveal` asks for the passphrase again. The service runs Argon2id and the unwrap a second time and compares the result with the data key in memory in constant time. An unlocked vault alone is not enough to see an original.
+`reveal` asks for the passphrase again. The service runs Argon2id and the unwrap a second time (for a bound vault, with the chip's part) and compares the result with the data key in memory in constant time. An unlocked vault alone is not enough to see an original. `bind`, `passphrase`, `tpm bind` and `tpm unbind` ask the same way.
 
 ## In memory
 
@@ -92,8 +135,8 @@ In memory, the password is used inside the vault's own callback and the derived 
 
 ## What this does not give
 
-- **No hardware binding.** A copy of the vault file can be attacked offline, at the speed Argon2id allows. The passphrase is the only barrier. The `keyseal.Sealer` interface is where a TPM backend would go.
+- **No hardware binding unless it is switched on.** By default a copy of the vault file can be attacked offline, at the speed Argon2id allows, and the passphrase is the only barrier. `claimtag tpm bind` changes that on Linux; see "Binding to the security chip". On macOS and Windows there is no binding yet.
 - **No rollback protection.** Replacing the vault file with an older, complete copy of itself is not detected.
 - **No protection of names.** Names, masks and bindings are readable in the file by design.
-- **No forward secrecy and no key rotation.** `DK` lives as long as the vault. Changing the passphrase is not implemented yet.
+- **An old copy keeps what it held.** `claimtag passphrase` replaces `DK` and encrypts every secret again, so a copy of the file from before, with the old passphrase, opens nothing that was added or changed later. What that copy held when it was made, it still gives to who has the old passphrase. A secret that may have leaked that way is replaced at its provider, not in the vault.
 - **No secure deletion.** `mask-file` replaces a file in one step and keeps no backup, but the old content may remain in unused disk blocks until the file system reuses them.

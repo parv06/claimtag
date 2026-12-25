@@ -206,6 +206,8 @@ It also stops your AI tool from running `aws`, `gcloud` or `gh` with your stored
 | `claimtag run -- COMMAND` | Start a command with the broker's addresses in its environment |
 | `claimtag protect PATH…` | Add folders no AI tool may open |
 | `claimtag lock` / `unlock` | Close and open the vault |
+| `claimtag passphrase` | Change the passphrase. The vault gets a new key and every secret is encrypted again |
+| `claimtag tpm status` / `bind` / `unbind` | Linux: tie the vault to this machine's security chip, so that a copy of the vault file opens nowhere else. `claimtag recover` opens it with the recovery key when the chip is gone |
 | `claimtag log` | Who asked for what |
 | `claimtag reveal NAME` | Print an original, after the passphrase is entered again |
 | `claimtag clipboard watch` | Linux: swap a copied secret for its mask. `clipboard install` starts it at sign-in; `clipboard copy NAME` puts an original on the clipboard for one paste |
@@ -245,6 +247,7 @@ The design is the same everywhere. How the operating system is asked differs, an
 | Passphrase from a script (`--passphrase-fd`) | Yes | Yes | No |
 | Clipboard guard | X11, and GNOME under Wayland | No | No |
 | File-open guard for key files | Yes (`.deb`, off until turned on) | No | No |
+| Vault bound to the security chip (TPM 2.0) | Yes, when you turn it on | No | No |
 | VS Code plugin reaches the vault | Yes | Expected, not run | No |
 
 On Windows, a program running as you can read the vault's memory while it is unlocked. Lock the vault when you are not using it. The full table, with the system calls behind each row and the file locations, is in [docs/PLATFORMS.md](docs/PLATFORMS.md).
@@ -285,7 +288,10 @@ All of the above was run on Linux. Not checked yet: an outside review; macOS and
 No. There is no telemetry and no account. The only network call the vault makes is the one your app asked for, to the host you bound the secret to.
 
 **What if I forget the passphrase?**
-The secrets in the vault are lost. There is no recovery and no other copy. Keep the originals in your provider's dashboard or a password manager as well.
+The secrets in the vault are lost. There is no recovery and no other copy. Keep the originals in your provider's dashboard or a password manager as well. (The recovery key of a chip-bound vault replaces the chip, never the passphrase.)
+
+**What if someone copies my vault file?**
+They need your passphrase, and Argon2id makes every guess slow. On Linux you can go further: `claimtag tpm bind` ties the vault to your machine's security chip, and the copy then opens on no other machine, whatever passphrase is tried. See [docs/INSTALL.md](docs/INSTALL.md), "Binding the vault to the security chip".
 
 **Do I have to change my app?**
 One thing: the address it calls. The app keeps reading its key from `.env`; that key is now a mask, and the broker's address comes from an environment variable that `claimtag run` sets.

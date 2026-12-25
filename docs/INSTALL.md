@@ -121,6 +121,35 @@ To try it without refusing anything, write `mode observe` into `/etc/claimtag/gu
 
 Know before you turn it on: an AI tool can then no longer run `aws`, `gcloud`, `kubectl` or `gh` with your stored login, and `git push` over SSH works for it only with a key loaded in an `ssh-agent`. The guard stops what a tool starts itself, not a job the tool hands to `cron`, `systemd-run` or a container. [GUARD.md](GUARD.md) has the settings and every limit.
 
+### Binding the vault to the security chip (optional, Linux)
+
+By default the vault file opens with the passphrase alone, on any machine. Bound to the machine's TPM 2.0 chip, it opens only with the passphrase **and** this chip: a copy of the file (a backup, a synced folder, a stolen disk) opens nowhere else.
+
+    claimtag tpm status      # is there a chip, and may the vault service use it
+    claimtag tpm bind        # asks for the passphrase and shows a recovery key, once
+    claimtag tpm unbind      # back to the passphrase alone
+
+`claimtag init --tpm` makes a new vault that is bound from the start.
+
+**Write the recovery key down on paper** and keep it away from this machine. It is 36 letters and digits in nine groups. When the chip is reset or replaced, the mainboard dies, or you move the vault file to another machine:
+
+    claimtag recover         # asks for the passphrase and the recovery key
+
+That opens the vault and binds it to the chip of the machine it is on now, with a new recovery key (`--passphrase-only` leaves it unbound). The recovery key stands in for the chip, not for the passphrase: it opens nothing alone. A vault that was bound with `--no-recovery-key` is lost when the chip is.
+
+The vault service must be allowed to open the chip's device, `/dev/tpmrm0`, which belongs to root and the group `tss`.
+
+- **Packaged install.** The service sees no device at all until you say so:
+
+      sudo mkdir -p /etc/systemd/system/claimtagd.service.d
+      sudo cp /usr/share/claimtag/systemd/claimtagd-tpm.conf /etc/systemd/system/claimtagd.service.d/tpm.conf
+      sudo systemctl daemon-reload && sudo systemctl restart claimtagd
+
+  The file lets the service use that one device and adds it to the group `tss`. Unlock again afterwards.
+- **Development setup.** The vault runs as you, so you must be in the group `tss`: `sudo usermod -aG tss "$USER"`, then sign out and in. Know what that means: every program of yours may then use the chip.
+
+What this does and does not give is in [CRYPTO.md](CRYPTO.md), "Binding to the security chip". In short: it stops a copied vault file. It does not stop a program that runs on this machine as root or as the vault's user, and it does not tie the vault to what was booted. `claimtag passphrase` changes the passphrase, bound or not.
+
 ### Remove
 
     sudo apt remove claimtag      # keeps the vault, the log and the settings

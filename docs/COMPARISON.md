@@ -22,7 +22,7 @@ Read this before you choose. Several good tools work on the same problem, and fo
 
 ## What claimtag does not do, and others do
 
-- **No hardware-bound key.** The vault key comes from your passphrase alone. Varlock and 1Password bind theirs to the security chip.
+- **A hardware-bound key on Linux only, and only when you switch it on.** `claimtag tpm bind` ties the vault to the machine's TPM 2.0 chip. On macOS and Windows the vault key comes from your passphrase alone. Varlock and 1Password bind theirs to the security chip on all three.
 - **No team features**: no sharing, no central policy, no rotation.
 - **A clipboard guard and a file-open guard on Linux only.** The clipboard guard works on X11 and on GNOME under Wayland. The file-open guard is a root service that is off until you turn it on, and it refuses only what an AI tool itself started.
 - **Young and unreviewed.** One author, no outside review of the cryptography, no release yet, and macOS and Windows support that has not run on a real machine. A tool with years of use and an audit is the safer choice for anything that matters today.
@@ -32,5 +32,5 @@ Read this before you choose. Several good tools work on the same problem, and fo
 - You want to **find secrets already committed**: a scanner such as Gitleaks or TruffleHog.
 - You are **a company that must control what staff paste**: LayerX or Harmonic.
 - You **already use 1Password or Infisical**: start with their agent features.
-- You want **hardware-bound keys for `.env` files**: Varlock.
+- You want **hardware-bound keys for `.env` files on macOS or Windows**: Varlock.
 - You want **one local, open tool that removes originals from the places an AI tool can read**, and you accept that it is new: claimtag.

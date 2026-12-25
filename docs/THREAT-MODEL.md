@@ -18,7 +18,7 @@ In the same breath: **this is not a defence against malware**, and not against a
 | A web page that calls the broker's local port | Yes | Requests with an `Origin` header or a foreign `Host` header are refused, and every request needs a valid mask. |
 | Another program running as the same user that sets out to defeat claimtag | Partly | The vault identifies it from the kernel and logs it. It cannot approve a destination or see an original without the passphrase. In the development setup the vault runs as the same user and is not a wall. The packaged install (M9) runs it as its own system user. |
 | Malware with admin rights | **No** | See "What is not stopped". |
-| Someone who steals the vault file or a backup of it | Yes | The file is encrypted under a key derived from a passphrase with Argon2id. Its strength is the passphrase's strength: version 1 has no hardware-bound key. |
+| Someone who steals the vault file or a backup of it | Yes | The file is encrypted under a key derived from a passphrase with Argon2id. By default its strength is the passphrase's strength. Bound to the machine's security chip (`claimtag tpm bind`, Linux), the file opens on no other machine, whatever passphrase is tried. |
 
 ## What is protected, and what is not
 
@@ -72,7 +72,7 @@ A program with root can read the vault's memory while it is unlocked, replace th
 | A secret copied in one desktop program and pasted into another (Linux) | `claimtag clipboard watch` swaps a copied known secret for its mask, on X11 and on GNOME under Wayland. | The swap comes a few milliseconds after the copy: a program that reads the clipboard at once, as a clipboard history tool does, gets the original. Not on macOS, Windows, KDE or Sway. The vault must be unlocked. `CLIPBOARD.md` has the details and what was tested. |
 | A secret typed or pasted into a website | Masked on the AI chat sites on the list, or on every site when the switch is on. | Sites not covered, images, PDFs and archives, other browsers, desktop apps. |
 | A same-user program against the vault (development setup) | The vault process is marked non-dumpable and locks its memory. | The same user can still replace the binary, edit the vault's settings or stop it. The packaged install narrows this with a separate system user and root-owned files. |
-| A stolen vault file | Encrypted; Argon2id slows guessing. | A weak passphrase. No hardware binding in version 1. |
+| A stolen vault file | Encrypted; Argon2id slows guessing. With `claimtag tpm bind` (Linux) the file also needs a secret that only this machine's TPM 2.0 chip gives out, so a copy is useless elsewhere. | Without the binding: a weak passphrase. With it: someone who has the whole machine can still guess the passphrase, at the chip's speed; someone who taps the chip's bus on the open machine while you unlock reads the chip's part; and whoever finds the recovery key needs only the passphrase. Not on macOS or Windows. `CRYPTO.md` has the construction. |
 | Guessing the passphrase through the vault's socket | After three wrong tries the service makes every further try wait, up to 30 seconds each. | In the development setup the same program can read the vault file and guess offline, at the speed Argon2id allows. A program that keeps guessing also keeps you waiting; the log names it. |
 | Our own release or a dependency is compromised | Few dependencies, pinned versions, no network code beyond the broker. | Every vault is a single point of failure. No outside review has happened yet. |
 

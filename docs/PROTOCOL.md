@@ -24,8 +24,11 @@ For every connection the service asks the kernel for the peer's credentials (`SO
 | `op` | Fields | Needs | Returns |
 | --- | --- | --- | --- |
 | `status` | | | `status` |
-| `init` | `passphrase` | no vault yet; at least 12 characters | |
-| `unlock` | `passphrase` | a vault | |
+| `init` | `passphrase`, `seal`, `no_recovery` | no vault yet; at least 12 characters; with `"seal": "chip"`, a usable security chip | `recovery` with `"seal": "chip"` |
+| `unlock` | `passphrase` | a vault; for a bound vault, the chip it is bound to | |
+| `chip` | | | `chip` |
+| `seal` | `passphrase`, and any of `new_passphrase`, `seal`, `no_recovery` | unlocked, and the passphrase again; not from a program an AI tool started | `recovery` when the vault is bound afterwards |
+| `recover` | `passphrase`, `recovery`, `seal`, `no_recovery` | a bound vault; not from a program an AI tool started | `recovery` when the vault is bound afterwards |
 | `lock` | | a vault | |
 | `add` | `name`, `value`, `shape` | unlocked | `secret` |
 | `list` | | a vault | `secrets` |
@@ -38,6 +41,8 @@ For every connection the service asks the kernel for the peer's credentials (`SO
 | `note` | `note` (`op`, `result`, `reason`) | | |
 
 `note` lets the hook adapter record a decision it made by itself, such as a denied file read. Its entries are logged as `hook:<op>`.
+
+`seal` decides what opens the vault from now on. `"seal": "chip"` binds it to the machine's security chip, `"seal": "passphrase"` releases it, and without `seal` the vault keeps what it has; `new_passphrase` replaces the passphrase. Every `seal` gives the vault a new data key and encrypts each secret again. `recover` opens a bound vault with the passphrase and the recovery key, whether it is locked or not, and seals it anew in the same step; `seal` is `"chip"` (this machine's chip) or `"passphrase"`. With `no_recovery` no recovery key is made.
 
 Optional on every request:
 
@@ -52,12 +57,12 @@ Optional on every request:
 | --- | --- |
 | `locked` | The vault is locked |
 | `not-initialized` | No vault exists yet |
-| `wrong-passphrase` | The passphrase did not open the vault |
+| `wrong-passphrase` | The passphrase did not open the vault; for `recover`, the passphrase or the recovery key |
 | `too-many-tries` | Wrong passphrases came just before, and the service is not looking at another one yet. The message says how many seconds to wait |
 | `not-found` | No such secret or mask |
-| `refused` | The caller is not allowed: another user, or a program that an AI tool started asking for `reveal`, `bind` or `remove` |
+| `refused` | The caller is not allowed: another user, or a program that an AI tool started asking for `reveal`, `bind`, `remove`, `seal` or `recover` |
 | `bad-request` | The request is malformed, or breaks a rule such as a duplicate name |
-| `error` | Something failed inside the service |
+| `error` | Something failed inside the service. Also: the vault is bound to a security chip that cannot be reached, or to another one; the message says so |
 
 An error message never contains a value.
 
@@ -82,11 +87,21 @@ For a database server, with no methods, path or header:
 `status`:
 
     {"version": "...", "initialized": true, "locked": false, "secrets": 3, "broker": "127.0.0.1:PORT", "pg_broker": "127.0.0.1:PORT",
-     "memory_lock_failures": 0, "dumpable": false}
+     "memory_lock_failures": 0, "dumpable": false, "seal": "passphrase"}
+
+`seal` is `"passphrase"` or `"chip"`.
+
+`chip`:
+
+    {"bound": true, "has_recovery": true, "device": "/dev/tpmrm0", "usable": true, "manufacturer": "IFX"}
+
+`usable` says that a TPM 2.0 chip answered and can hold the vault's key; when it is false, `problem` is a sentence that says why. Asking changes nothing in the chip.
 
 ## The one message that carries an original to a client
 
 `reveal` is the only response with a `value`. It needs the passphrase in the same request and always writes a log entry with `"received": "original"`. `add` carries an original the other way, from the client to the service.
+
+A new recovery key travels the same way, once: `init`, `seal` and `recover` return it as `recovery` when they bind the vault to the chip. It is no original and opens nothing without the passphrase, but it is shown once and kept nowhere: not in the vault file, not in the log.
 
 ## Audit log
 
