@@ -31,6 +31,7 @@ func main() {
 	ownerFile := fs.String("owner-file", "", "read the owner from this file; used by the packaged service")
 	fs.Bool("foreground", true, "run in the foreground (the only mode)")
 	background := fs.Bool("background", false, "Windows: let go of the console window; used when the service starts at sign-in")
+	agentCallers := fs.String("agent-callers", "refuse", "'refuse' or 'allow' reveal, bind and remove from a program that an AI tool started; the passphrase is asked for either way")
 	version := fs.Bool("version", false, "print the version and exit")
 	fs.Parse(os.Args[1:])
 	if *version {
@@ -54,7 +55,11 @@ func main() {
 		fmt.Fprintln(os.Stderr, "claimtagd:", err)
 		os.Exit(1)
 	}
-	if err := run(p, *idle, *brokerAddr, *pgAddr, ownerUID); err != nil {
+	if err == nil && *agentCallers != "refuse" && *agentCallers != "allow" {
+		fmt.Fprintln(os.Stderr, "claimtagd: --agent-callers is 'refuse' or 'allow'")
+		os.Exit(1)
+	}
+	if err := run(p, *idle, *brokerAddr, *pgAddr, ownerUID, *agentCallers == "allow"); err != nil {
 		fmt.Fprintln(os.Stderr, "claimtagd:", err)
 		os.Exit(1)
 	}
@@ -97,11 +102,11 @@ func resolveOwner(owner, file string) (*int, error) {
 	return &uid, nil
 }
 
-func run(p paths.Paths, idle time.Duration, brokerAddr, pgAddr string, owner *int) error {
+func run(p paths.Paths, idle time.Duration, brokerAddr, pgAddr string, owner *int, allowAgentCallers bool) error {
 	if err := daemon.Harden(); err != nil {
 		return err
 	}
-	srv, err := daemon.New(daemon.Config{Paths: p, Idle: idle, Owner: owner})
+	srv, err := daemon.New(daemon.Config{Paths: p, Idle: idle, Owner: owner, AllowAgentCallers: allowAgentCallers})
 	if err != nil {
 		return err
 	}

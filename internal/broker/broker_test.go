@@ -95,7 +95,9 @@ func setup(t *testing.T, roots func(api *fakeAPI) *x509.CertPool) *world {
 		t.Fatal(err)
 	}
 	p := paths.Paths{Socket: filepath.Join(dir, "s"), Vault: filepath.Join(dir, "vault.json"), Audit: filepath.Join(dir, "audit.jsonl")}
-	srv, err := daemon.New(daemon.Config{Paths: p})
+	// AllowAgentCallers: this test may itself be run by an AI tool, and its
+	// binds are the owner's. The refusal has its own tests in internal/daemon.
+	srv, err := daemon.New(daemon.Config{Paths: p, AllowAgentCallers: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,6 +137,9 @@ func setup(t *testing.T, roots func(api *fakeAPI) *x509.CertPool) *world {
 
 func (w *world) call(req *ipc.Request) *ipc.Response {
 	w.t.Helper()
+	if req.Op == ipc.OpBind && req.Passphrase == nil {
+		req.Passphrase = []byte(testPass) // the owner approves the destination
+	}
 	resp, err := ipc.Call(w.sock, req)
 	if err != nil || !resp.OK {
 		w.t.Fatalf("%s: %v %+v", req.Op, err, resp)

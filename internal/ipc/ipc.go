@@ -44,6 +44,7 @@ const (
 	CodeLocked         = "locked"
 	CodeNotInitialized = "not-initialized"
 	CodeWrongPass      = "wrong-passphrase"
+	CodeTooManyTries   = "too-many-tries"
 	CodeNotFound       = "not-found"
 	CodeRefused        = "refused"
 	CodeBadRequest     = "bad-request"

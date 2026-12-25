@@ -40,6 +40,11 @@ type Config struct {
 	// service runs as. The packaged service runs as its own system user and
 	// answers the one owner named in its configuration.
 	Owner *int
+	// AllowAgentCallers switches off the refusal of owner-only requests
+	// (reveal, bind, remove) from a program that an AI tool started. It is
+	// for tests and for a machine where every terminal is an AI tool's. The
+	// passphrase is still asked for where it was before.
+	AllowAgentCallers bool
 }
 
 // Server is one running service.
@@ -61,6 +66,84 @@ type Server struct {
 	pgA     string
 
 	warnings []string // about this machine's set-up; fixed at start
+
+	// aiTool names the AI tool a caller is or was started by, or "".
+	// Tests replace it.
+	aiTool func(identity.Peer) string
+
+	pass passGate         // guarded by mu
+	now  func() time.Time // tests replace it
+}
+
+// Guessing the passphrase through the socket is slowed down. Three wrong
+// tries in a row are free. After that every try has to wait: one second,
+// then twice as long each time, up to half a minute. The right passphrase
+// ends it. The count is kept in memory only.
+const (
+	freeTries   = 3
+	maxPassWait = 30 * time.Second
+)
+
+type passGate struct {
+	fails int
+	next  time.Time // no passphrase is looked at before this moment
+}
+
+// wait is how long a caller still has to wait before the next try.
+func (g *passGate) wait(now time.Time) time.Duration {
+	if now.Before(g.next) {
+		return g.next.Sub(now)
+	}
+	return 0
+}
+
+func (g *passGate) record(right bool, now time.Time) {
+	if right {
+		*g = passGate{}
+		return
+	}
+	g.fails++
+	if g.fails < freeTries {
+		return
+	}
+	d := maxPassWait
+	if shift := g.fails - freeTries; shift < 5 {
+		d = time.Second << shift
+	}
+	g.next = now.Add(d)
+}
+
+// errTooManyTries is returned in place of looking at a passphrase.
+type errTooManyTries struct{ wait time.Duration }
+
+func (e errTooManyTries) Error() string {
+	sec := int((e.wait + time.Second - 1) / time.Second)
+	unit := "seconds"
+	if sec == 1 {
+		unit = "second"
+	}
+	return fmt.Sprintf("too many wrong passphrases: wait %d %s and try again", sec, unit)
+}
+
+// tryPass runs check, which tests a passphrase against the vault, unless too
+// many wrong ones came just before. The caller holds mu.
+func (s *Server) tryPass(check func() error) error {
+	if w := s.pass.wait(s.now()); w > 0 {
+		return errTooManyTries{w}
+	}
+	err := check()
+	if err == nil || errors.Is(err, keyseal.ErrWrongKey) {
+		s.pass.record(err == nil, s.now())
+	}
+	return err
+}
+
+// ownerOnly are the requests that only the owner may make: they let an
+// original out, say where one may go, or destroy one.
+var ownerOnly = map[string]string{
+	ipc.OpReveal: "seeing an original",
+	ipc.OpBind:   "saying where a secret may be sent",
+	ipc.OpRemove: "deleting a secret",
 }
 
 // Extension is a part of the service that needs to know when the vault locks
@@ -80,7 +163,7 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{cfg: cfg, uid: identity.CurrentUID(), log: log}
+	s := &Server{cfg: cfg, uid: identity.CurrentUID(), log: log, aiTool: identity.AITool, now: time.Now}
 	// A folder that was there before is not changed, only reported.
 	if dir := filepath.Dir(cfg.Paths.Vault); paths.PrivateProblem(dir) != "" {
 		s.warnings = append(s.warnings, "the vault's folder "+dir+" is not private: "+paths.PrivateProblem(dir))
@@ -305,6 +388,9 @@ func (s *Server) handle(conn *net.UnixConn) {
 		resp, entry = refuse(ipc.CodeRefused, "the caller could not be identified")
 	case peer.UID != s.uid:
 		resp, entry = refuse(ipc.CodeRefused, "this vault belongs to another user")
+	case ownerOnly[req.Op] != "" && !s.cfg.AllowAgentCallers && s.aiTool(peer) != "":
+		// Best effort, and a second line only: see identity.AITool.
+		resp, entry = refuse(ipc.CodeRefused, fmt.Sprintf("this request comes from a program that %s started, and %s is for the owner alone. Run the command yourself, in a terminal that no AI tool controls.", s.aiTool(peer), ownerOnly[req.Op]))
 	default:
 		resp, entry = s.dispatch(&req)
 	}
@@ -348,7 +434,10 @@ func okEntry(received string, ids ...string) audit.Entry {
 
 // fromVaultErr turns a vault error into a response. Vault errors never hold a value.
 func fromVaultErr(err error) (*ipc.Response, audit.Entry) {
+	var wait errTooManyTries
 	switch {
+	case errors.As(err, &wait):
+		return refuse(ipc.CodeTooManyTries, wait.Error())
 	case errors.Is(err, vault.ErrLocked):
 		return refuse(ipc.CodeLocked, "the vault is locked")
 	case errors.Is(err, vault.ErrNotFound):
@@ -402,7 +491,7 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 
 	switch req.Op {
 	case ipc.OpUnlock:
-		if err := s.v.Unlock(keyseal.NewPassphrase(req.Passphrase)); err != nil {
+		if err := s.tryPass(func() error { return s.v.Unlock(keyseal.NewPassphrase(req.Passphrase)) }); err != nil {
 			return fromVaultErr(err)
 		}
 		if err := s.rebuild(); err != nil {
@@ -467,10 +556,22 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 		return &ipc.Response{OK: true, Secret: &m}, okEntry(audit.GotNothing, m.ID)
 
 	case ipc.OpBind:
+		if s.v.Locked() {
+			return refuse(ipc.CodeLocked, "the vault is locked")
+		}
 		if req.Binding != nil {
 			if err := req.Binding.Validate(); err != nil {
 				return refuse(ipc.CodeBadRequest, err.Error())
 			}
+		}
+		// A binding is the owner's approval of a destination, so it is asked
+		// for the way an original is: with the passphrase again. An unlocked
+		// vault is not enough, because every program of the user can reach it.
+		if len(req.Passphrase) == 0 {
+			return refuse(ipc.CodeWrongPass, "changing where a secret may be sent needs the passphrase again")
+		}
+		if err := s.tryPass(func() error { return s.v.Check(keyseal.NewPassphrase(req.Passphrase)) }); err != nil {
+			return fromVaultErr(err)
 		}
 		m, err := s.v.SetBinding(req.Name, req.Binding)
 		if err != nil {
@@ -502,7 +603,7 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 			return refuse(ipc.CodeLocked, "the vault is locked")
 		}
 		// The passphrase is asked for again: an unlocked vault is not enough to see an original.
-		if err := s.v.Check(keyseal.NewPassphrase(req.Passphrase)); err != nil {
+		if err := s.tryPass(func() error { return s.v.Check(keyseal.NewPassphrase(req.Passphrase)) }); err != nil {
 			return fromVaultErr(err)
 		}
 		resp := &ipc.Response{OK: true}

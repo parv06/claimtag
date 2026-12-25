@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"claimtag/internal/vault"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -8,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"claimtag/internal/identity"
 	"claimtag/internal/ipc"
 	"claimtag/internal/paths"
 )
@@ -25,6 +28,9 @@ func startServer(t *testing.T, idle time.Duration) (string, *Server) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Whoever runs this test, an AI tool or not, the service sees an
+	// ordinary caller. TestOwnerOnlyRequests sets the other case.
+	srv.aiTool = func(identity.Peer) string { return "" }
 	if err := srv.Listen(); err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +89,7 @@ func TestLifecycleAndCodes(t *testing.T) {
 		t.Fatalf("unknown op: %+v", r)
 	}
 	do(t, sock, &ipc.Request{Op: ipc.OpLock})
-	for _, op := range []string{ipc.OpAdd, ipc.OpRemove, ipc.OpMaskText, ipc.OpReveal} {
+	for _, op := range []string{ipc.OpAdd, ipc.OpRemove, ipc.OpMaskText, ipc.OpReveal, ipc.OpBind} {
 		r := do(t, sock, &ipc.Request{Op: op, Name: "KEY", Value: []byte("another-FAKE-value-000"), Passphrase: []byte(testPass)})
 		if r.OK || r.Code != ipc.CodeLocked {
 			t.Errorf("%s on a locked vault: %+v", op, r.Code)
@@ -186,5 +192,181 @@ func TestOpenVaultFolderIsReported(t *testing.T) {
 	p = paths.Paths{Socket: filepath.Join(own, "s.sock"), Vault: filepath.Join(own, "vault.json"), Audit: filepath.Join(own, "audit.jsonl")}
 	if srv, err = New(Config{Paths: p}); err != nil || len(srv.warnings) != 0 {
 		t.Errorf("a folder the service created: warnings %q, error %v", srv.warnings, err)
+	}
+}
+
+func logOps(t *testing.T, sock string) []string {
+	t.Helper()
+	var out []string
+	for _, raw := range do(t, sock, &ipc.Request{Op: ipc.OpLog, Limit: 100}).Entries {
+		var e struct{ Op, Result, Reason string }
+		if err := json.Unmarshal(raw, &e); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, e.Op+":"+e.Result+":"+e.Reason)
+	}
+	return out
+}
+
+// A binding is the owner's approval of a destination. An unlocked vault is
+// not enough to give it: every program of the user can reach the vault.
+func TestBindNeedsThePassphraseAgain(t *testing.T) {
+	sock, _ := startServer(t, 0)
+	do(t, sock, &ipc.Request{Op: ipc.OpInit, Passphrase: []byte(testPass)})
+	do(t, sock, &ipc.Request{Op: ipc.OpAdd, Name: "KEY", Value: []byte("FAKE-value-for-the-bind-test-0001")})
+	b := &vault.Binding{Alias: "api", Scheme: "https", Host: "api.example.com", PathPrefix: "/v1", Header: "Authorization", Methods: []string{"GET"}}
+
+	if r := do(t, sock, &ipc.Request{Op: ipc.OpBind, Name: "KEY", Binding: b}); r.OK || r.Code != ipc.CodeWrongPass {
+		t.Fatalf("bind without the passphrase: %+v", r)
+	}
+	if r := do(t, sock, &ipc.Request{Op: ipc.OpBind, Name: "KEY", Binding: b, Passphrase: []byte("a-wrong-passphrase")}); r.OK || r.Code != ipc.CodeWrongPass {
+		t.Fatalf("bind with a wrong passphrase: %+v", r)
+	}
+	if r := do(t, sock, &ipc.Request{Op: ipc.OpList}); len(r.Secrets) != 1 || r.Secrets[0].Binding != nil {
+		t.Fatalf("a refused bind left a binding behind: %+v", r.Secrets)
+	}
+	r := do(t, sock, &ipc.Request{Op: ipc.OpBind, Name: "KEY", Binding: b, Passphrase: []byte(testPass)})
+	if !r.OK || r.Secret.Binding == nil || r.Secret.Binding.Host != "api.example.com" {
+		t.Fatalf("bind with the passphrase: %+v", r)
+	}
+	// Taking a binding off is a change to it like any other.
+	if r := do(t, sock, &ipc.Request{Op: ipc.OpBind, Name: "KEY"}); r.OK {
+		t.Fatal("a binding was removed without the passphrase")
+	}
+	if r := do(t, sock, &ipc.Request{Op: ipc.OpBind, Name: "KEY", Passphrase: []byte(testPass)}); !r.OK || r.Secret.Binding != nil {
+		t.Fatalf("removing a binding with the passphrase: %+v", r)
+	}
+	refused := 0
+	for _, line := range logOps(t, sock) {
+		if strings.HasPrefix(line, "bind:refused:") {
+			refused++
+		}
+	}
+	if refused != 3 {
+		t.Errorf("the log shows %d refused binds, want 3: %q", refused, logOps(t, sock))
+	}
+}
+
+// What only the owner may ask is refused to a program that an AI tool
+// started, even with the right passphrase.
+func TestOwnerOnlyRequests(t *testing.T) {
+	sock, srv := startServer(t, 0)
+	do(t, sock, &ipc.Request{Op: ipc.OpInit, Passphrase: []byte(testPass)})
+	do(t, sock, &ipc.Request{Op: ipc.OpAdd, Name: "KEY", Value: []byte("FAKE-value-for-the-owner-test-0002")})
+	b := &vault.Binding{Alias: "api", Scheme: "https", Host: "api.example.com", PathPrefix: "/v1", Header: "Authorization", Methods: []string{"GET"}}
+
+	srv.aiTool = func(identity.Peer) string { return "Claude Code" }
+	for _, req := range []*ipc.Request{
+		{Op: ipc.OpReveal, Name: "KEY", Passphrase: []byte(testPass)},
+		{Op: ipc.OpBind, Name: "KEY", Binding: b, Passphrase: []byte(testPass)},
+		{Op: ipc.OpRemove, Name: "KEY"},
+	} {
+		r := do(t, sock, req)
+		if r.OK || r.Code != ipc.CodeRefused || !strings.Contains(r.Error, "Claude Code") || len(r.Value) != 0 {
+			t.Errorf("%s from a program an AI tool started: code %q, error %q", req.Op, r.Code, r.Error)
+		}
+	}
+	// Everything else is answered as before: the tool's hook and its
+	// commands need the list, the masks and the status.
+	for _, req := range []*ipc.Request{
+		{Op: ipc.OpStatus}, {Op: ipc.OpList}, {Op: ipc.OpMaskText, Text: []byte("x")},
+		{Op: ipc.OpAdd, Name: "OTHER", Value: []byte("FAKE-another-value-for-the-test-0003")},
+	} {
+		if r := do(t, sock, req); !r.OK {
+			t.Errorf("%s from a program an AI tool started was refused: %+v", req.Op, r)
+		}
+	}
+	if r := do(t, sock, &ipc.Request{Op: ipc.OpList}); len(r.Secrets) != 2 || r.Secrets[0].Binding != nil {
+		t.Fatalf("a refused request changed the vault: %+v", r.Secrets)
+	}
+	refused := 0
+	for _, line := range logOps(t, sock) {
+		if strings.Contains(line, ":refused:") && strings.Contains(line, "Claude Code") {
+			refused++
+		}
+	}
+	if refused != 3 {
+		t.Errorf("the log shows %d refusals that name the tool, want 3: %q", refused, logOps(t, sock))
+	}
+
+	// The switch for tests and for machines where every terminal is an AI
+	// tool's: the caller is answered, and bind still needs the passphrase.
+	srv.cfg.AllowAgentCallers = true
+	if r := do(t, sock, &ipc.Request{Op: ipc.OpBind, Name: "KEY", Binding: b}); r.OK || r.Code != ipc.CodeWrongPass {
+		t.Fatalf("with the switch on, bind without the passphrase: %+v", r)
+	}
+	if r := do(t, sock, &ipc.Request{Op: ipc.OpBind, Name: "KEY", Binding: b, Passphrase: []byte(testPass)}); !r.OK {
+		t.Fatalf("with the switch on, bind with the passphrase: %+v", r)
+	}
+}
+
+// A program that guesses the passphrase through the socket is slowed down,
+// whichever request it guesses with.
+func TestWrongPassphrasesAreSlowedDown(t *testing.T) {
+	sock, srv := startServer(t, 0)
+	clock := time.Unix(1_800_000_000, 0)
+	srv.now = func() time.Time { return clock }
+	do(t, sock, &ipc.Request{Op: ipc.OpInit, Passphrase: []byte(testPass)})
+	do(t, sock, &ipc.Request{Op: ipc.OpAdd, Name: "KEY", Value: []byte("FAKE-value-for-the-guessing-test-0004")})
+	wrong := func(op string) *ipc.Response {
+		return do(t, sock, &ipc.Request{Op: op, Name: "KEY", Passphrase: []byte("a-wrong-guess-" + op)})
+	}
+	// Three wrong tries are answered as wrong, with three different requests.
+	for i, op := range []string{ipc.OpReveal, ipc.OpBind, ipc.OpReveal} {
+		if r := wrong(op); r.OK || r.Code != ipc.CodeWrongPass {
+			t.Fatalf("wrong try %d (%s): %+v", i+1, op, r)
+		}
+	}
+	// From here the vault does not look at a passphrase, right or wrong.
+	for _, p := range []string{"another-wrong-guess", testPass} {
+		r := do(t, sock, &ipc.Request{Op: ipc.OpReveal, Name: "KEY", Passphrase: []byte(p)})
+		if r.OK || r.Code != ipc.CodeTooManyTries || len(r.Value) != 0 || !strings.Contains(r.Error, "wait 1 second") {
+			t.Fatalf("a try inside the wait: code %q, error %q", r.Code, r.Error)
+		}
+	}
+	// The wait doubles with each further wrong try, up to the limit.
+	for _, want := range []time.Duration{2, 4, 8, 16, 30, 30} {
+		clock = clock.Add(srv.pass.wait(clock))
+		if r := wrong(ipc.OpReveal); r.Code != ipc.CodeWrongPass {
+			t.Fatalf("a wrong try after the wait: %+v", r)
+		}
+		if got := srv.pass.wait(clock); got != want*time.Second {
+			t.Fatalf("the wait is %v, want %v", got, want*time.Second)
+		}
+	}
+	// What needs no passphrase is answered all along.
+	if r := do(t, sock, &ipc.Request{Op: ipc.OpList}); !r.OK {
+		t.Fatalf("list during the wait: %+v", r)
+	}
+	// After the wait the right passphrase works and ends the count.
+	clock = clock.Add(30 * time.Second)
+	if r := do(t, sock, &ipc.Request{Op: ipc.OpReveal, Name: "KEY", Passphrase: []byte(testPass)}); !r.OK {
+		t.Fatalf("the right passphrase after the wait: code %q, error %q", r.Code, r.Error)
+	}
+	for i := 0; i < 2; i++ {
+		if r := wrong(ipc.OpReveal); r.Code != ipc.CodeWrongPass {
+			t.Fatalf("after a right passphrase the count did not start again: %+v", r)
+		}
+	}
+	// Unlock is slowed down the same way, and an empty passphrase on bind is
+	// a mistake and not a guess.
+	do(t, sock, &ipc.Request{Op: ipc.OpLock})
+	if r := do(t, sock, &ipc.Request{Op: ipc.OpUnlock, Passphrase: []byte("a-wrong-guess-to-unlock")}); r.Code != ipc.CodeWrongPass {
+		t.Fatalf("third wrong try, with unlock: %+v", r)
+	}
+	if r := do(t, sock, &ipc.Request{Op: ipc.OpUnlock, Passphrase: []byte(testPass)}); r.OK || r.Code != ipc.CodeTooManyTries {
+		t.Fatalf("unlock inside the wait: %+v", r)
+	}
+	clock = clock.Add(time.Second)
+	if r := do(t, sock, &ipc.Request{Op: ipc.OpUnlock, Passphrase: []byte(testPass)}); !r.OK {
+		t.Fatalf("unlock after the wait: %+v", r)
+	}
+	for i := 0; i < 5; i++ {
+		if r := do(t, sock, &ipc.Request{Op: ipc.OpBind, Name: "KEY"}); r.Code != ipc.CodeWrongPass {
+			t.Fatalf("bind without a passphrase: %+v", r)
+		}
+	}
+	if srv.pass.fails != 0 {
+		t.Errorf("an empty passphrase was counted as a guess: %d", srv.pass.fails)
 	}
 }
