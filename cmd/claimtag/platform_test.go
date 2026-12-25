@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"claimtag/internal/paths"
 )
 
 func TestNativeMessagingDirPerSystem(t *testing.T) {
@@ -84,5 +86,36 @@ func TestLaunchdPlistIsWellFormed(t *testing.T) {
 func TestWindowsRunCommandQuotesThePath(t *testing.T) {
 	if got := windowsRunCommand(`C:\Program Files\claimtag\claimtagd.exe`); got != `"C:\Program Files\claimtag\claimtagd.exe" --background` {
 		t.Error(got)
+	}
+}
+
+// claimtag's own folders are on the protected list, unless one of them is so
+// wide that it holds the home folder or the project.
+func TestOwnDirs(t *testing.T) {
+	home := filepath.Join(string(filepath.Separator), "home", "u")
+	project := filepath.Join(home, "work", "app")
+	p := paths.Paths{
+		Vault:     filepath.Join(home, ".local", "share", "claimtag", "vault.json"),
+		Audit:     filepath.Join(home, ".local", "state", "claimtag", "audit.jsonl"),
+		Protected: filepath.Join(home, ".config", "claimtag", "protected-paths"),
+		Socket:    filepath.Join(string(filepath.Separator), "run", "user", "1000", "claimtag", "claimtagd.sock"),
+	}
+	got := ownDirs(p, home, project)
+	if len(got) != 4 || got[0] != filepath.Dir(p.Vault) || got[3] != filepath.Dir(p.Socket) {
+		t.Errorf("own folders: %q", got)
+	}
+	// Everything in one folder, as with CLAIMTAG_HOME: listed once.
+	one := filepath.Join(home, "vault-home")
+	p = paths.Paths{Vault: filepath.Join(one, "vault.json"), Audit: filepath.Join(one, "audit.jsonl"), Protected: filepath.Join(one, "protected-paths"), Socket: filepath.Join(one, "claimtagd.sock")}
+	if got := ownDirs(p, home, project); len(got) != 1 || got[0] != one {
+		t.Errorf("one folder: %q", got)
+	}
+	// CLAIMTAG_HOME set to the home folder, to a folder above it, or to one
+	// that holds the project: none of these may end up protected.
+	for _, wide := range []string{home, filepath.Dir(home), filepath.Join(home, "work")} {
+		p = paths.Paths{Vault: filepath.Join(wide, "vault.json"), Audit: filepath.Join(wide, "audit.jsonl"), Protected: filepath.Join(wide, "protected-paths"), Socket: filepath.Join(wide, "claimtagd.sock")}
+		if got := ownDirs(p, home, project); len(got) != 0 {
+			t.Errorf("a folder as wide as %s was protected: %q", wide, got)
+		}
 	}
 }

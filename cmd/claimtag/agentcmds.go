@@ -13,6 +13,7 @@ import (
 	"claimtag/internal/audit"
 	"claimtag/internal/daemon"
 	"claimtag/internal/hook"
+	"claimtag/internal/identity"
 	"claimtag/internal/ipc"
 	"claimtag/internal/mcp"
 	"claimtag/internal/paths"
@@ -106,7 +107,34 @@ func (c *vaultClient) Status() (mcp.Status, error) {
 
 func policy() hook.Policy {
 	home, _ := os.UserHomeDir()
-	return hook.NewPolicy(home, hook.ReadRegistered(paths.Resolve().Protected))
+	cwd, _ := os.Getwd()
+	registered := hook.ReadRegistered(paths.Resolve().Protected)
+	return hook.NewPolicy(home, append(registered, ownDirs(paths.Resolve(), home, cwd)...))
+}
+
+// ownDirs are claimtag's own folders: the vault, the log, the list of
+// protected paths and the socket. An AI tool has no business in them, and one
+// that could write there could take its own guard away.
+//
+// A folder that holds the home folder or the folder the tool works in is
+// left out: protecting it would stop every tool call. That happens only when
+// CLAIMTAG_HOME points at such a place.
+func ownDirs(p paths.Paths, home, cwd string) []string {
+	holds := func(dir, inner string) bool {
+		rel, err := filepath.Rel(dir, inner)
+		return inner != "" && err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, f := range []string{p.Vault, p.Audit, p.Protected, p.Socket} {
+		dir := filepath.Dir(f)
+		if f == "" || seen[dir] || holds(dir, home) || holds(dir, cwd) {
+			continue
+		}
+		seen[dir] = true
+		out = append(out, dir)
+	}
+	return out
 }
 
 // cmdHook never fails: whatever happens, the AI tool must keep working.
@@ -177,6 +205,11 @@ func cmdProtect(args []string) error {
 func cmdUnprotect(args []string) error {
 	if len(args) == 0 {
 		return errors.New("usage: claimtag unprotect PATH...")
+	}
+	// The list is the guard on the AI tools, so they do not get to shorten
+	// it. Best effort: see identity.AITool.
+	if tool := identity.AITool(identity.Self()); tool != "" {
+		return fmt.Errorf("this command was started by %s, and taking a path off the protected list is for you alone. Run it yourself, in a terminal that no AI tool controls", tool)
 	}
 	file := paths.Resolve().Protected
 	drop := map[string]bool{}
