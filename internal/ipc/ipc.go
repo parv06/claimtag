@@ -83,6 +83,7 @@ type Status struct {
 	Locked       bool   `json:"locked"`
 	Secrets      int    `json:"secrets"`
 	Broker       string `json:"broker,omitempty"`
+	PGBroker     string `json:"pg_broker,omitempty"`
 	LockFailures int64  `json:"memory_lock_failures"`
 	Dumpable     bool   `json:"dumpable"`
 }

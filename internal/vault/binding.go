@@ -16,6 +16,39 @@ var (
 	schemeRE = regexp.MustCompile(`^[A-Za-z0-9-]{0,32}$`)
 )
 
+// SchemePostgres marks a binding to a PostgreSQL server instead of an HTTP API.
+const SchemePostgres = "postgres"
+
+var pgNameRE = regexp.MustCompile(`^[A-Za-z0-9_.$-]{0,63}$`)
+
+// validatePostgres checks a binding to a database server.
+func (b *Binding) validatePostgres(name string) error {
+	if len(b.Methods) != 0 || b.PathPrefix != "" || b.Header != "" || b.HeaderScheme != "" {
+		return errors.New("a postgres binding has no methods, path or header")
+	}
+	if !pgNameRE.MatchString(b.Database) || !pgNameRE.MatchString(b.User) {
+		return errors.New("a database or user name may contain only letters, digits, '_', '.', '$' and '-'")
+	}
+	if _, _, err := net.SplitHostPort(b.Host); err != nil {
+		b.Host += ":5432"
+	}
+	ip := net.ParseIP(name)
+	loopback := name == "localhost" || (ip != nil && ip.IsLoopback())
+	switch b.TLS {
+	case "", "verify":
+		b.TLS = "verify"
+	case "off":
+		// Without TLS the password exchange could be read or changed on the
+		// way, so this is only for a server on this machine.
+		if !loopback {
+			return errors.New("--tls off is allowed only for a loopback address")
+		}
+	default:
+		return errors.New("--tls is 'verify' or 'off'")
+	}
+	return nil
+}
+
 var knownMethods = map[string]bool{"GET": true, "HEAD": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true, "OPTIONS": true}
 
 // headers the broker sets itself, or that would change where a request goes.
@@ -36,6 +69,12 @@ func (b *Binding) Validate() error {
 	name := b.Host
 	if h, _, err := net.SplitHostPort(b.Host); err == nil {
 		name = h
+	}
+	if b.Scheme == SchemePostgres {
+		return b.validatePostgres(name)
+	}
+	if b.Database != "" || b.User != "" || b.TLS != "" {
+		return errors.New("--database, --user and --tls belong to the scheme postgres")
 	}
 	switch b.Scheme {
 	case "https":

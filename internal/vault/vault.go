@@ -65,6 +65,12 @@ type Binding struct {
 	Header       string   `json:"header"`
 	HeaderScheme string   `json:"header_scheme,omitempty"`
 	AllowPrivate bool     `json:"allow_private,omitempty"`
+	// For the scheme "postgres" only. Database and User, when set, are the
+	// only ones a connection may ask for. TLS is "verify" (the default) or
+	// "off", and "off" is accepted only for a loopback address.
+	Database string `json:"database,omitempty"`
+	User     string `json:"user,omitempty"`
+	TLS      string `json:"tls,omitempty"`
 }
 
 func (b *Binding) canonical() []byte {
@@ -75,8 +81,14 @@ func (b *Binding) canonical() []byte {
 	if b.AllowPrivate {
 		private = "1"
 	}
-	return fields([]byte(b.Alias), []byte(b.Scheme), []byte(b.Host), []byte(strings.Join(b.Methods, ",")),
+	out := fields([]byte(b.Alias), []byte(b.Scheme), []byte(b.Host), []byte(strings.Join(b.Methods, ",")),
 		[]byte(b.PathPrefix), []byte(b.Header), []byte(b.HeaderScheme), []byte(private))
+	if b.Scheme == SchemePostgres {
+		// Added after the first format; left out for other schemes so that
+		// vault files written before it still verify.
+		out = append(out, fields([]byte(b.Database), []byte(b.User), []byte(b.TLS))...)
+	}
+	return out
 }
 
 // Meta is everything about a secret except its value. None of it is secret.

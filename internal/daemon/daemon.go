@@ -58,6 +58,7 @@ type Server struct {
 	extra   []Extension
 	wg      sync.WaitGroup
 	brokerA string
+	pgA     string
 }
 
 // Extension is a part of the service that needs to know when the vault locks
@@ -170,6 +171,13 @@ func (s *Server) SetBrokerAddr(addr string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.brokerA = addr
+}
+
+// SetPGBrokerAddr records the PostgreSQL broker's address for status.
+func (s *Server) SetPGBrokerAddr(addr string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pgA = addr
 }
 
 // Vault returns the vault, or nil when none exists yet.
@@ -353,7 +361,7 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 
 	switch req.Op {
 	case ipc.OpStatus:
-		st := &ipc.Status{Version: Version, Initialized: s.v != nil, Locked: true, Broker: s.brokerA,
+		st := &ipc.Status{Version: Version, Initialized: s.v != nil, Locked: true, Broker: s.brokerA, PGBroker: s.pgA,
 			LockFailures: secmem.LockFailures(), Dumpable: dumpable()}
 		if s.v != nil {
 			st.Locked, st.Secrets = s.v.Locked(), s.v.Count()
