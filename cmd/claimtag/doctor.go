@@ -407,6 +407,20 @@ func (d *doctor) browser() {
 	}
 }
 
+// clipboard says whether copies are guarded. Only the unit file is looked
+// at: the display is not connected to and nothing on it is read.
+func (d *doctor) clipboard() {
+	if runtime.GOOS != "linux" || os.Getenv("DISPLAY") == "" {
+		return // no guard for this system yet, or no desktop to guard
+	}
+	d.section = "Clipboard"
+	if _, err := os.Stat(clipboardUnitPath(d.home)); err == nil {
+		d.add("ok", "the clipboard guard starts when you sign in: a copied secret is swapped for its mask", "")
+		return
+	}
+	d.add("info", "the clipboard is not guarded: a secret you copy stays on it for any program to paste", "Run 'claimtag clipboard install' (or 'claimtag clipboard watch' for this session only).")
+}
+
 func (d *doctor) system() {
 	if runtime.GOOS != "linux" {
 		return
@@ -450,6 +464,7 @@ func cmdDoctor(args []string) error {
 	d.agents()
 	d.projectChecks()
 	d.browser()
+	d.clipboard()
 	d.system()
 
 	count := map[string]int{}

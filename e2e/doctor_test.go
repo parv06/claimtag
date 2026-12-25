@@ -77,6 +77,22 @@ func TestDoctor(t *testing.T) {
 	if r.find("no AI tool was found") != "info" || r.find("no browser is connected") != "info" {
 		t.Errorf("AI tools or browsers:\n%s", res.stdout)
 	}
+	// The clipboard is spoken of only where there is a desktop, and the
+	// guard counts as set up once its unit is there.
+	if r.find("clipboard") != "" {
+		t.Errorf("the clipboard was reported with no display set:\n%s", res.stdout)
+	}
+	w.extraEnv = []string{"DISPLAY=:77"} // never connected to
+	if r, res = w.doctor(t, proj); r.find("the clipboard is not guarded") != "info" {
+		t.Errorf("a desktop without the guard:\n%s", res.stdout)
+	}
+	unit := filepath.Join(w.home, ".config", "systemd", "user", "claimtag-clipboard.service")
+	os.MkdirAll(filepath.Dir(unit), 0o700)
+	os.WriteFile(unit, []byte("[Unit]\n"), 0o600)
+	if r, res = w.doctor(t, proj); r.find("the clipboard guard starts when you sign in") != "ok" {
+		t.Errorf("a desktop with the guard's unit:\n%s", res.stdout)
+	}
+	w.extraEnv = nil
 	// The same for people: sections, a fix under what needs one, a count.
 	text := w.ok("", "", "doctor", "--project", proj).stdout
 	if !strings.Contains(text, "\nThe vault service\n") || !strings.Contains(text, "  ok    answers on") || !strings.Contains(text, "0 failure(s)") {
