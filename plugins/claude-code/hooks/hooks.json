@@ -1,17 +1,17 @@
 {
-  "description": "claimtag: protected paths, prompt check, output masking, session note. Needs the claimtag command on PATH.",
+  "description": "claimtag: protected paths, prompt check, output masking, session note. Needs the claimtag command on PATH and Claude Code 2.1.295 or newer. If the claimtag command is missing or fails, tool calls and prompts are stopped (onFailure: block).",
   "hooks": {
     "SessionStart": [
-      { "hooks": [ { "type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code"], "timeout": 10 } ] }
+      { "hooks": [ {"type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code"], "timeout": 10} ] }
     ],
     "UserPromptSubmit": [
-      { "hooks": [ { "type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code"], "timeout": 10 } ] }
+      { "hooks": [ {"type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code"], "timeout": 10, "onFailure": "block"} ] }
     ],
     "PreToolUse": [
-      { "matcher": "*", "hooks": [ { "type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code"], "timeout": 10 } ] }
+      { "matcher": "*", "hooks": [ {"type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code"], "timeout": 10, "onFailure": "block"} ] }
     ],
     "PostToolUse": [
-      { "matcher": "*", "hooks": [ { "type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code"], "timeout": 20 } ] }
+      { "matcher": "*", "hooks": [ {"type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code"], "timeout": 20, "onFailure": "block"} ] }
     ]
   }
 }
