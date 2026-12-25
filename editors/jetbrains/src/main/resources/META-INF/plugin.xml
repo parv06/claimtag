@@ -1,0 +1,35 @@
+<idea-plugin>
+    <id>io.claimtag.jetbrains</id>
+    <name>Claimtag</name>
+    <vendor>claimtag</vendor>
+    <description><![CDATA[
+        Works with the claimtag vault on the same machine.
+        <ul>
+            <li>Hover over a mask to see which secret it stands for and where the vault may send the original.</li>
+            <li>A warning appears where a secret the vault knows is written in clear, with the quick fix "Replace with mask".</li>
+            <li>The status bar shows whether the vault is unlocked, locked or not running.</li>
+            <li>Tools | Claimtag: Write Ignore Files runs "claimtag ignore sync" for the project.</li>
+        </ul>
+        The plugin stores no secret and never asks the vault for one. To check an open file it sends the
+        file's text to the vault service on this machine, over its local socket. Nothing goes anywhere else.
+    ]]></description>
+
+    <!-- The platform module only: the plugin loads in every IDE built on the IntelliJ Platform. -->
+    <depends>com.intellij.modules.platform</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <!-- language="" means every language, plain text included. -->
+        <externalAnnotator language="" implementationClass="io.claimtag.jetbrains.OriginalAnnotator"/>
+        <platform.backend.documentation.targetProvider implementation="io.claimtag.jetbrains.MaskDocumentationProvider"/>
+        <statusBarWidgetFactory id="io.claimtag.status" implementation="io.claimtag.jetbrains.VaultStatusWidgetFactory"/>
+        <notificationGroup id="Claimtag" displayType="BALLOON"/>
+    </extensions>
+
+    <actions>
+        <action id="io.claimtag.IgnoreSync" class="io.claimtag.jetbrains.IgnoreSyncAction"
+                text="Claimtag: Write Ignore Files"
+                description="Write the ignore files AI tools read, after showing the change">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+        </action>
+    </actions>
+</idea-plugin>
