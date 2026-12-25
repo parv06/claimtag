@@ -21,7 +21,7 @@ _bin = Path(os.environ.get("CLAIMTAG_BIN", Path(__file__).resolve().parents[2] /
 
 def version():
     try:
-        return subprocess.run([str(_bin / "claimtag"), "version"], capture_output=True, text=True).stdout.split()[-1]
+        return subprocess.run([str(_bin / "claimtag"), "version"], capture_output=True, text=True).stdout.splitlines()[0].split()[-1]
     except (OSError, IndexError):
         return "unknown"
 

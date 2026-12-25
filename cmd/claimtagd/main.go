@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"claimtag/internal/buildinfo"
 	"claimtag/internal/daemon"
 	"claimtag/internal/paths"
 	"claimtag/internal/tpm"
@@ -45,6 +46,9 @@ func main() {
 	fs.Parse(os.Args[1:])
 	if *version {
 		fmt.Println("claimtagd", daemon.Version)
+		if commit := buildinfo.Commit(); commit != "" {
+			fmt.Println(commit)
+		}
 		return
 	}
 	var ownerUID *int

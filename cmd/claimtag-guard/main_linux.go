@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"claimtag/internal/audit"
+	"claimtag/internal/buildinfo"
 	"claimtag/internal/guard"
 )
 
@@ -58,6 +59,9 @@ func main() {
 		err = showLog(os.Args[2:])
 	case "version", "--version":
 		fmt.Println("claimtag-guard", version)
+		if commit := buildinfo.Commit(); commit != "" {
+			fmt.Println(commit)
+		}
 	case "help", "--help", "-h":
 		fmt.Print(usage)
 	default:

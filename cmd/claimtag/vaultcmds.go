@@ -15,6 +15,7 @@ import (
 	"golang.org/x/term"
 
 	"claimtag/internal/audit"
+	"claimtag/internal/buildinfo"
 	"claimtag/internal/daemon"
 	"claimtag/internal/ipc"
 	"claimtag/internal/match"
@@ -37,7 +38,13 @@ func init() {
 	register("reveal", "reveal NAME", "print an original, after the passphrase is entered again", cmdReveal)
 	register("log", "log [-n N] [--json]", "show the audit log", cmdLog)
 	register("status", "status [--json]", "show the state of the vault service", cmdStatus)
-	register("version", "version", "print the version", func([]string) error { fmt.Println("claimtag", daemon.Version); return nil })
+	register("version", "version", "print the version, and the commit this program was built from", func([]string) error {
+		fmt.Println("claimtag", daemon.Version)
+		if commit := buildinfo.Commit(); commit != "" {
+			fmt.Println(commit)
+		}
+		return nil
+	})
 }
 
 func cmdInit(args []string) error {
