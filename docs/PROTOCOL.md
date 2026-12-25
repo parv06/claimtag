@@ -29,11 +29,11 @@ For every connection the service asks the kernel for the peer's credentials (`SO
 | `lock` | | a vault | |
 | `add` | `name`, `value`, `shape` | unlocked | `secret` |
 | `list` | | a vault | `secrets` |
-| `remove` | `name` | unlocked | `secret` |
-| `bind` | `name`, `binding` (absent clears it) | unlocked | `secret` |
+| `remove` | `name` | unlocked; not from a program an AI tool started | `secret` |
+| `bind` | `name`, `binding` (absent clears it), `passphrase` | unlocked, and the passphrase again; not from a program an AI tool started | `secret` |
 | `mask-text` | `text`, `shape` | unlocked | `text`, `hits` |
 | `lookup-mask` | `mask` | a vault | `secret` |
-| `reveal` | `name`, `passphrase` | unlocked, and the passphrase again | `value` |
+| `reveal` | `name`, `passphrase` | unlocked, and the passphrase again; not from a program an AI tool started | `value` |
 | `log` | `limit` | a vault | `entries` |
 | `note` | `note` (`op`, `result`, `reason`) | | |
 
@@ -53,8 +53,9 @@ Optional on every request:
 | `locked` | The vault is locked |
 | `not-initialized` | No vault exists yet |
 | `wrong-passphrase` | The passphrase did not open the vault |
+| `too-many-tries` | Wrong passphrases came just before, and the service is not looking at another one yet. The message says how many seconds to wait |
 | `not-found` | No such secret or mask |
-| `refused` | The caller is not allowed |
+| `refused` | The caller is not allowed: another user, or a program that an AI tool started asking for `reveal`, `bind` or `remove` |
 | `bad-request` | The request is malformed, or breaks a rule such as a duplicate name |
 | `error` | Something failed inside the service |
 

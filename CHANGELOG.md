@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 First public version of the source. No release has been tagged and no package has been published yet.
 
+### Security
+
+- **`claimtag bind` needs the passphrase.** Until this change, any program running as you could give a secret a new destination while the vault was unlocked and then have the broker send the original there; an AI tool could have done it with two commands. `bind`, and `bind --clear`, now ask for the passphrase again, and a script passes it with `--passphrase-fd`. Leak route R18 in the bench plays the attack: it leaks against the commit before this change and not after it. If you bound a secret with an earlier build, look through `claimtag list` for a destination you do not know.
+- `reveal`, `bind` and `remove` are refused to a program that a known AI tool started, and `claimtag unprotect` refuses to run under one. This is a second line behind the passphrase; `claimtagd --agent-callers allow` switches it off.
+- Wrong passphrases sent to the vault are slowed down: three are free, then each further try waits, up to 30 seconds.
+- The Claude Code plugin's hooks fail closed: when the `claimtag` command is missing, crashes or runs out of time, the prompt or the tool call is stopped (`"onFailure": "block"`, Claude Code 2.1.295 or newer). `docs/INTEGRATIONS.md` has a table of what every other tool does.
+- A prompt that names a protected path with `@` is stopped. Several tools put such a file into the conversation with no tool call for a hook to see.
+- claimtag's own folders (the vault, the log, the list of protected paths, the socket) are protected paths for AI tools.
+
 ### Added
 
 - `claimtagd`, the vault service: Argon2id and AES-256-GCM, locked memory, caller check over a Unix socket, audit log.

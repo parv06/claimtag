@@ -16,7 +16,7 @@ In the same breath: **this is not a defence against malware**, and not against a
 | An AI coding tool that was tricked by text it read (prompt injection) into looking for keys | Yes, for the ordinary routes | It finds masks. Routes that need deliberate effort are listed below as open. |
 | The owner, pasting or typing a key into an AI chat site | Yes | The browser extension swaps it for the mask. |
 | A web page that calls the broker's local port | Yes | Requests with an `Origin` header or a foreign `Host` header are refused, and every request needs a valid mask. |
-| Another program running as the same user that sets out to defeat claimtag | Partly | The vault identifies it from the kernel and logs it. In the development setup the vault runs as the same user and is not a wall. The packaged install (M9) runs it as its own system user. |
+| Another program running as the same user that sets out to defeat claimtag | Partly | The vault identifies it from the kernel and logs it. It cannot approve a destination or see an original without the passphrase. In the development setup the vault runs as the same user and is not a wall. The packaged install (M9) runs it as its own system user. |
 | Malware with admin rights | **No** | See "What is not stopped". |
 | Someone who steals the vault file or a backup of it | Yes | The file is encrypted under a key derived from a passphrase with Argon2id. Its strength is the passphrase's strength: version 1 has no hardware-bound key. |
 
@@ -61,14 +61,17 @@ A program with root can read the vault's memory while it is unlocked, replace th
 
 | Route | What is stopped | The known way around |
 | --- | --- | --- |
-| Secrets outside the project (`~/.aws`, `~/.ssh`, `~/.config/gcloud`) | The agent hook denies reads of protected paths. | For shell commands the check is best effort: a path can be built at run time, and a file mentioned with `@` in Claude Code skips the hook. |
-| Who started a program | The caller is certain (kernel peer credentials and a process handle). | The starter is best effort. A detached process, or one started through systemd, cron or an open terminal, loses its link to the AI tool. Access therefore depends on the secret's destination, never on the starter. |
+| Secrets outside the project (`~/.aws`, `~/.ssh`, `~/.config/gcloud`) | The agent hook denies reads of protected paths, and stops a prompt that names one with `@`. claimtag's own folders are on the list. | For shell commands the check is best effort: a path can be built at run time. In Claude Code a file can also enter the conversation as editor context or a pasted path, which no hook sees; the `Read` deny rules that `claimtag agents install claude-code` proposes cover those. |
+| A program that runs as you approves its own destination (bench route R18) | `bind` needs the passphrase again. `reveal`, `bind` and `remove` are refused to a program that a known AI tool started. | The passphrase is the gate; the refusal is a second line that a detached process gets past. A program that can watch you type, or that talks you into typing the passphrase for it, gets through. `remove` has no passphrase: a detached program can delete a secret from an unlocked vault. It cannot read it, and the log shows the removal. |
+| The guard itself is switched off | In Claude Code the hooks stop the prompt or the tool call when the `claimtag` command is missing, crashes or runs out of time. `unprotect` is refused to a program an AI tool started. | The other tools carry on when a hook fails; `INTEGRATIONS.md` has the table. A program of yours can edit the list of protected paths or the tool's own settings file directly, and can lock the vault, which switches the masking of output off. |
+| Who started a program | The caller is certain (kernel peer credentials and a process handle). | The starter is best effort. A detached process, or one started through systemd, cron or an open terminal, loses its link to the AI tool. Access therefore depends on the secret's destination and on the passphrase, never on the starter alone. |
 | Which code runs inside a caller | The program file is certain. | Every Python or Node script shows the interpreter as its program file, and code can be injected into an unchanged program with `LD_PRELOAD`. |
 | An app that must hold the key itself | Not offered in version 1. `reveal` needs the passphrase and is logged. | Once an original is handed out, the same user can read it from that program's environment or memory. |
 | Secrets in tool output | Known secrets are replaced by masks where the AI tool lets a hook change output. | Tools that only allow a block, and the disguises of point 2. |
 | A secret typed or pasted into a website | Masked on the AI chat sites on the list, or on every site when the switch is on. | Sites not covered, images, PDFs and archives, other browsers, desktop apps. |
 | A same-user program against the vault (development setup) | The vault process is marked non-dumpable and locks its memory. | The same user can still replace the binary, edit the vault's settings or stop it. The packaged install narrows this with a separate system user and root-owned files. |
 | A stolen vault file | Encrypted; Argon2id slows guessing. | A weak passphrase. No hardware binding in version 1. |
+| Guessing the passphrase through the vault's socket | After three wrong tries the service makes every further try wait, up to 30 seconds each. | In the development setup the same program can read the vault file and guess offline, at the speed Argon2id allows. A program that keeps guessing also keeps you waiting; the log names it. |
 | Our own release or a dependency is compromised | Few dependencies, pinned versions, no network code beyond the broker. | Every vault is a single point of failure. No outside review has happened yet. |
 
 ## Not addressed at all in version 1
@@ -79,7 +82,7 @@ A program with root can read the vault's memory while it is unlocked, replace th
 - A secret that leaked before install: git history, old chats. It must be changed at its provider.
 - Servers, CI pipelines and containers.
 - On macOS and Windows: a separate system user for the vault, and on Windows any protection of the vault's memory from your other programs. See "Other systems" below.
-- Human error at the prompt: `reveal` is the only action that asks for the passphrase, but a tired person can still run it.
+- Human error at the prompt: `reveal` and `bind` ask for the passphrase and say what it is for (the secret, and for `bind` the host), but a tired person can still type it. A program cannot approve its own destination; it can ask you to.
 
 ## Assumptions
 

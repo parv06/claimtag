@@ -11,6 +11,8 @@ The HTTP broker runs inside `claimtagd`, on `127.0.0.1` at a port picked at star
         --header Authorization --header-scheme Bearer --methods GET,POST
     claimtag run -- python app.py
 
+`bind` asks for the passphrase again and names the secret and the host in its prompt. A binding is your approval of a destination; with only an unlocked vault to pass, any program that runs as you could approve a listener of its own (leak route R18 in the bench). The vault also refuses `bind` from a program that a known AI tool started, so type it in a terminal of your own. A script passes the passphrase with `--passphrase-fd N`.
+
 `run` gives the command two kinds of variables, both addresses and never a secret:
 
     CLAIMTAG_BROKER=http://127.0.0.1:PORT

@@ -64,7 +64,7 @@ The core logic, step by step:
 
 1. **Store.** `claimtag add NAME` asks for the value on a hidden prompt and gives it to the vault. The vault encrypts it with a key derived from your passphrase (Argon2id, AES-256-GCM; [docs/CRYPTO.md](docs/CRYPTO.md)) and keeps the unlocked key in memory that is locked out of swap.
 2. **Mask.** The vault makes a random mask for the secret. `claimtag mask-file .env` replaces the original in your files with that mask. Nothing in a mask is derived from the secret.
-3. **Bind.** `claimtag bind` says where a secret may go: one host, a path prefix, and the header it travels in. Anything else is refused.
+3. **Bind.** `claimtag bind` says where a secret may go: one host, a path prefix, and the header it travels in. Anything else is refused. It asks for your passphrase again, because a binding is your approval of a destination and no program should be able to give it for you.
 4. **Use without reveal.** Your app sends its request, with the mask, to the broker inside the vault. The broker checks who is calling, checks the binding, swaps the mask for the original and makes the HTTPS call itself. Your app never holds the original.
 5. **Guard the AI tool.** Hooks for each AI tool deny reads of protected folders (`~/.ssh`, `~/.aws` and those you add), stop a prompt that holds a known secret, and mask tool output where the tool allows it. The matcher finds a known secret in clear and through ordinary encodings (base64, hex, URL-encoding and others).
 6. **Check the caller.** Every request to the vault is checked against the operating system's own answer to "which user is at the other end of this connection". Nothing the caller says about itself is trusted.
@@ -146,7 +146,7 @@ Or one secret at a time:
     claimtag add STRIPE_KEY          # the value is asked for, hidden; never an argument
     claimtag mask-file .env          # your file now holds the mask
 
-Say where the original may go, and run your app through the broker:
+Say where the original may go, and run your app through the broker. `bind` asks for your passphrase, and has to be typed in a terminal of your own: the vault refuses it from a command that an AI tool runs.
 
     claimtag bind STRIPE_KEY --alias stripe --host api.stripe.com --path /v1/ --header Authorization --header-scheme Bearer
     claimtag run -- npm start        # the app finds the broker's address in CLAIMTAG_URL_STRIPE

@@ -10,11 +10,12 @@ Official pages were read on 25 December 2026. Where a page disagreed with the or
 | --- | --- |
 | Session start | Tells the model that claimtag has joined the session: what a mask is, that originals are not available, how to use the broker, and whether the vault is unlocked |
 | Prompt submitted | If the prompt holds a known original, the prompt is stopped and the answer names the mask to use |
-| Before a tool call | Refuses a file tool or shell command that names a protected path: `~/.aws`, `~/.ssh`, `~/.config/gcloud`, and paths added with `claimtag protect` |
+| Prompt submitted | If the prompt names a protected path with `@` (`@~/.ssh/id_ed25519`), the prompt is stopped: several tools put such a file into the conversation with no tool call for a hook to see |
+| Before a tool call | Refuses a file tool or shell command that names a protected path: `~/.aws`, `~/.ssh`, `~/.config/gcloud`, paths added with `claimtag protect`, and claimtag's own folders (the vault, the log, the list of protected paths, the socket) |
 | Before a tool call | Refuses a call whose input holds a known original (a file about to be written, a command about to run, a message about to be sent) |
 | After a tool call | Replaces known originals in the output with masks, where the tool lets a hook do that |
 
-If the vault is locked or not running, the protected paths are still refused, the session note says that masking is off, and nothing else is touched. A broken event gives no output and exit status 0: the hook never stops the AI tool from working.
+If the vault is locked or not running, the protected paths are still refused, the session note says that masking is off, and nothing else is touched. A broken event gives no output and exit status 0: the hook command never fails on purpose. What happens when the command cannot run at all is each tool's own decision; see "When the hook itself fails".
 
 Every refusal and every masked output is written to the audit log as `hook:<what>`, with the tool's name as a claim.
 
@@ -24,7 +25,24 @@ Every refusal and every masked output is written to the audit log as `hook:<what
 - **A hook runs as the user, beside the AI tool.** The tool, or a program it starts, can read a protected file without calling any tool the hook sees. The hook stops the ordinary route, not a determined one. See `THREAT-MODEL.md`.
 - **Only known secrets are masked**, in clear or in an ordinary encoding. See `PERFORMANCE.md`.
 - **A stopped prompt was still typed.** It can remain in the tool's own history files on disk.
-- **The `claimtag` command must be on PATH** for the hooks and the MCP server to start. If it is not, each tool treats the hook as failed and carries on.
+- **The `claimtag` command must be on PATH** for the hooks and the MCP server to start. What a tool does when it is not there is in the next section.
+- **A program the tool starts can ask the vault for things.** `reveal`, `bind` and `remove` are refused to it, and `claimtag unprotect` refuses to run under it. `bind` and `reveal` need the passphrase as well, which is the gate that holds when the program has cut its link to the tool.
+
+## When the hook itself fails
+
+A guard that disappears without a word is worse than none, so this is what each tool does when the `claimtag` command is missing, crashes or runs out of time. Read on each tool's own page on 26 December 2026; none of it was tried against a live tool.
+
+| Tool | Before a tool call | What claimtag sets | Time limit claimtag sets |
+| --- | --- | --- | --- |
+| Claude Code | Carries on, unless the hook says otherwise | `"onFailure": "block"` on the prompt, tool-call and output hooks: a failed hook stops the action. Needs Claude Code 2.1.295 or newer | 10 s; 20 s for output |
+| Codex | Carries on. No setting changes that | Nothing to set | 10 s; 20 s for output |
+| GitHub Copilot | Refuses the tool call when the hook cannot start or fails. Carries on when it runs out of time | Nothing to set | 10 s; 20 s for output |
+| Grok Build | Carries on. A per-hook `failClosed` setting exists | Not set: the hook prints nothing when it has no objection, and whether Grok Build counts no output as a failure was not tried | 10 s; 20 s for output |
+| Gemini CLI | Carries on. Exit status 2 is the only refusal | Nothing to set | 10 s; 20 s for output |
+| Windsurf | Carries on | Nothing to set | 10 s; 20 s for output |
+| Kiro | Refuses the tool call on any exit status other than 0 | Nothing to set | 10 s; 20 s for output |
+
+If the Claude Code plugin ever locks you out (every prompt answered with `blocking because onFailure is "block"`): put the `claimtag` command back on PATH, or run `claude plugin disable claimtag`. A vault that is locked or not running does not count as a failure: the hook then answers as described above and the tool works.
 
 ## Claude Code
 
@@ -53,9 +71,9 @@ Differences from the original design, and limits:
 - **Output can be replaced for every tool**, built-in and MCP, through `updatedToolOutput`. The design expected this for some tools only. The replacement must keep the tool's own structure, so the hook copies the structure and changes only strings. If Claude Code rejects a structure, it shows the model the original output: this fails open, and was not tested against a live session.
 - **A failed tool call cannot be masked.** A command that exits with an error fires `PostToolUseFailure`, which can only add context. Its output reaches the model unmasked.
 - **A prompt cannot be rewritten**, only stopped.
-- **A file named with `@` in a prompt fires no hook.** A `Read` deny rule covers it, which is why `claimtag agents install claude-code` proposes rules.
+- **A file named with `@` in a prompt fires no tool hook.** The prompt hook stops a prompt that names a protected path that way. A file can also arrive as editor context or as a pasted path, which no hook sees: a `Read` deny rule covers those, which is why `claimtag agents install claude-code` proposes rules. `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` (Claude Code 2.1.299 or newer) switches `@` files off altogether.
 - **A plugin cannot carry permission rules.** `agents install` shows `Read(...)` and `Edit(...)` deny rules for every protected path and writes them to a settings file only after a yes. Default file: `~/.claude/settings.json`.
-- **Hooks fail open** on a crash or a timeout (10 seconds; 20 for output). `"onFailure": "block"` exists and is not used, because a hook that cannot start would then stop every tool call.
+- **Hooks fail closed.** The prompt, tool-call and output hooks carry `"onFailure": "block"`: when the `claimtag` command is missing, crashes or runs out of time (10 seconds; 20 for output), Claude Code stops the prompt or the tool call and says why. Earlier versions of this plugin failed open. Needs Claude Code 2.1.295 or newer; what an older version does with the field was not tried. The session-start hook only adds a note and cannot stop anything.
 - **Not verified:** the plugin was validated but not loaded into a live Claude Code session during the build.
 
 ## Codex

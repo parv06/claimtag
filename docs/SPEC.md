@@ -97,13 +97,22 @@ In the daemon: the process is marked non-dumpable, core dumps are disabled and k
 | `unlock` / `lock` | Result | Passphrase for `unlock` |
 | `add` | `id`, mask | Unlocked |
 | `list` | Names, masks, bindings | Nothing secret; works while locked from the clear fields |
-| `remove`, `bind` | Result | Unlocked |
+| `remove` | Result | Unlocked. Owner only (below) |
+| `bind` | Result | Unlocked, and the passphrase again, in the same request. Owner only. Always logged |
 | `mask-text` | The text with known originals replaced by masks, and the count | Unlocked |
 | `lookup-mask` | Name and binding for a mask | Nothing secret |
-| `reveal` | The original | The passphrase again, in the same request. Always logged |
+| `reveal` | The original | The passphrase again, in the same request. Owner only. Always logged |
 | `log` | Audit entries | Nothing secret |
 
+**Why `bind` asks for the passphrase.** A binding is the owner's approval of a destination, and the broker sends the original wherever a binding says. Every program that runs as the owner can reach an unlocked vault. If an unlocked vault were enough to bind, such a program could approve a listener of its own and have the original sent there. The passphrase is the one thing the owner has and those programs do not. Leak route R18 in the bench plays this attack.
+
+**Owner only.** `reveal`, `bind` and `remove` are also refused, whatever else the request carries, when the calling program or one of its parents is a known AI tool (`internal/identity/agent.go` holds the list of names and paths). The refusal names the tool and is logged. This is a second line and not the gate: a program that the tool starts detached, or through systemd or cron, has lost its parents, which is why `bind` and `reveal` need the passphrase as well. `claimtagd --agent-callers allow` switches the refusal off, for a machine where every terminal belongs to an AI tool; the passphrase is asked for either way.
+
+**Guessing is slowed down.** Three wrong passphrases in a row are answered as wrong. After that the service does not look at a passphrase, right or wrong, until a wait is over: one second, then twice as long after each further wrong one, up to 30 seconds. The right passphrase ends the count. It applies to `unlock`, `reveal` and `bind` together, is kept in memory only, and matters most for the packaged install, where a program of the owner cannot read the vault file and so can only guess through the socket.
+
 Known weakness, stated on purpose: `mask-text` tells a caller whether a string is a known secret. That confirms a guess but does not produce a secret.
+
+Known weakness, stated on purpose: `lock` needs nothing, and a locked vault cannot recognise a secret in text, so any program of the owner can switch the masking of tool output off. Nothing leaves a locked vault; what the lock removes is the second line, for originals that still exist somewhere in clear.
 
 ## 7. Command line
 
