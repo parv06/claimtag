@@ -1,18 +1,27 @@
 package broker
 
 import (
+	"bufio"
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"reflect"
+	"regexp"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"claimtag/internal/audit"
@@ -29,8 +38,10 @@ import (
 // (over TLS with normal certificate checks), logs in there with the original,
 // and then passes bytes both ways. The app never holds the password.
 //
-// What it does not do: it does not examine queries or results once the login
-// is done, and it does not pass on a request to cancel a query.
+// After the login the broker passes messages on as they are, with one
+// exception: a statement that sets a role's password in so many words is not
+// passed on, because it would hand the app a password that works. That check
+// is a guard against accidents and not a boundary; see docs/BROKER.md.
 
 // PGConfig says where the PostgreSQL broker listens.
 type PGConfig struct {
@@ -45,6 +56,12 @@ type PGBroker struct {
 	tcp   *net.TCPAddr
 	uid   int
 	roots *x509.CertPool
+	// local is the certificate the broker shows to apps that insist on an
+	// encrypted connection. It is made at start, signed by nobody, and
+	// protects nothing that needs protecting: the hop is inside this machine
+	// and carries a mask. It exists so that a connection string that says
+	// sslmode=require keeps working.
+	local *tls.Config
 	mu    sync.Mutex
 	conns map[net.Conn]pgSession
 }
@@ -53,6 +70,9 @@ type PGBroker struct {
 type pgSession struct {
 	secretID string
 	binding  vault.Binding
+	// cancelKey is what the server gave this connection for cancelling a
+	// query: its process id and a key, as sent in BackendKeyData.
+	cancelKey string
 }
 
 const (
@@ -62,6 +82,8 @@ const (
 	pgCancelRequest = 80877102
 	pgMaxStartup    = 10000
 	pgMaxAuthMsg    = 64 << 10
+	pgMaxCancelKey  = 4 + 256  // process id, then a key of up to 256 bytes (protocol 3.2)
+	pgScanLimit     = 64 << 10 // how much of a statement is looked at
 )
 
 // StartPG opens the listener and serves in the background.
@@ -77,12 +99,44 @@ func StartPG(srv *daemon.Server, cfg PGConfig) (*PGBroker, error) {
 	if err != nil {
 		return nil, err
 	}
+	local, err := localCertificate()
+	if err != nil {
+		ln.Close()
+		return nil, fmt.Errorf("postgres broker certificate: %w", err)
+	}
 	b := &PGBroker{srv: srv, ln: ln, tcp: ln.Addr().(*net.TCPAddr), uid: srv.OwnerUID(), roots: cfg.RootCAs,
-		conns: map[net.Conn]pgSession{}}
+		local: local, conns: map[net.Conn]pgSession{}}
 	srv.SetPGBrokerAddr(ln.Addr().String())
 	srv.AddExtension(b)
 	go b.accept()
 	return b, nil
+}
+
+// localCertificate makes a throwaway certificate for 127.0.0.1 and localhost.
+func localCertificate() (*tls.Config, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 120))
+	if err != nil {
+		return nil, err
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: serial,
+		Subject:      pkix.Name{CommonName: "claimtag local broker"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().AddDate(2, 0, 0),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		DNSNames:     []string{"localhost"},
+		IPAddresses:  []net.IP{net.IPv4(127, 0, 0, 1)},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		return nil, err
+	}
+	return &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, MinVersion: tls.VersionTLS12}, nil
 }
 
 // Addr returns the address the broker listens on, as host:port.
@@ -137,19 +191,158 @@ func (b *PGBroker) track(c net.Conn, sess *pgSession) {
 	}
 }
 
-// busy keeps the vault from locking for idleness while a connection is in use.
-type busy struct {
-	w    io.Writer
-	b    *PGBroker
-	last time.Time
+func (b *PGBroker) setCancelKey(c net.Conn, key []byte) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if sess, ok := b.conns[c]; ok {
+		sess.cancelKey = string(key)
+		b.conns[c] = sess
+	}
 }
 
-func (t *busy) Write(p []byte) (int, error) {
-	if now := time.Now(); now.Sub(t.last) > 15*time.Second {
-		t.last = now
-		t.b.srv.Touch()
+// cancelQuery passes a request to cancel a running query on to the server of
+// the connection it names. The key in the request is the proof that the
+// caller owns that connection; a request with an unknown key goes nowhere.
+func (b *PGBroker) cancelQuery(key []byte, peer identity.Peer, found bool) {
+	if !found || peer.UID != b.uid || len(key) < 8 || len(key) > pgMaxCancelKey {
+		return
 	}
-	return t.w.Write(p)
+	var bd *vault.Binding
+	b.mu.Lock()
+	for _, sess := range b.conns {
+		if sess.cancelKey != "" && subtle.ConstantTimeCompare([]byte(sess.cancelKey), key) == 1 {
+			copied := sess.binding
+			bd = &copied
+			break
+		}
+	}
+	b.mu.Unlock()
+	if bd == nil {
+		return
+	}
+	upstream, ref := b.dial(bd)
+	if ref != nil {
+		return
+	}
+	defer upstream.Close()
+	upstream.SetDeadline(time.Now().Add(10 * time.Second))
+	msg := binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(nil, uint32(8+len(key))), pgCancelRequest)
+	if _, err := upstream.Write(append(msg, key...)); err == nil {
+		io.Copy(io.Discard, upstream) // the server answers by closing
+	}
+}
+
+// A statement that gives a role a password, as plain SQL: ALTER or CREATE,
+// then ROLE, USER or GROUP, then PASSWORD before the statement ends. Comments
+// between the words are allowed for. "USER MAPPING" is something else.
+var pgRolePassword = regexp.MustCompile(`(?is)\b(?:alter|create)\b(?:\s|/\*.*?\*/|--[^\n]*\n)+(?:role|user|group)\b(?:\s|/\*.*?\*/|--[^\n]*\n)+(\S+)[^;]*\bpassword\b`)
+
+func pgSetsRolePassword(statement []byte) bool {
+	for _, m := range pgRolePassword.FindAllSubmatch(statement, -1) {
+		if !strings.EqualFold(string(m[1]), "mapping") {
+			return true
+		}
+	}
+	return false
+}
+
+// clientToServer passes the app's messages on. It reports true when it
+// stopped because of a statement it would not pass on.
+func (b *PGBroker) clientToServer(client io.Reader, upstream io.Writer) bool {
+	r := bufio.NewReaderSize(client, 32<<10)
+	w := bufio.NewWriterSize(upstream, 32<<10)
+	var head [5]byte
+	var buf []byte
+	var last time.Time
+	for {
+		if _, err := io.ReadFull(r, head[:]); err != nil {
+			return false
+		}
+		n := binary.BigEndian.Uint32(head[1:])
+		if n < 4 {
+			return false
+		}
+		rest := int64(n - 4)
+		if now := time.Now(); now.Sub(last) > 15*time.Second {
+			// A connection in use keeps the vault from locking for idleness.
+			last = now
+			b.srv.Touch()
+		}
+		var first []byte
+		if head[0] == 'Q' || head[0] == 'P' { // a statement, simple or prepared
+			take := min(rest, pgScanLimit)
+			if int64(cap(buf)) < take {
+				buf = make([]byte, take)
+			}
+			first = buf[:take]
+			if _, err := io.ReadFull(r, first); err != nil {
+				return false
+			}
+			rest -= take
+			if pgSetsRolePassword(first) {
+				return true
+			}
+		}
+		if _, err := w.Write(head[:]); err != nil {
+			return false
+		}
+		if _, err := w.Write(first); err != nil {
+			return false
+		}
+		if rest > 0 {
+			if _, err := io.CopyN(w, r, rest); err != nil {
+				return false
+			}
+		}
+		// Messages that arrived together leave together.
+		if r.Buffered() == 0 {
+			if err := w.Flush(); err != nil {
+				return false
+			}
+		}
+	}
+}
+
+// serverToClient passes the server's messages on. Up to the first
+// ReadyForQuery it reads them one by one, to learn the key for cancelling a
+// query; after that it copies bytes.
+func (b *PGBroker) serverToClient(client net.Conn, upstream io.Reader) {
+	r := bufio.NewReaderSize(upstream, 32<<10)
+	w := bufio.NewWriterSize(client, 32<<10)
+	var head [5]byte
+	for {
+		if _, err := io.ReadFull(r, head[:]); err != nil {
+			w.Flush()
+			return
+		}
+		n := binary.BigEndian.Uint32(head[1:])
+		if n < 4 {
+			w.Flush()
+			return
+		}
+		rest := int64(n - 4)
+		w.Write(head[:])
+		if head[0] == 'K' && rest >= 8 && rest <= pgMaxCancelKey {
+			key := make([]byte, rest)
+			if _, err := io.ReadFull(r, key); err != nil {
+				return
+			}
+			b.setCancelKey(client, key)
+			w.Write(key)
+			continue
+		}
+		if _, err := io.CopyN(w, r, rest); err != nil {
+			w.Flush()
+			return
+		}
+		if head[0] == 'Z' {
+			break
+		}
+	}
+	if w.Flush() != nil {
+		return
+	}
+	io.Copy(client, r)
 }
 
 func (b *PGBroker) accept() {
@@ -162,8 +355,9 @@ func (b *PGBroker) accept() {
 	}
 }
 
-func (b *PGBroker) handle(client net.Conn) {
-	defer client.Close()
+func (b *PGBroker) handle(raw net.Conn) {
+	defer raw.Close()
+	client := raw
 	entry := audit.Entry{Op: "pg-broker", Received: audit.GotNothing}
 	peer := identity.Peer{UID: -1, GID: -1}
 	found := false
@@ -172,8 +366,8 @@ func (b *PGBroker) handle(client net.Conn) {
 	}
 	entry.Caller = &peer
 
-	client.SetDeadline(time.Now().Add(30 * time.Second))
-	upstream, sess, ref := b.login(client, &entry, peer, found)
+	raw.SetDeadline(time.Now().Add(30 * time.Second))
+	client, upstream, sess, ref := b.login(raw, &entry, peer, found)
 	if ref != nil {
 		if ref.silent {
 			return // a probe that asked for nothing; not worth a log line
@@ -202,12 +396,42 @@ func (b *PGBroker) handle(client net.Conn) {
 	if v := b.srv.Vault(); v == nil || v.Locked() {
 		return // locked between the login and here
 	}
-	done := make(chan struct{}, 2)
-	go func() { io.Copy(&busy{w: upstream, b: b}, client); upstream.Close(); done <- struct{}{} }()
-	go func() { io.Copy(client, upstream); client.Close(); done <- struct{}{} }()
-	<-done
+	// Two directions, each in its own goroutine. Whichever ends first closes
+	// both connections, so the other ends too.
+	var blocked atomic.Bool
+	serverDone := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if b.clientToServer(client, upstream) {
+			const reason = "a statement that sets a role's password is not passed on"
+			b.srv.Audit().Write(audit.Entry{Op: "pg-broker", Result: audit.Refused, Reason: reason, Received: audit.GotNothing,
+				Caller: entry.Caller, SecretIDs: entry.SecretIDs, Dest: entry.Dest})
+			// Stop the server's side first, and wait until nothing more of
+			// it is on its way to the app: the refusal must not land in the
+			// middle of another message.
+			blocked.Store(true)
+			upstream.Close()
+			client.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			<-serverDone
+			client.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			writePGError(client, reason+"; run it on a direct connection if you mean it")
+		}
+		upstream.Close()
+		client.Close()
+	}()
+	b.serverToClient(client, upstream)
+	close(serverDone)
+	upstream.Close()
+	if !blocked.Load() {
+		client.Close()
+	}
 	<-done
 }
+
+// errSecretChanged: the name now belongs to another secret than the one whose
+// binding was checked.
+var errSecretChanged = errors.New("the secret changed")
 
 type pgRefusal struct {
 	reason string
@@ -221,86 +445,104 @@ func pgFailed(reason string) *pgRefusal  { return &pgRefusal{reason: reason, fai
 
 // login runs both handshakes. On success the returned connection is logged in
 // and the client has been told so.
-func (b *PGBroker) login(client net.Conn, entry *audit.Entry, peer identity.Peer, found bool) (net.Conn, *pgSession, *pgRefusal) {
+//
+// The first result is the connection to talk to the app on: the one given,
+// or the encrypted one that replaced it.
+func (b *PGBroker) login(client net.Conn, entry *audit.Entry, peer identity.Peer, found bool) (net.Conn, net.Conn, *pgSession, *pgRefusal) {
 	// 1. The startup message, after an optional request for encryption.
 	var params map[string]string
 	var version uint32
+	encryptedLocal := false
 	for {
 		code, body, err := readPGStartup(client)
 		if err != nil {
-			return nil, nil, &pgRefusal{silent: true}
+			return client, nil, nil, &pgRefusal{silent: true}
+		}
+		if code == pgSSLRequest && !encryptedLocal {
+			// Nothing on this hop needs hiding: both ends are on this
+			// machine and the password is a mask. Encryption is offered
+			// because many connection strings demand it.
+			if _, err := client.Write([]byte{'S'}); err != nil {
+				return client, nil, nil, &pgRefusal{silent: true}
+			}
+			tc := tls.Server(client, b.local)
+			if err := tc.Handshake(); err != nil {
+				return client, nil, nil, &pgRefusal{silent: true}
+			}
+			client, encryptedLocal = tc, true
+			continue
 		}
 		if code == pgSSLRequest || code == pgGSSRequest {
-			// The app and the broker are on one machine; the mask is not a secret.
 			if _, err := client.Write([]byte{'N'}); err != nil {
-				return nil, nil, &pgRefusal{silent: true}
+				return client, nil, nil, &pgRefusal{silent: true}
 			}
 			continue
 		}
 		if code == pgCancelRequest {
-			return nil, nil, &pgRefusal{silent: true}
+			b.cancelQuery(body, peer, found)
+			return client, nil, nil, &pgRefusal{silent: true}
 		}
 		if code>>16 != 3 {
-			return nil, nil, pgRefused("only version 3 of the PostgreSQL protocol is supported")
+			return client, nil, nil, pgRefused("only version 3 of the PostgreSQL protocol is supported")
 		}
 		version = code
 		if params, err = parsePGParams(body); err != nil {
-			return nil, nil, pgRefused("the startup message is malformed")
+			return client, nil, nil, pgRefused("the startup message is malformed")
 		}
 		break
 	}
 	if !found {
-		return nil, nil, pgRefused("the caller could not be identified")
+		return client, nil, nil, pgRefused("the caller could not be identified")
 	}
 	if peer.UID != b.uid {
-		return nil, nil, pgRefused("this vault belongs to another user")
+		return client, nil, nil, pgRefused("this vault belongs to another user")
 	}
 	user, database := params["user"], params["database"]
 	if user == "" {
-		return nil, nil, pgRefused("the startup message names no user")
+		return client, nil, nil, pgRefused("the startup message names no user")
 	}
 	if database == "" {
 		database = user
 	}
 	if _, has := params["replication"]; has {
-		return nil, nil, pgRefused("replication connections are not passed on")
+		return client, nil, nil, pgRefused("replication connections are not passed on")
 	}
 
 	// 2. The password the app holds must be a mask of this vault.
 	if _, err := client.Write([]byte{'R', 0, 0, 0, 8, 0, 0, 0, 3}); err != nil { // AuthenticationCleartextPassword
-		return nil, nil, &pgRefusal{silent: true}
+		return client, nil, nil, &pgRefusal{silent: true}
 	}
 	typ, body, err := readPGMessage(client, pgMaxAuthMsg)
 	if err != nil || typ != 'p' {
-		return nil, nil, pgRefused("no password message followed the startup message")
+		return client, nil, nil, pgRefused("no password message followed the startup message")
 	}
 	token := string(bytes.TrimRight(body, "\x00"))
 
 	v := b.srv.Vault()
 	if v == nil || v.Locked() {
-		return nil, nil, pgRefused("the vault is locked")
+		return client, nil, nil, pgRefused("the vault is locked")
 	}
 	meta, known := v.ByMask(token)
 	if !known {
-		return nil, nil, pgRefused("the password is not a mask of this vault")
+		return client, nil, nil, pgRefused("the password is not a mask of this vault")
 	}
 	entry.SecretIDs = []string{meta.ID}
 	bd := meta.Binding
 	if bd == nil || bd.Scheme != vault.SchemePostgres {
-		return nil, nil, pgRefused("that secret is not bound to a PostgreSQL server")
+		return client, nil, nil, pgRefused("that secret is not bound to a PostgreSQL server")
 	}
 	entry.Dest = &audit.Dest{Alias: bd.Alias, Host: bd.Host, Method: "CONNECT", PathPrefix: "/" + database}
 	if bd.Database != "" && bd.Database != database {
-		return nil, nil, pgRefused("the binding allows only the database " + bd.Database)
+		return client, nil, nil, pgRefused("the binding allows only the database " + bd.Database)
 	}
 	if bd.User != "" && bd.User != user {
-		return nil, nil, pgRefused("the binding allows only the user " + bd.User)
+		return client, nil, nil, pgRefused("the binding allows only the user " + bd.User)
 	}
 
 	// 3. The bound server, and nowhere else.
 	upstream, ref := b.dial(bd)
 	if ref != nil {
-		return nil, nil, ref
+		return client, nil, nil, ref
 	}
 	ok := false
 	defer func() {
@@ -310,7 +552,7 @@ func (b *PGBroker) login(client net.Conn, entry *audit.Entry, peer identity.Peer
 	}()
 	upstream.SetDeadline(time.Now().Add(30 * time.Second))
 	if err := writePGStartup(upstream, version, params); err != nil {
-		return nil, nil, pgFailed("the server closed the connection")
+		return client, nil, nil, pgFailed("the server closed the connection")
 	}
 
 	// 4. Log in there with the original.
@@ -319,23 +561,23 @@ func (b *PGBroker) login(client net.Conn, entry *audit.Entry, peer identity.Peer
 	for {
 		typ, body, err := readPGMessage(upstream, pgMaxAuthMsg)
 		if err != nil {
-			return nil, nil, pgFailed("the server closed the connection during login")
+			return client, nil, nil, pgFailed("the server closed the connection during login")
 		}
 		switch typ {
 		case 'E':
 			// The server's own words (wrong password, no such database). They
 			// hold no secret, and the app's driver knows how to show them.
 			writePGMessage(client, 'E', body)
-			return nil, nil, &pgRefusal{reason: "the server refused the login: " + pgErrorText(body), failed: true, sent: true}
+			return client, nil, nil, &pgRefusal{reason: "the server refused the login: " + pgErrorText(body), failed: true, sent: true}
 		case 'N', 'v':
 			writePGMessage(client, typ, body) // a notice, or the protocol version to fall back to
 			continue
 		case 'R':
 		default:
-			return nil, nil, pgFailed("the server sent an unexpected message during login")
+			return client, nil, nil, pgFailed("the server sent an unexpected message during login")
 		}
 		if len(body) < 4 {
-			return nil, nil, pgFailed("the server sent a malformed login message")
+			return client, nil, nil, pgFailed("the server sent a malformed login message")
 		}
 		kind, rest := binary.BigEndian.Uint32(body), body[4:]
 		var answer []byte
@@ -343,69 +585,81 @@ func (b *PGBroker) login(client net.Conn, entry *audit.Entry, peer identity.Peer
 		switch kind {
 		case 0: // AuthenticationOk
 			if scram.nonce != "" && !scram.authorized {
-				return nil, nil, pgFailed("the server skipped the proof that it knows the password")
+				return client, nil, nil, pgFailed("the server skipped the proof that it knows the password")
 			}
 			if _, err := client.Write([]byte{'R', 0, 0, 0, 8, 0, 0, 0, 0}); err != nil {
-				return nil, nil, &pgRefusal{silent: true}
+				return client, nil, nil, &pgRefusal{silent: true}
 			}
 			ok = true
-			return upstream, &pgSession{secretID: meta.ID, binding: *bd}, nil
+			return client, upstream, &pgSession{secretID: meta.ID, binding: *bd}, nil
 		case 3: // cleartext
 			if !encrypted {
-				return nil, nil, pgFailed("the server asked for the password in clear over a connection without TLS")
+				return client, nil, nil, pgFailed("the server asked for the password in clear over a connection without TLS")
 			}
-			stepErr = v.WithValue(meta.Name, func(_ vault.Meta, value []byte) error {
+			stepErr = v.WithValue(meta.Name, func(now vault.Meta, value []byte) error {
+				if now.ID != meta.ID {
+					return errSecretChanged
+				}
 				answer = append(append(make([]byte, 0, len(value)+1), value...), 0)
 				return nil
 			})
 		case 5: // MD5
 			if len(rest) != 4 {
-				return nil, nil, pgFailed("the server sent a malformed login message")
+				return client, nil, nil, pgFailed("the server sent a malformed login message")
 			}
-			stepErr = v.WithValue(meta.Name, func(_ vault.Meta, value []byte) error {
+			stepErr = v.WithValue(meta.Name, func(now vault.Meta, value []byte) error {
+				if now.ID != meta.ID {
+					return errSecretChanged
+				}
 				answer = append(md5Password(value, user, rest), 0)
 				return nil
 			})
 		case 10: // SASL: the list of mechanisms
 			if !bytes.Contains(append([]byte{0}, rest...), []byte("\x00SCRAM-SHA-256\x00")) {
-				return nil, nil, pgFailed("the server offers no login method the broker knows")
+				return client, nil, nil, pgFailed("the server offers no login method the broker knows")
 			}
 			nonce := make([]byte, 18)
 			if _, err := rand.Read(nonce); err != nil {
-				return nil, nil, pgFailed("no random numbers")
+				return client, nil, nil, pgFailed("no random numbers")
 			}
 			first := scram.first("", base64.StdEncoding.EncodeToString(nonce))
 			answer = append([]byte("SCRAM-SHA-256\x00"), binary.BigEndian.AppendUint32(nil, uint32(len(first)))...)
 			answer = append(answer, first...)
 		case 11: // SASL continue
 			if scram.nonce == "" {
-				return nil, nil, pgFailed("the server sent a malformed login message")
+				return client, nil, nil, pgFailed("the server sent a malformed login message")
 			}
-			stepErr = v.WithValue(meta.Name, func(_ vault.Meta, value []byte) error {
+			stepErr = v.WithValue(meta.Name, func(now vault.Meta, value []byte) error {
+				if now.ID != meta.ID {
+					return errSecretChanged
+				}
 				var err error
 				answer, err = scram.final(string(rest), value)
 				return err
 			})
 		case 12: // SASL final
 			if err := scram.verify(string(rest)); err != nil {
-				return nil, nil, pgFailed(err.Error())
+				return client, nil, nil, pgFailed(err.Error())
 			}
 			continue
 		default:
-			return nil, nil, pgFailed("the server asked for a login method the broker does not know")
+			return client, nil, nil, pgFailed("the server asked for a login method the broker does not know")
 		}
 		if errors.Is(stepErr, vault.ErrLocked) {
-			return nil, nil, pgRefused("the vault is locked")
+			return client, nil, nil, pgRefused("the vault is locked")
+		}
+		if errors.Is(stepErr, errSecretChanged) || errors.Is(stepErr, vault.ErrNotFound) {
+			return client, nil, nil, pgRefused("the secret changed while the login was under way")
 		}
 		if stepErr != nil {
-			return nil, nil, pgFailed(stepErr.Error())
+			return client, nil, nil, pgFailed(stepErr.Error())
 		}
 		err = writePGMessage(upstream, 'p', answer)
 		for i := range answer {
 			answer[i] = 0
 		}
 		if err != nil {
-			return nil, nil, pgFailed("the server closed the connection during login")
+			return client, nil, nil, pgFailed("the server closed the connection during login")
 		}
 	}
 }

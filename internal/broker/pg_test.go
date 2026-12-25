@@ -83,12 +83,23 @@ func TestMD5Password(t *testing.T) {
 // fakePG stands in for a PostgreSQL server. It knows dbPassword and logs a
 // client in only if the client proves that it knows it too.
 type fakePG struct {
-	ln     net.Listener
-	cert   tls.Certificate
-	method string // scram, md5, cleartext
-	noTLS  bool   // answer 'N' when asked for TLS
-	mu     sync.Mutex
-	logins []pgLogin
+	ln      net.Listener
+	cert    tls.Certificate
+	method  string // scram, md5, cleartext
+	noTLS   bool   // answer 'N' when asked for TLS
+	mu      sync.Mutex
+	logins  []pgLogin
+	queries []string // every statement that arrived
+	cancels [][]byte // every request to cancel a query
+}
+
+// The key the fake server hands out for cancelling: process id 1234, key 5678.
+var fakeCancelKey = []byte{0, 0, 4, 210, 0, 0, 22, 46}
+
+func (f *fakePG) got() (queries []string, cancels [][]byte) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.queries...), append([][]byte(nil), f.cancels...)
 }
 
 type pgLogin struct {
@@ -155,6 +166,13 @@ func (f *fakePG) serve(c net.Conn) {
 		if code, body, err = readPGStartup(c); err != nil {
 			return
 		}
+	}
+	if code == pgCancelRequest {
+		f.mu.Lock()
+		f.cancels = append(f.cancels, body)
+		f.mu.Unlock()
+		login.user = "(cancel)"
+		return
 	}
 	if code != pgProtocol3 {
 		return
@@ -227,13 +245,18 @@ func (f *fakePG) serve(c net.Conn) {
 		return
 	}
 	auth(0, nil)
+	writePGMessage(c, 'S', []byte("server_version\x0016.0\x00"))
+	writePGMessage(c, 'K', fakeCancelKey)
 	writePGMessage(c, 'Z', []byte{'I'})
 	c.SetDeadline(time.Time{})
 	for { // answer each query with its own text
-		typ, q, err := readPGMessage(c, 1<<20)
+		typ, q, err := readPGMessage(c, 8<<20)
 		if err != nil || typ != 'Q' {
 			return
 		}
+		f.mu.Lock()
+		f.queries = append(f.queries, string(q))
+		f.mu.Unlock()
 		writePGMessage(c, 'C', append([]byte("ECHO "), q...))
 		writePGMessage(c, 'Z', []byte{'I'})
 	}
@@ -241,9 +264,10 @@ func (f *fakePG) serve(c net.Conn) {
 
 type pgWorld struct {
 	*world
-	pg   *PGBroker
-	db   *fakePG
-	mask string
+	pg    *PGBroker
+	db    *fakePG
+	mask  string
+	plain bool // connect as a driver with sslmode=disable does
 }
 
 func setupPG(t *testing.T, method string, noTLS bool, change func(*vault.Binding)) *pgWorld {
@@ -275,11 +299,19 @@ func (p *pgWorld) connect(user, database, password string) (net.Conn, string) {
 	}
 	p.t.Cleanup(func() { c.Close() })
 	c.SetDeadline(time.Now().Add(10 * time.Second))
-	// A driver first asks for TLS; the broker says no and carries on.
-	c.Write(binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(nil, 8), pgSSLRequest))
-	one := make([]byte, 1)
-	if _, err := io.ReadFull(c, one); err != nil || one[0] != 'N' {
-		p.t.Fatalf("answer to the TLS request: %q %v", one, err)
+	if !p.plain {
+		// What a driver with sslmode=require does: ask for TLS and take
+		// whatever certificate comes.
+		c.Write(binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(nil, 8), pgSSLRequest))
+		one := make([]byte, 1)
+		if _, err := io.ReadFull(c, one); err != nil || one[0] != 'S' {
+			p.t.Fatalf("answer to the TLS request: %q %v", one, err)
+		}
+		tc := tls.Client(c, &tls.Config{InsecureSkipVerify: true})
+		if err := tc.Handshake(); err != nil {
+			p.t.Fatalf("TLS with the broker: %v", err)
+		}
+		c = tc
 	}
 	params := map[string]string{"user": user, "application_name": "test"}
 	if database != "" {
@@ -310,18 +342,21 @@ func (p *pgWorld) connect(user, database, password string) (net.Conn, string) {
 	return c, ""
 }
 
+// query sends one statement and returns the server's answer to it, or the
+// text of an error, marked with "ERROR: ".
 func (p *pgWorld) query(c net.Conn, q string) string {
 	p.t.Helper()
-	for { // skip to the answer of this query
-		writePGMessage(c, 'Q', []byte(q))
-		for {
-			typ, body, err := readPGMessage(c, 1<<20)
-			if err != nil {
-				p.t.Fatalf("query: %v", err)
-			}
-			if typ == 'C' {
-				return string(body)
-			}
+	writePGMessage(c, 'Q', []byte(q))
+	for { // skip what the server sent before: its settings, the cancel key, "ready"
+		typ, body, err := readPGMessage(c, 16<<20)
+		if err != nil {
+			p.t.Fatalf("query: %v", err)
+		}
+		if typ == 'C' {
+			return string(body)
+		}
+		if typ == 'E' {
+			return "ERROR: " + pgErrorText(body)
 		}
 	}
 }
@@ -558,5 +593,157 @@ func TestPGBrokerListensOnLoopbackOnly(t *testing.T) {
 	w := setup(t, nil)
 	if _, err := StartPG(w.srv, PGConfig{Addr: "0.0.0.0:0"}); err == nil {
 		t.Fatal("the postgres broker accepted a non-loopback address")
+	}
+}
+
+func TestPGStatementThatSetsARolePasswordIsNotPassedOn(t *testing.T) {
+	p := setupPG(t, "scram", false, nil)
+	for _, stmt := range []string{
+		"ALTER ROLE app PASSWORD 'FAKE-new-password'",
+		"alter user app with encrypted password 'FAKE-new-password'",
+		"CREATE ROLE helper LOGIN PASSWORD 'FAKE-new-password'",
+		"select 1; ALTER /* quietly */ USER\n app PASSWORD 'FAKE-new-password'",
+	} {
+		c, refusal := p.connect("app", "shop", p.mask)
+		if c == nil {
+			t.Fatal(refusal)
+		}
+		if got := p.query(c, "select 1"); got != "ECHO select 1" {
+			t.Fatalf("before: %q", got)
+		}
+		got := p.query(c, stmt)
+		if !strings.Contains(got, "ERROR: claimtag broker") || !strings.Contains(got, "password is not passed on") {
+			t.Errorf("%q: answer %q", stmt, got)
+		}
+		c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if _, err := io.ReadAll(c); err != nil {
+			t.Errorf("%q: the connection stayed open: %v", stmt, err)
+		}
+	}
+	time.Sleep(50 * time.Millisecond)
+	queries, _ := p.db.got()
+	for _, q := range queries {
+		if strings.Contains(strings.ToLower(q), "password") {
+			t.Fatalf("the statement reached the server: %q", q)
+		}
+	}
+	refused := 0
+	for _, l := range p.pgLogN(8) {
+		if l.Result == "refused" && strings.Contains(l.Reason, "sets a role's password") {
+			refused++
+		}
+	}
+	if refused != 4 {
+		t.Fatalf("%d refusals in the audit log, want 4", refused)
+	}
+}
+
+func TestPGOrdinaryStatementsThatMentionPasswordsPass(t *testing.T) {
+	for stmt, want := range map[string]bool{
+		"ALTER ROLE app PASSWORD 'x'":                                           true,
+		"CREATE USER bob WITH PASSWORD 'x'":                                     true,
+		"create group g password 'x'":                                           true,
+		"ALTER ROLE app -- note\n PASSWORD 'x'":                                 true,
+		"ALTER ROLE app SET search_path = shop":                                 false,
+		"ALTER ROLE app SET search_path = shop; UPDATE users SET password = 1":  false,
+		"CREATE TABLE users (id int, password text)":                            false,
+		`ALTER TABLE "user" ADD COLUMN password text`:                           false,
+		"UPDATE users SET password = 'h' WHERE id = 1":                          false,
+		"SELECT * FROM pg_roles WHERE rolname = 'app'":                          false,
+		"CREATE USER MAPPING FOR app SERVER s OPTIONS (user 'u', password 'p')": false,
+		"INSERT INTO notes VALUES ('remember to alter the user table')":         false,
+	} {
+		if got := pgSetsRolePassword([]byte(stmt)); got != want {
+			t.Errorf("%q: flagged=%v, want %v", stmt, got, want)
+		}
+	}
+	// And through a real connection: such statements arrive at the server.
+	p := setupPG(t, "scram", false, nil)
+	c, refusal := p.connect("app", "shop", p.mask)
+	if c == nil {
+		t.Fatal(refusal)
+	}
+	for _, stmt := range []string{"CREATE TABLE users (id int, password text)", "UPDATE users SET password = 'h' WHERE id = 1"} {
+		if got := p.query(c, stmt); got != "ECHO "+stmt {
+			t.Errorf("%q: %q", stmt, got)
+		}
+	}
+}
+
+func TestPGLargeStatementPassesIntact(t *testing.T) {
+	p := setupPG(t, "scram", false, nil)
+	c, refusal := p.connect("app", "shop", p.mask)
+	if c == nil {
+		t.Fatal(refusal)
+	}
+	big := "insert into t values " + strings.Repeat("(1234567890),", 300000) + "(0)" // about 4 MB
+	c.SetDeadline(time.Now().Add(30 * time.Second))
+	if got := p.query(c, big); got != "ECHO "+big {
+		t.Fatalf("a %d-byte statement came back as %d bytes", len(big), len(got)-5)
+	}
+	if got := p.query(c, "select 1"); got != "ECHO select 1" {
+		t.Fatalf("the connection was out of step afterwards: %q", got)
+	}
+}
+
+func TestPGCancelIsPassedOnOnlyWithTheRightKey(t *testing.T) {
+	p := setupPG(t, "scram", false, nil)
+	c, refusal := p.connect("app", "shop", p.mask)
+	if c == nil {
+		t.Fatal(refusal)
+	}
+	if got := p.query(c, "select 1"); got != "ECHO select 1" { // by now the broker has seen the key
+		t.Fatal(got)
+	}
+	send := func(key []byte) {
+		t.Helper()
+		k, err := net.Dial("tcp4", p.pg.Addr())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer k.Close()
+		msg := binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(nil, uint32(8+len(key))), pgCancelRequest)
+		k.Write(append(msg, key...))
+		k.SetReadDeadline(time.Now().Add(5 * time.Second))
+		io.ReadAll(k) // the broker closes when it is done
+	}
+	send([]byte{0, 0, 4, 210, 9, 9, 9, 9}) // right process id, wrong key
+	if _, cancels := p.db.got(); len(cancels) != 0 {
+		t.Fatal("a cancel request with a wrong key reached the server")
+	}
+	send(fakeCancelKey)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		_, cancels := p.db.got()
+		if len(cancels) == 1 && bytes.Equal(cancels[0], fakeCancelKey) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the cancel request did not reach the server: %v", cancels)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	c.Close()
+	time.Sleep(100 * time.Millisecond)
+	send(fakeCancelKey) // the connection it named is gone
+	if _, cancels := p.db.got(); len(cancels) != 1 {
+		t.Fatal("a cancel request for a closed connection reached the server")
+	}
+}
+
+func TestPGAppMayConnectWithOrWithoutEncryption(t *testing.T) {
+	for _, plain := range []bool{false, true} {
+		p := setupPG(t, "scram", false, nil)
+		p.plain = plain
+		c, refusal := p.connect("app", "shop", p.mask)
+		if c == nil {
+			t.Fatalf("plain=%v: %s", plain, refusal)
+		}
+		if got := p.query(c, "select 1"); got != "ECHO select 1" {
+			t.Fatalf("plain=%v: %q", plain, got)
+		}
+		if _, isTLS := c.(*tls.Conn); isTLS == plain {
+			t.Fatalf("plain=%v but the connection says otherwise", plain)
+		}
 	}
 }

@@ -321,7 +321,10 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request, entry *audit.Entr
 	out.Header.Del(bd.Header)
 	// The answer must be readable, so that an echoed original can be replaced.
 	out.Header.Set("Accept-Encoding", "identity")
-	err = v.WithValue(meta.Name, func(_ vault.Meta, value []byte) error {
+	err = v.WithValue(meta.Name, func(now vault.Meta, value []byte) error {
+		if now.ID != meta.ID {
+			return errSecretChanged // the name was given to another secret meanwhile
+		}
 		// net/http needs the header as a string, so the original is copied
 		// to the ordinary heap here. See docs/CRYPTO.md, "In memory".
 		if bd.HeaderScheme != "" {
@@ -331,6 +334,9 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request, entry *audit.Entr
 		}
 		return nil
 	})
+	if errors.Is(err, errSecretChanged) || errors.Is(err, vault.ErrNotFound) {
+		return refused(http.StatusConflict, "the secret changed while the request was under way")
+	}
 	if err != nil {
 		return refused(http.StatusServiceUnavailable, "the vault is locked")
 	}
