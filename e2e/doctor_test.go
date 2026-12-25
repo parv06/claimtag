@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -93,6 +94,50 @@ func TestDoctor(t *testing.T) {
 		t.Errorf("a desktop with the guard's unit:\n%s", res.stdout)
 	}
 	w.extraEnv = nil
+
+	// The file-open guard is spoken of only where it is installed, and
+	// its state is taken from the file that a running guard writes.
+	if runtime.GOOS == "linux" {
+		status := filepath.Join(w.home, "guard-status.json")
+		w.extraEnv = []string{"CLAIMTAG_GUARD_STATUS=" + status}
+		with := w.searchPath
+		w.searchPath = strings.Join([]string{tools, "/usr/bin", "/bin"}, string(os.PathListSeparator))
+		if r, res = w.doctor(t, proj); r.find("file-open guard") != "" {
+			t.Errorf("the file-open guard was reported although it is not installed:\n%s", res.stdout)
+		}
+		w.searchPath = with
+		os.WriteFile(filepath.Join(tools, "claimtag-guard"), []byte("#!/bin/sh\n"), 0o755) // looked up, never run
+		if r, res = w.doctor(t, proj); res.code != 0 || r.find("the file-open guard is installed and off") != "info" {
+			t.Errorf("the guard installed and off: exit %d\n%s", res.code, res.stdout)
+		}
+		write := func(body string) {
+			os.WriteFile(status, []byte(fmt.Sprintf(body, os.Getpid())), 0o644)
+		}
+		write(`{"pid":%d,"mode":"enforce","files":7,"folders":3,"process_events":true}`)
+		if r, res = w.doctor(t, proj); r.find("the file-open guard is running: 7 file(s)") != "ok" {
+			t.Errorf("the guard running:\n%s", res.stdout)
+		}
+		write(`{"pid":%d,"mode":"observe","files":7,"process_events":true}`)
+		if r, res = w.doctor(t, proj); r.find("observe mode") != "warn" {
+			t.Errorf("the guard observing:\n%s", res.stdout)
+		}
+		write(`{"pid":%d,"mode":"enforce","files":7,"process_events":false}`)
+		if r, res = w.doctor(t, proj); r.find("no process events") != "warn" {
+			t.Errorf("the guard without process events:\n%s", res.stdout)
+		}
+		write(`{"pid":%d,"mode":"enforce","files":7,"process_events":true,"not_all":true}`)
+		if r, res = w.doctor(t, proj); r.find("more files are listed than it marks") != "warn" {
+			t.Errorf("the guard with more files than it marks:\n%s", res.stdout)
+		}
+		// A status file left by a guard that is gone counts as off.
+		os.WriteFile(status, []byte(`{"pid":2147483600,"mode":"enforce","files":7,"process_events":true}`), 0o644)
+		if r, res = w.doctor(t, proj); r.find("the file-open guard is installed and off") != "info" {
+			t.Errorf("a status file of a guard that is gone:\n%s", res.stdout)
+		}
+		os.Remove(filepath.Join(tools, "claimtag-guard"))
+		os.Remove(status)
+		w.extraEnv = nil
+	}
 	// The same for people: sections, a fix under what needs one, a count.
 	text := w.ok("", "", "doctor", "--project", proj).stdout
 	if !strings.Contains(text, "\nThe vault service\n") || !strings.Contains(text, "  ok    answers on") || !strings.Contains(text, "0 failure(s)") {

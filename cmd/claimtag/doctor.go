@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"claimtag/internal/daemon"
+	"claimtag/internal/guard"
 	"claimtag/internal/hook"
 	"claimtag/internal/identity"
 	"claimtag/internal/ipc"
@@ -421,6 +422,37 @@ func (d *doctor) clipboard() {
 	d.add("info", "the clipboard is not guarded: a secret you copy stays on it for any program to paste", "Run 'claimtag clipboard install' (or 'claimtag clipboard watch' for this session only).")
 }
 
+// fileGuard says whether the file-open guard runs. The guard is a root
+// service of its own (docs/GUARD.md) and is off unless the owner turned it
+// on, so its absence is not a fault. It is spoken of only where it is
+// installed.
+func (d *doctor) fileGuard() {
+	if runtime.GOOS != "linux" {
+		return
+	}
+	path := guard.DefaultStatus
+	if p := os.Getenv("CLAIMTAG_GUARD_STATUS"); p != "" {
+		path = p // for the tests
+	}
+	s, err := guard.ReadStatus(path)
+	if err != nil {
+		if _, lerr := d.lookup("claimtag-guard"); lerr == nil {
+			d.add("info", "the file-open guard is installed and off: a program that an AI tool starts can read ~/.aws, ~/.ssh and the like, whatever the tool's own rules say", "To turn it on: sudo claimtag-guard check && sudo systemctl enable --now claimtag-guard")
+		}
+		return
+	}
+	switch {
+	case s.Mode != "enforce":
+		d.add("warn", fmt.Sprintf("the file-open guard runs in %s mode: it logs and refuses nothing", s.Mode), "Set 'mode enforce' in /etc/claimtag/guard.conf, then: sudo systemctl restart claimtag-guard")
+	case !s.ProcessEvents:
+		d.add("warn", "the file-open guard runs, but the kernel gives it no process events: a program that detached from its AI tool is not refused", "This happens inside a container. Run the guard on the machine itself.")
+	case s.NotAll:
+		d.add("warn", "the file-open guard runs, but more files are listed than it marks: some are not protected", "List fewer or smaller folders in /etc/claimtag/guard.conf.")
+	default:
+		d.add("ok", fmt.Sprintf("the file-open guard is running: %d file(s) are closed to programs that an AI tool starts", s.Files), "")
+	}
+}
+
 func (d *doctor) system() {
 	if runtime.GOOS != "linux" {
 		return
@@ -466,6 +498,7 @@ func cmdDoctor(args []string) error {
 	d.browser()
 	d.clipboard()
 	d.system()
+	d.fileGuard()
 
 	count := map[string]int{}
 	for _, c := range d.checks {
