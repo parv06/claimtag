@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"claimtag/internal/ipc"
+	"claimtag/internal/secmem"
 	"claimtag/internal/vault"
 )
 
@@ -22,7 +23,10 @@ const bindHelp = `usage: claimtag bind NAME --alias A --host H --path /P --heade
        claimtag bind NAME --alias A --host H --scheme postgres [--database D] [--user U]
        claimtag bind NAME --clear
 
-A binding is the one place the broker may send the original of NAME.
+A binding is the one place the broker may send the original of NAME. It is
+your approval of that place, so this command asks for the passphrase again
+(--passphrase-fd N reads it from a file descriptor), and the vault refuses it
+from a program that an AI tool started: run it in a terminal of your own.
 
   --alias A            first part of the broker URL: http://127.0.0.1:PORT/A/...
   --host H             exact host name, with an optional port; no wildcard
@@ -61,6 +65,7 @@ func cmdBind(args []string) error {
 	fs.StringVar(&b.User, "user", "", "")
 	fs.StringVar(&b.TLS, "tls", "", "")
 	methods := fs.String("methods", "GET,POST", "")
+	fd := passFlag(fs)
 	clear := fs.Bool("clear", false, "")
 	help := fs.Bool("help", false, "")
 	names, err := parse(fs, args)
@@ -84,6 +89,22 @@ func cmdBind(args []string) error {
 		b.Methods = strings.Split(*methods, ",")
 		req.Binding = &b
 	}
+	// A binding is your approval of a destination. The vault asks for the
+	// passphrase again, so that a program that merely runs as you cannot
+	// give that approval in your place.
+	what := "Passphrase, again, to take the binding off " + names[0] + ": "
+	if req.Binding != nil {
+		if err := req.Binding.Validate(); err != nil {
+			return err
+		}
+		what = "Passphrase, again, to let " + names[0] + " be sent to " + req.Binding.Host + ": "
+	}
+	pass, err := readPassphrase(what, *fd)
+	if err != nil {
+		return err
+	}
+	defer secmem.Wipe(pass)
+	req.Passphrase = pass
 	resp, err := call(req)
 	if err != nil {
 		return err
