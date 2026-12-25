@@ -1,0 +1,15 @@
+{
+  "name": "claimtag",
+  "version": "0.1.0",
+  "description": "Keeps real secrets out of the session: files hold masks, a local vault holds the originals.",
+  "author": { "name": "claimtag" },
+  "license": "Apache-2.0",
+  "keywords": ["secrets", "security", "masking", "vault"],
+  "hooks": "./hooks/hooks.json",
+  "interface": {
+    "displayName": "claimtag",
+    "shortDescription": "Keep real secrets away from the model",
+    "developerName": "claimtag",
+    "category": "Security"
+  }
+}
