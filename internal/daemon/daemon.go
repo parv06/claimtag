@@ -59,6 +59,8 @@ type Server struct {
 	wg      sync.WaitGroup
 	brokerA string
 	pgA     string
+
+	warnings []string // about this machine's set-up; fixed at start
 }
 
 // Extension is a part of the service that needs to know when the vault locks
@@ -70,7 +72,7 @@ type Extension interface {
 // New prepares the service: folders, the audit log, and the vault file if one exists.
 func New(cfg Config) (*Server, error) {
 	for _, p := range []string{cfg.Paths.Socket, cfg.Paths.Vault, cfg.Paths.Audit} {
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		if err := paths.MakePrivateDir(filepath.Dir(p)); err != nil {
 			return nil, err
 		}
 	}
@@ -79,6 +81,10 @@ func New(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{cfg: cfg, uid: identity.CurrentUID(), log: log}
+	// A folder that was there before is not changed, only reported.
+	if dir := filepath.Dir(cfg.Paths.Vault); paths.PrivateProblem(dir) != "" {
+		s.warnings = append(s.warnings, "the vault's folder "+dir+" is not private: "+paths.PrivateProblem(dir))
+	}
 	if cfg.Owner != nil {
 		s.uid = *cfg.Owner
 	}
@@ -362,7 +368,7 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 	switch req.Op {
 	case ipc.OpStatus:
 		st := &ipc.Status{Version: Version, Initialized: s.v != nil, Locked: true, Broker: s.brokerA, PGBroker: s.pgA,
-			LockFailures: secmem.LockFailures(), Dumpable: dumpable()}
+			LockFailures: secmem.LockFailures(), Dumpable: dumpable(), Warnings: s.warnings}
 		if s.v != nil {
 			st.Locked, st.Secrets = s.v.Locked(), s.v.Count()
 		}

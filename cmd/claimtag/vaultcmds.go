@@ -464,5 +464,8 @@ func cmdStatus(args []string) error {
 	if st.LockFailures > 0 {
 		fmt.Printf("Warning:  %d secret buffer(s) could not be locked into memory and may reach swap (raise 'ulimit -l')\n", st.LockFailures)
 	}
+	for _, w := range st.Warnings {
+		fmt.Printf("Warning:  %s\n", w)
+	}
 	return nil
 }

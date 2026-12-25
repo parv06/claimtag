@@ -158,3 +158,33 @@ func TestSocketIsPrivateByDefault(t *testing.T) {
 		t.Fatalf("socket mode %v, %v", info.Mode().Perm(), err)
 	}
 }
+
+// A vault folder that other users can open is reported in the status, and is
+// not changed: it was there before the service.
+func TestOpenVaultFolderIsReported(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("mode bits; the access-list form of this check is tested in internal/paths")
+	}
+	dir := filepath.Join(t.TempDir(), "shared")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(dir, 0o755)
+	p := paths.Paths{Socket: filepath.Join(dir, "s.sock"), Vault: filepath.Join(dir, "vault.json"), Audit: filepath.Join(dir, "audit.jsonl")}
+	srv, err := New(Config{Paths: p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(srv.warnings) != 1 || !strings.Contains(srv.warnings[0], "0755") || !strings.Contains(srv.warnings[0], dir) {
+		t.Errorf("warnings: %q", srv.warnings)
+	}
+	if info, _ := os.Stat(dir); info.Mode().Perm() != 0o755 {
+		t.Errorf("the service changed the folder's mode to %04o", info.Mode().Perm())
+	}
+
+	own := filepath.Join(t.TempDir(), "own", "claimtag")
+	p = paths.Paths{Socket: filepath.Join(own, "s.sock"), Vault: filepath.Join(own, "vault.json"), Audit: filepath.Join(own, "audit.jsonl")}
+	if srv, err = New(Config{Paths: p}); err != nil || len(srv.warnings) != 0 {
+		t.Errorf("a folder the service created: warnings %q, error %v", srv.warnings, err)
+	}
+}

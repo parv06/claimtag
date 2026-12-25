@@ -86,6 +86,9 @@ type Status struct {
 	PGBroker     string `json:"pg_broker,omitempty"`
 	LockFailures int64  `json:"memory_lock_failures"`
 	Dumpable     bool   `json:"dumpable"`
+	// Warnings are things about this machine's set-up that weaken the vault,
+	// each as one sentence.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // Response is the service's answer.

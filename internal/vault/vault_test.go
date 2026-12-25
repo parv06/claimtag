@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -113,8 +114,10 @@ func TestFileHoldsNoOriginal(t *testing.T) {
 			t.Errorf("the vault file contains a secret in clear, as %v", found)
 		}
 	}
+	// Windows has no mode bits. There the access list of the vault's folder
+	// does this job; internal/paths creates and tests it.
 	info, _ := os.Stat(path)
-	if info.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Errorf("vault file mode is %o, want 600", info.Mode().Perm())
 	}
 	entries, _ := os.ReadDir(filepath.Dir(path))

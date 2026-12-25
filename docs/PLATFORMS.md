@@ -17,7 +17,7 @@ Until the experimental jobs are green and someone has used it on a real machine,
 | Job | Linux | macOS | Windows |
 | --- | --- | --- | --- |
 | Where the command line reaches the vault | Unix socket in `$XDG_RUNTIME_DIR/claimtag/` | Unix socket in `~/Library/Application Support/claimtag/` | AF_UNIX socket in `%LOCALAPPDATA%\claimtag\` |
-| Who may connect | The socket file is for your user only (mode 0600) | The same | The folder is in your profile, which other users cannot open |
+| Who may connect | The socket file is for your user only (mode 0600) | The same | The folder has an access list of its own: you, the system account and Administrators |
 | Who is calling, on the socket | `SO_PEERCRED` for the user, and a process handle (`SO_PEERPIDFD`, Linux 6.5+) | `LOCAL_PEERCRED` for the user, `LOCAL_PEERPID` for the process | The peer's process id (`SIO_AF_UNIX_GETPEERPID`), then the user from that process's token |
 | Who is calling, on the broker | The kernel's socket table, `/proc/net/tcp` | The system's own `/usr/sbin/lsof`, once per connection | The system's connection table (`GetExtendedTcpTable`) |
 | Keys kept out of swap | `mlock` | `mlock` | `VirtualLock` |
@@ -51,7 +51,7 @@ Read these before you rely on macOS or Windows.
 
 6. **Windows: no passphrase from a script.** `--passphrase-fd` relies on numbered file descriptors, which Windows programs do not inherit in the same way. On Windows the passphrase is typed at the console.
 
-7. **File rights on Windows.** The vault file and the socket have no access bits of their own; they rely on your profile folder being closed to other users, which is the Windows default. If you move them with `CLAIMTAG_HOME`, choose a folder with the same protection.
+7. **File rights on Windows.** Windows has no mode bits. When the vault creates its folder, it gives the folder an access list of its own with three entries: you, the system account and the Administrators group. The vault file, the socket and the log take their list from the folder. A folder that already exists is not changed: if you point `CLAIMTAG_HOME` at one that other users can open, `claimtag status` prints a warning and it is yours to fix. The same rule holds on Linux and macOS with mode 0700. This code has been compiled and run under Wine, which does not keep Windows access lists; its first real check is the Windows job in CI.
 
 8. **Not available outside Linux:** the `.deb`, the separate-user service, and the `--owner` options of `claimtagd`.
 
