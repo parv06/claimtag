@@ -19,6 +19,39 @@ jobs:
       - run: go vet ./...
       - run: go test -race ./...
       - run: go test -race -tags e2e ./e2e/
+      # The programs must at least build for every system and processor.
+      - run: |
+          for os in linux darwin windows; do for arch in amd64 arm64; do
+            GOOS=$os GOARCH=$arch go build ./... && GOOS=$os GOARCH=$arch go vet ./...
+          done; done
+
+  # macOS and Windows support is new and has only ever been run here.
+  # These jobs show the truth without blocking a change: a red job is a real
+  # failure on that system.
+  go-macos:
+    name: go (macOS, experimental)
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: go test -race -tags e2e ./e2e/
+
+  go-windows:
+    name: go (Windows, experimental)
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test ./...
 
   extension:
     runs-on: ubuntu-24.04
