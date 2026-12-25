@@ -102,7 +102,7 @@ Not measured: a program that reads the clipboard in the same moment as the copy,
 
 | Id | Route | Why it is not run |
 | --- | --- | --- |
-| R16 | Blocking opens of a secret file per program, with fanotify permission events. | Needs root. This bench runs nothing as root. |
+| R16 | Blocking opens of a secret file per program, with fanotify permission events. | Needs root. This bench runs nothing as root. claimtag has such a guard (`claimtag-guard`); it is measured apart, as root in throwaway containers, by `packaging/test-guard.sh`, and its result is not part of this bench's table. |
 
 ## Repeating a run
 
