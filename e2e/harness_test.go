@@ -92,7 +92,14 @@ func (l *lockedBuf) Bytes() []byte {
 	return append([]byte(nil), l.b.Bytes()...)
 }
 
+// start runs a service that also answers a caller an AI tool started: this
+// test may itself be run by one. startStrict keeps the refusal on.
 func start(t *testing.T, extraArgs ...string) *world {
+	t.Helper()
+	return startStrict(t, append([]string{"--agent-callers", "allow"}, extraArgs...)...)
+}
+
+func startStrict(t *testing.T, extraArgs ...string) *world {
 	t.Helper()
 	// A short path: a Unix socket path may have 107 characters at most.
 	home, err := os.MkdirTemp("", "ct")

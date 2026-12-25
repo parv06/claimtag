@@ -26,10 +26,10 @@ func TestBrokerThroughTheRealService(t *testing.T) {
 	}))
 	defer api.Close()
 
-	if res := w.run("", "", "bind", secret.Name, "--alias", "demo", "--host", "example.com", "--scheme", "http", "--path", "/v1", "--header", "Authorization"); res.code == 0 {
+	if res := w.run("", fx.Passphrase, "bind", secret.Name, "--alias", "demo", "--host", "example.com", "--scheme", "http", "--path", "/v1", "--header", "Authorization"); res.code == 0 {
 		t.Fatal("a clear-text binding to a public host was accepted")
 	}
-	w.ok("", "", "bind", secret.Name, "--alias", "demo", "--host", strings.TrimPrefix(api.URL, "http://"),
+	w.ok("", fx.Passphrase, "bind", secret.Name, "--alias", "demo", "--host", strings.TrimPrefix(api.URL, "http://"),
 		"--scheme", "http", "--path", "/v1", "--header", "Authorization", "--header-scheme", "Bearer", "--methods", "GET")
 	if res := w.ok("", "", "list"); !strings.Contains(res.stdout, "demo") {
 		t.Errorf("list does not show the binding: %s", res.stdout)
@@ -106,7 +106,7 @@ func TestBrokerThroughTheRealService(t *testing.T) {
 		t.Errorf("audit log: %d allowed and %d refused broker requests, want 1 and 2", ok, refused)
 	}
 
-	w.ok("", "", "bind", secret.Name, "--clear")
+	w.ok("", fx.Passphrase, "bind", secret.Name, "--clear")
 	if status, _ := get("/v1/charges", "Bearer "+mask); status != 404 {
 		t.Errorf("after the binding was removed: status %d", status)
 	}
