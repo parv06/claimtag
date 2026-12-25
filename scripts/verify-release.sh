@@ -37,4 +37,5 @@ python3 packaging/build-packages.py "$version" >/dev/null
 mine=dist/rebuilt
 mkdir -p "$mine"
 sh scripts/release-files.sh "$version" "$mine" --rebuildable >/dev/null
-sh scripts/compare-sums.sh "$sums" "$mine/SHA256SUMS"
+sh scripts/compare-sums.sh "$sums" "$mine/SHA256SUMS" \
+  "What this machine built differs from the published list in:" "as published"
