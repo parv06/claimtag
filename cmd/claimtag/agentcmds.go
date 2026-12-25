@@ -1,0 +1,221 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"claimtag/internal/audit"
+	"claimtag/internal/daemon"
+	"claimtag/internal/hook"
+	"claimtag/internal/ipc"
+	"claimtag/internal/mcp"
+	"claimtag/internal/paths"
+	"claimtag/internal/vault"
+)
+
+func init() {
+	register("hook", "hook --agent NAME", "answer one hook event of an AI tool (read from standard input)", cmdHook)
+	register("mcp", "mcp", "run the MCP server on standard input and output", cmdMCP)
+	register("protect", "protect [PATH...]", "show the protected paths, or add to them", cmdProtect)
+	register("unprotect", "unprotect PATH...", "take registered paths off the protected list", cmdUnprotect)
+}
+
+// vaultClient is the hook's and the MCP server's view of the vault service.
+type vaultClient struct {
+	agent, event string
+	names        map[string]string
+}
+
+func (c *vaultClient) claim() *audit.Claimed {
+	if c.agent == "" {
+		return nil
+	}
+	return &audit.Claimed{Agent: c.agent, Event: c.event}
+}
+
+func (c *vaultClient) Mask(text string) (string, []hook.Found, error) {
+	resp, err := ipc.Call(socketPath(), &ipc.Request{Op: ipc.OpMaskText, Text: []byte(text), Claimed: c.claim()})
+	if err != nil {
+		return "", nil, err
+	}
+	if !resp.OK {
+		return "", nil, errors.New(resp.Code)
+	}
+	if len(resp.Hits) == 0 {
+		return text, nil, nil
+	}
+	if c.names == nil {
+		c.names = map[string]string{}
+		if list, err := ipc.Call(socketPath(), &ipc.Request{Op: ipc.OpList, Claimed: c.claim()}); err == nil && list.OK {
+			for _, s := range list.Secrets {
+				c.names[s.ID] = s.Name
+			}
+		}
+	}
+	var found []hook.Found
+	for _, h := range resp.Hits {
+		name := c.names[h.ID]
+		if name == "" {
+			name = "a secret"
+		}
+		found = append(found, hook.Found{Name: name, Mask: h.Mask})
+	}
+	return string(resp.Text), found, nil
+}
+
+func (c *vaultClient) Summary() (int, string, error) {
+	resp, err := ipc.Call(socketPath(), &ipc.Request{Op: ipc.OpStatus, Claimed: c.claim()})
+	if err != nil {
+		return 0, "", err
+	}
+	if !resp.OK || resp.Status == nil || !resp.Status.Initialized || resp.Status.Locked {
+		return 0, "", errors.New("locked")
+	}
+	return resp.Status.Secrets, resp.Status.Broker, nil
+}
+
+func (c *vaultClient) Note(op, result, reason string) {
+	ipc.Call(socketPath(), &ipc.Request{Op: ipc.OpNote, Note: &ipc.Note{Op: op, Result: result, Reason: reason}, Claimed: c.claim()})
+}
+
+func (c *vaultClient) List() ([]vault.Meta, error) {
+	resp, err := ipc.Call(socketPath(), &ipc.Request{Op: ipc.OpList, Claimed: c.claim()})
+	if err != nil {
+		return nil, err
+	}
+	if !resp.OK {
+		return nil, errors.New(resp.Code)
+	}
+	return resp.Secrets, nil
+}
+
+func (c *vaultClient) Status() (mcp.Status, error) {
+	resp, err := ipc.Call(socketPath(), &ipc.Request{Op: ipc.OpStatus, Claimed: c.claim()})
+	if err != nil || !resp.OK || resp.Status == nil {
+		return mcp.Status{Version: daemon.Version}, nil
+	}
+	st := resp.Status
+	return mcp.Status{Version: st.Version, Running: true, Locked: st.Locked || !st.Initialized, Secrets: st.Secrets, Broker: st.Broker}, nil
+}
+
+func policy() hook.Policy {
+	home, _ := os.UserHomeDir()
+	return hook.NewPolicy(home, hook.ReadRegistered(paths.Resolve().Protected))
+}
+
+// cmdHook never fails: whatever happens, the AI tool must keep working.
+func cmdHook(args []string) error {
+	fs := flag.NewFlagSet("hook", flag.ContinueOnError)
+	agent := fs.String("agent", "", "")
+	eventName := fs.String("event", "", "")
+	if _, err := parse(fs, args); err != nil || *agent == "" {
+		return fmt.Errorf("usage: claimtag hook --agent NAME [--event EVENT]   (agents: %s)", strings.Join(hook.AdapterNames(), ", "))
+	}
+	if _, ok := hook.Adapters[*agent]; !ok {
+		return fmt.Errorf("unknown agent %q; one of: %s", *agent, strings.Join(hook.AdapterNames(), ", "))
+	}
+	raw, err := io.ReadAll(io.LimitReader(os.Stdin, 32<<20))
+	if err != nil {
+		return nil
+	}
+	event := *eventName
+	if i := strings.Index(string(raw), `"hook_event_name"`); i >= 0 && event == "" {
+		rest := strings.TrimLeft(string(raw[i+len(`"hook_event_name"`):]), ": \t\"")
+		if j := strings.IndexByte(rest, '"'); j > 0 && j < 40 {
+			event = rest[:j]
+		}
+	}
+	cwd, _ := os.Getwd()
+	out := hook.Run(*agent, raw, hook.Hint{Event: *eventName, Getenv: os.Getenv, Cwd: cwd}, &vaultClient{agent: *agent, event: event}, policy())
+	if len(out.Stdout) > 0 {
+		os.Stdout.Write(append(out.Stdout, '\n'))
+	}
+	if out.Stderr != "" {
+		fmt.Fprintln(os.Stderr, out.Stderr)
+	}
+	if out.Exit != 0 {
+		// Some tools read a refusal from the exit status.
+		os.Exit(out.Exit)
+	}
+	return nil
+}
+
+func cmdMCP(args []string) error {
+	return mcp.Serve(os.Stdin, os.Stdout, &vaultClient{agent: "mcp"}, daemon.Version)
+}
+
+func cmdProtect(args []string) error {
+	file := paths.Resolve().Protected
+	registered := hook.ReadRegistered(file)
+	if len(args) == 0 {
+		p := policy()
+		fmt.Println("No AI tool with the claimtag hook may open these paths:")
+		for _, path := range p.Protected {
+			fmt.Println("  " + path)
+		}
+		return nil
+	}
+	for _, a := range args {
+		abs, err := filepath.Abs(a)
+		if err != nil {
+			return err
+		}
+		if abs == "/" {
+			return errors.New("the whole file system cannot be protected")
+		}
+		registered = append(registered, abs)
+	}
+	return writeRegistered(file, registered)
+}
+
+func cmdUnprotect(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: claimtag unprotect PATH...")
+	}
+	file := paths.Resolve().Protected
+	drop := map[string]bool{}
+	for _, a := range args {
+		abs, _ := filepath.Abs(a)
+		drop[abs] = true
+	}
+	var keep []string
+	removed := 0
+	for _, r := range hook.ReadRegistered(file) {
+		if drop[r] {
+			removed++
+			continue
+		}
+		keep = append(keep, r)
+	}
+	if removed == 0 {
+		return errors.New("none of these is a registered path (the default paths cannot be removed)")
+	}
+	return writeRegistered(file, keep)
+}
+
+func writeRegistered(file string, list []string) error {
+	seen := map[string]bool{}
+	var uniq []string
+	for _, l := range list {
+		if !seen[l] {
+			seen[l] = true
+			uniq = append(uniq, l)
+		}
+	}
+	sort.Strings(uniq)
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return err
+	}
+	body := "# Paths no AI tool with the claimtag hook may open. One absolute path per line.\n" + strings.Join(uniq, "\n") + "\n"
+	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+		return err
+	}
+	fmt.Printf("%d registered path(s), besides the defaults\n", len(uniq))
+	return nil
+}

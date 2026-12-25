@@ -1,0 +1,455 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"text/tabwriter"
+
+	"golang.org/x/term"
+
+	"claimtag/internal/audit"
+	"claimtag/internal/daemon"
+	"claimtag/internal/ipc"
+	"claimtag/internal/match"
+	"claimtag/internal/secmem"
+	"claimtag/internal/vault"
+)
+
+// maxFileSize is the largest file mask-file and filter handle in one request.
+const maxFileSize = 8 << 20
+
+func init() {
+	register("init", "init", "create the vault and set its passphrase", cmdInit)
+	register("unlock", "unlock", "unlock the vault with the passphrase", cmdUnlock)
+	register("lock", "lock", "lock the vault now", cmdLock)
+	register("add", "add NAME [--shape]", "store a secret; the value comes from a hidden prompt or standard input", cmdAdd)
+	register("list", "list [--json]", "show names, masks and bindings, never values", cmdList)
+	register("remove", "remove NAME", "delete a secret from the vault", cmdRemove)
+	register("mask-file", "mask-file FILE... [--shape] [--check]", "replace known originals in files with masks", cmdMaskFile)
+	register("filter", "filter [--shape]", "copy standard input to standard output with originals masked", cmdFilter)
+	register("reveal", "reveal NAME", "print an original, after the passphrase is entered again", cmdReveal)
+	register("log", "log [-n N] [--json]", "show the audit log", cmdLog)
+	register("status", "status [--json]", "show the state of the vault service", cmdStatus)
+	register("version", "version", "print the version", func([]string) error { fmt.Println("claimtag", daemon.Version); return nil })
+}
+
+func cmdInit(args []string) error {
+	fs := flag.NewFlagSet("init", flag.ContinueOnError)
+	fd := passFlag(fs)
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	pass, err := readPassphrase(fmt.Sprintf("New passphrase (at least %d characters): ", daemon.MinPassphraseLen), *fd)
+	if err != nil {
+		return err
+	}
+	defer secmem.Wipe(pass)
+	if *fd < 0 {
+		again, err := readPassphrase("Repeat the passphrase: ", -1)
+		if err != nil {
+			return err
+		}
+		same := bytes.Equal(pass, again)
+		secmem.Wipe(again)
+		if !same {
+			return errors.New("the two passphrases differ")
+		}
+	}
+	if _, err := call(&ipc.Request{Op: ipc.OpInit, Passphrase: pass}); err != nil {
+		return err
+	}
+	fmt.Println("The vault is created and unlocked. There is no way to recover a lost passphrase.")
+	return nil
+}
+
+func cmdUnlock(args []string) error {
+	fs := flag.NewFlagSet("unlock", flag.ContinueOnError)
+	fd := passFlag(fs)
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	pass, err := readPassphrase("Passphrase: ", *fd)
+	if err != nil {
+		return err
+	}
+	defer secmem.Wipe(pass)
+	if _, err := call(&ipc.Request{Op: ipc.OpUnlock, Passphrase: pass}); err != nil {
+		return err
+	}
+	fmt.Println("The vault is unlocked.")
+	return nil
+}
+
+func cmdLock(args []string) error {
+	if _, err := call(&ipc.Request{Op: ipc.OpLock}); err != nil {
+		return err
+	}
+	fmt.Println("The vault is locked.")
+	return nil
+}
+
+func cmdAdd(args []string) error {
+	fs := flag.NewFlagSet("add", flag.ContinueOnError)
+	shape := fs.Bool("shape", false, "also make a mask with the same length and character classes as the value")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return errors.New("usage: claimtag add NAME [--shape]   (the value is never given as an argument)")
+	}
+	var value []byte
+	if stdinIsTerminal() {
+		fmt.Fprintf(os.Stderr, "Value for %s (input hidden): ", pos[0])
+		value, err = term.ReadPassword(int(os.Stdin.Fd()))
+		fmt.Fprintln(os.Stderr)
+	} else {
+		value, err = io.ReadAll(io.LimitReader(os.Stdin, vault.MaxValueLen+2))
+		value = trimNewline(value)
+	}
+	if err != nil {
+		return err
+	}
+	defer secmem.Wipe(value)
+	resp, err := call(&ipc.Request{Op: ipc.OpAdd, Name: pos[0], Value: value, Shape: *shape})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s is stored. Its mask is:\n%s\n", resp.Secret.Name, resp.Secret.Mask)
+	if resp.Secret.ShapeMask != "" {
+		fmt.Printf("Same-shape mask:\n%s\n", resp.Secret.ShapeMask)
+	}
+	return nil
+}
+
+func bindingText(b *vault.Binding) string {
+	if b == nil {
+		return "-"
+	}
+	return fmt.Sprintf("%s: %s %s://%s%s via %s", b.Alias, strings.Join(b.Methods, ","), b.Scheme, b.Host, b.PathPrefix, b.Header)
+}
+
+func cmdList(args []string) error {
+	fs := flag.NewFlagSet("list", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "print JSON")
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	resp, err := call(&ipc.Request{Op: ipc.OpList})
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		if resp.Secrets == nil {
+			resp.Secrets = []vault.Meta{}
+		}
+		return json.NewEncoder(os.Stdout).Encode(resp.Secrets)
+	}
+	if len(resp.Secrets) == 0 {
+		fmt.Println("The vault holds no secrets. Add one with: claimtag add NAME")
+		return nil
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "NAME\tMASK\tSAME-SHAPE MASK\tBINDING")
+	for _, s := range resp.Secrets {
+		shape := s.ShapeMask
+		if shape == "" {
+			shape = "-"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", s.Name, s.Mask, shape, bindingText(s.Binding))
+	}
+	return w.Flush()
+}
+
+func cmdRemove(args []string) error {
+	fs := flag.NewFlagSet("remove", flag.ContinueOnError)
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return errors.New("usage: claimtag remove NAME")
+	}
+	resp, err := call(&ipc.Request{Op: ipc.OpRemove, Name: pos[0]})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s is removed. Its mask %s no longer stands for anything.\n", resp.Secret.Name, resp.Secret.Mask)
+	return nil
+}
+
+// namesByID asks the vault for the names behind secret ids.
+func namesByID() map[string]string {
+	out := map[string]string{}
+	if resp, err := call(&ipc.Request{Op: ipc.OpList}); err == nil {
+		for _, s := range resp.Secrets {
+			out[s.ID] = s.Name
+		}
+	}
+	return out
+}
+
+func cmdMaskFile(args []string) error {
+	fs := flag.NewFlagSet("mask-file", flag.ContinueOnError)
+	shape := fs.Bool("shape", false, "use same-shape masks where a secret has one")
+	check := fs.Bool("check", false, "change nothing; exit with an error if a file holds an original")
+	files, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(files) == 0 {
+		return errors.New("usage: claimtag mask-file FILE... [--shape] [--check]")
+	}
+	names := namesByID()
+	dirty := 0
+	for _, path := range files {
+		n, err := maskOneFile(path, *shape, *check, names)
+		if err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		if n > 0 {
+			dirty++
+		}
+	}
+	if *check && dirty > 0 {
+		return fmt.Errorf("%d file(s) hold an original", dirty)
+	}
+	return nil
+}
+
+func maskOneFile(path string, shape, check bool, names map[string]string) (int, error) {
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return 0, err
+	}
+	info, err := os.Stat(real)
+	if err != nil {
+		return 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return 0, errors.New("not a regular file")
+	}
+	if info.Size() > maxFileSize {
+		return 0, fmt.Errorf("larger than %d MiB", maxFileSize>>20)
+	}
+	data, err := os.ReadFile(real)
+	if err != nil {
+		return 0, err
+	}
+	resp, err := call(&ipc.Request{Op: ipc.OpMaskText, Text: data, Shape: shape})
+	secmem.Wipe(data)
+	if err != nil {
+		return 0, err
+	}
+	warnUnknownKeys(path, resp.Text)
+	if len(resp.Hits) == 0 {
+		fmt.Printf("%s: nothing to mask\n", path)
+		return 0, nil
+	}
+	summary := hitSummary(resp.Hits, names)
+	if check {
+		fmt.Printf("%s: holds %d original(s): %s\n", path, len(resp.Hits), summary)
+		return len(resp.Hits), nil
+	}
+	// The masked text replaces the file in one step. No copy of the old content is kept.
+	tmp, err := os.CreateTemp(filepath.Dir(real), ".claimtag-*.tmp")
+	if err != nil {
+		return 0, err
+	}
+	tmpName := tmp.Name()
+	fail := func(err error) (int, error) {
+		tmp.Close()
+		os.Remove(tmpName)
+		return 0, err
+	}
+	if err := tmp.Chmod(info.Mode().Perm()); err != nil {
+		return fail(err)
+	}
+	if _, err := tmp.Write(resp.Text); err != nil {
+		return fail(err)
+	}
+	if err := tmp.Sync(); err != nil {
+		return fail(err)
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpName)
+		return 0, err
+	}
+	if err := os.Rename(tmpName, real); err != nil {
+		os.Remove(tmpName)
+		return 0, err
+	}
+	fmt.Printf("%s: masked %d original(s): %s\n", path, len(resp.Hits), summary)
+	return len(resp.Hits), nil
+}
+
+// hitSummary turns hits into "NAME x2, OTHER x1".
+func hitSummary(hits []match.Hit, names map[string]string) string {
+	count := map[string]int{}
+	for _, h := range hits {
+		name := names[h.ID]
+		if name == "" {
+			name = h.ID
+		}
+		count[name]++
+	}
+	var parts []string
+	for name, n := range count {
+		parts = append(parts, fmt.Sprintf("%s x%d", name, n))
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, ", ")
+}
+
+func cmdFilter(args []string) error {
+	fs := flag.NewFlagSet("filter", flag.ContinueOnError)
+	shape := fs.Bool("shape", false, "use same-shape masks where a secret has one")
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	data, err := io.ReadAll(io.LimitReader(os.Stdin, maxFileSize+1))
+	if err != nil {
+		return err
+	}
+	defer secmem.Wipe(data)
+	if len(data) > maxFileSize {
+		return fmt.Errorf("the input is larger than %d MiB", maxFileSize>>20)
+	}
+	// If the vault cannot mask, nothing is written at all: the input is never passed through unfiltered.
+	resp, err := call(&ipc.Request{Op: ipc.OpMaskText, Text: data, Shape: *shape})
+	if err != nil {
+		return err
+	}
+	_, err = os.Stdout.Write(resp.Text)
+	return err
+}
+
+func cmdReveal(args []string) error {
+	fs := flag.NewFlagSet("reveal", flag.ContinueOnError)
+	fd := passFlag(fs)
+	allowPipe := fs.Bool("allow-pipe", false, "print even when standard output is not a terminal")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return errors.New("usage: claimtag reveal NAME")
+	}
+	if !stdoutIsTerminal() && !*allowPipe {
+		return errors.New("standard output is not a terminal, so the original is not printed. Use --allow-pipe if you mean it")
+	}
+	pass, err := readPassphrase("Passphrase, again, to reveal "+pos[0]+": ", *fd)
+	if err != nil {
+		return err
+	}
+	defer secmem.Wipe(pass)
+	resp, err := call(&ipc.Request{Op: ipc.OpReveal, Name: pos[0], Passphrase: pass})
+	if err != nil {
+		return err
+	}
+	defer secmem.Wipe(resp.Value)
+	os.Stdout.Write(resp.Value)
+	os.Stdout.Write([]byte("\n"))
+	return nil
+}
+
+func cmdLog(args []string) error {
+	fs := flag.NewFlagSet("log", flag.ContinueOnError)
+	n := fs.Int("n", 30, "number of entries")
+	asJSON := fs.Bool("json", false, "print the raw JSON lines")
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	resp, err := call(&ipc.Request{Op: ipc.OpLog, Limit: *n})
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		for _, e := range resp.Entries {
+			fmt.Println(string(e))
+		}
+		return nil
+	}
+	names := namesByID()
+	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "TIME\tOPERATION\tRESULT\tPROGRAM (PID)\tSECRET\tRECEIVED")
+	for _, raw := range resp.Entries {
+		var e audit.Entry
+		if json.Unmarshal(raw, &e) != nil {
+			continue
+		}
+		who := "-"
+		if e.Caller != nil {
+			who = fmt.Sprintf("%s (%d)", filepath.Base(e.Caller.Exe), e.Caller.PID)
+		}
+		if e.Claimed != nil && e.Claimed.Agent != "" {
+			who += " for " + e.Claimed.Agent + "?"
+		}
+		var secrets []string
+		for _, id := range e.SecretIDs {
+			if name := names[id]; name != "" {
+				secrets = append(secrets, name)
+			} else {
+				secrets = append(secrets, id[:8])
+			}
+		}
+		secret := strings.Join(secrets, ",")
+		if secret == "" {
+			secret = "-"
+		}
+		result := e.Result
+		if e.Reason != "" && e.Result != audit.OK {
+			result += ": " + e.Reason
+		}
+		when := e.Time
+		if len(when) >= 19 {
+			when = when[:19]
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", when, e.Op, result, who, secret, e.Received)
+	}
+	return w.Flush()
+}
+
+func cmdStatus(args []string) error {
+	fs := flag.NewFlagSet("status", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "print JSON")
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	resp, err := call(&ipc.Request{Op: ipc.OpStatus})
+	if err != nil {
+		return err
+	}
+	st := resp.Status
+	if *asJSON {
+		return json.NewEncoder(os.Stdout).Encode(st)
+	}
+	state := "unlocked"
+	switch {
+	case !st.Initialized:
+		state = "no vault yet (run 'claimtag init')"
+	case st.Locked:
+		state = "locked (run 'claimtag unlock')"
+	}
+	fmt.Printf("Service:  claimtagd %s, running\n", st.Version)
+	fmt.Printf("Vault:    %s\n", state)
+	fmt.Printf("Secrets:  %d\n", st.Secrets)
+	if st.Broker != "" {
+		fmt.Printf("Broker:   http://%s\n", st.Broker)
+	}
+	if st.Dumpable {
+		fmt.Println("Warning:  the service's memory is readable by other programs of this user (not marked non-dumpable)")
+	}
+	if st.LockFailures > 0 {
+		fmt.Printf("Warning:  %d secret buffer(s) could not be locked into memory and may reach swap (raise 'ulimit -l')\n", st.LockFailures)
+	}
+	return nil
+}
