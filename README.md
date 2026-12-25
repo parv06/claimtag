@@ -180,6 +180,13 @@ Supported: Claude Code, Codex, GitHub Copilot, Grok Build, Gemini CLI, Windsurf,
 
 **Clipboard (Linux).** `claimtag clipboard install` starts a guard each time you sign in to the desktop. When you copy text that holds a secret the vault knows, the clipboard is taken over with the same text, masked. `claimtag clipboard copy NAME` is for the times you do want the original: one paste, then it is gone. It works on X11 and on GNOME under Wayland; [docs/CLIPBOARD.md](docs/CLIPBOARD.md) says what it cannot do.
 
+**Key files that cannot be masked (Linux, optional).** `~/.aws/credentials` and SSH private keys have to hold the real thing. The `.deb` installs `claimtag-guard`, a small root service that is off until you turn it on. The kernel asks it before such a file is opened, and it refuses a program that an AI tool started, whatever the command looked like:
+
+    sudo claimtag-guard check                      # says what the settings cover; changes nothing
+    sudo systemctl enable --now claimtag-guard
+
+It also stops your AI tool from running `aws`, `gcloud` or `gh` with your stored login, which is why it is your decision. [docs/GUARD.md](docs/GUARD.md) lists what it stops and what gets around it.
+
 **Editors.** Plugins for VS Code and JetBrains IDEs are in `editors/`. They show what a mask stands for and warn when an original is typed into a file.
 
 ## Everyday commands
@@ -203,6 +210,7 @@ Supported: Claude Code, Codex, GitHub Copilot, Grok Build, Gemini CLI, Windsurf,
 | `claimtag reveal NAME` | Print an original, after the passphrase is entered again |
 | `claimtag clipboard watch` | Linux: swap a copied secret for its mask. `clipboard install` starts it at sign-in; `clipboard copy NAME` puts an original on the clipboard for one paste |
 | `claimtag service install` / `uninstall` / `status` | Start the vault at sign-in |
+| `claimtag-guard check` / `status` / `log` | Linux, as root: the file-open guard's settings, state and record of refused opens |
 
 `claimtag` with no arguments lists every command.
 
@@ -218,6 +226,7 @@ Supported: Claude Code, Codex, GitHub Copilot, Grok Build, Gemini CLI, Windsurf,
 | Editor plugins | Hover on a mask, a warning on an original, a quick fix | `editors/` |
 | Ignore files | Writes `.aiignore`, `.cursorignore` and the like for key files that cannot be masked | `claimtag ignore sync` |
 | Clipboard guard | Linux: swaps a copied secret for its mask, on X11 and on GNOME under Wayland ([docs/CLIPBOARD.md](docs/CLIPBOARD.md)) | `claimtag clipboard` |
+| File-open guard | Linux: an optional root service that refuses a program an AI tool started when it opens a key file such as `~/.aws/credentials` ([docs/GUARD.md](docs/GUARD.md)) | `cmd/claimtag-guard` |
 | Test bench | Runs known leak routes against the tool and reports which ones leak | `leak-bench/` |
 
 ## Linux, macOS and Windows compared
@@ -235,6 +244,7 @@ The design is the same everywhere. How the operating system is asked differs, an
 | Protected paths in another case (`~/.SSH`) are caught | Not needed | Yes | Yes |
 | Passphrase from a script (`--passphrase-fd`) | Yes | Yes | No |
 | Clipboard guard | X11, and GNOME under Wayland | No | No |
+| File-open guard for key files | Yes (`.deb`, off until turned on) | No | No |
 | VS Code plugin reaches the vault | Yes | Expected, not run | No |
 
 On Windows, a program running as you can read the vault's memory while it is unlocked. Lock the vault when you are not using it. The full table, with the system calls behind each row and the file locations, is in [docs/PLATFORMS.md](docs/PLATFORMS.md).
@@ -252,7 +262,7 @@ Three things stay open in every version of this design. The full list, with the 
 Also not stopped:
 
 - **Secrets the vault was never told about.** Only key formats of well-known providers are recognised, and those only as a warning.
-- **Shell commands an AI tool runs.** The hook reads the command's text. A path built at run time gets past it.
+- **Shell commands an AI tool runs.** The hook reads the command's text. A path built at run time gets past it. On Linux the file-open guard closes this for the key files it is told about, when you have turned it on; a job the tool hands to `cron`, `systemd-run` or a container still gets through.
 - **Failed commands, and tools that do not let a hook change output.** Their output reaches the model unmasked. See the table in `docs/INTEGRATIONS.md`.
 - **Images, PDFs and archives** in the browser, sites the extension has no permission for, and desktop apps.
 - **A program running as you**, wherever the vault runs as you too: the development setup on Linux, and every setup on macOS and Windows. It can stop the vault or replace its programs. The Linux `.deb` narrows this with a separate system user.
@@ -291,7 +301,7 @@ Yes. It is random and opens nothing without your vault.
 
 ## Documents
 
-[SPEC](docs/SPEC.md) · [THREAT-MODEL](docs/THREAT-MODEL.md) · [COMPARISON](docs/COMPARISON.md) · [PLATFORMS](docs/PLATFORMS.md) · [INSTALL](docs/INSTALL.md) · [CRYPTO](docs/CRYPTO.md) · [PROTOCOL](docs/PROTOCOL.md) · [BROKER](docs/BROKER.md) · [CLIPBOARD](docs/CLIPBOARD.md) · [INTEGRATIONS](docs/INTEGRATIONS.md) · [PERFORMANCE](docs/PERFORMANCE.md) · [RELEASE](docs/RELEASE.md)
+[SPEC](docs/SPEC.md) · [THREAT-MODEL](docs/THREAT-MODEL.md) · [COMPARISON](docs/COMPARISON.md) · [PLATFORMS](docs/PLATFORMS.md) · [INSTALL](docs/INSTALL.md) · [CRYPTO](docs/CRYPTO.md) · [PROTOCOL](docs/PROTOCOL.md) · [BROKER](docs/BROKER.md) · [CLIPBOARD](docs/CLIPBOARD.md) · [GUARD](docs/GUARD.md) · [INTEGRATIONS](docs/INTEGRATIONS.md) · [PERFORMANCE](docs/PERFORMANCE.md) · [RELEASE](docs/RELEASE.md)
 
 ## Contributing
 

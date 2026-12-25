@@ -17,6 +17,8 @@ Project files hold masks. Originals live in one local vault and leave it only in
 | Browser helper | `claimtag-host` | No. It relays text between the extension and the vault | Built |
 | Browser extension | `extension/` | No. Without the vault it knows only format rules | Built |
 | Editor plugins | `editors/` | No | Built |
+| Clipboard guard (Linux) | `claimtag clipboard watch` | No. It sends copied text to the vault and gets masked text back | Built |
+| File-open guard (Linux, optional) | `claimtag-guard` | No. It never reads the files it guards, and it does not talk to the vault | Built |
 
 Rule for every part: a message type that carries an original toward a client exists exactly once (`reveal`). Everything else returns masks, names, ids or status.
 
@@ -243,6 +245,10 @@ Each of these has a test. A release fails if one breaks.
 
 The Debian package runs `claimtagd` as the system user `claimtag`, started by systemd, with its socket at `/run/claimtag/claimtagd.sock` and its vault and log in `/var/lib/claimtag`. The service answers one owner, named in the root-owned file `/etc/claimtag/owner`; every other user is refused and logged. The caller's user id comes from the kernel. A client uses the user's own service if one is running, otherwise the packaged one. Details are in `INSTALL.md`.
 
+### File-open guard
+
+The package also installs `claimtag-guard`, a second service that is off until the owner enables it. It runs as root with five capabilities, uses fanotify permission events to be asked before a listed file is opened or read, and refuses a program that an AI tool started. It follows the kernel's process events so that a program which detached from its tool is still refused. It holds no secret, reads none of the files it guards and never talks to the vault; its settings are `/etc/claimtag/guard.conf`, its log `/var/log/claimtag/guard.log` (root and the group `adm`). When it is not running, nothing is refused. `GUARD.md` has the settings, the limits and what was tested.
+
 ## 17. Out of scope for version 1
 
-A separate system user for the vault on macOS and Windows (both run the vault as the signed-in user; see `PLATFORMS.md`), the TPM backend, a clipboard guard for macOS, Windows and Wayland desktops other than GNOME, a GNOME Shell extension, a file-open watcher, publishing to any store, anything paid, a desktop app.
+A separate system user for the vault on macOS and Windows (both run the vault as the signed-in user; see `PLATFORMS.md`), the TPM backend, a clipboard guard for macOS, Windows and Wayland desktops other than GNOME, a GNOME Shell extension, a file-open guard for macOS and Windows, publishing to any store, anything paid, a desktop app.

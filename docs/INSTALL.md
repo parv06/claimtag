@@ -83,10 +83,11 @@ Build the package (this needs [GoReleaser](https://goreleaser.com)), then instal
 
 The package:
 
-- installs `claimtag`, `claimtagd` and `claimtag-host` into `/usr/bin`, owned by root;
+- installs `claimtag`, `claimtagd`, `claimtag-host` and `claimtag-guard` into `/usr/bin`, owned by root;
 - creates the system user `claimtag`;
 - installs and starts the service `claimtagd.service`;
-- writes your login name into `/etc/claimtag/owner`. The vault answers that one user and refuses everyone else.
+- writes your login name into `/etc/claimtag/owner`. The vault answers that one user and refuses everyone else;
+- installs the file-open guard, `claimtag-guard.service`, and leaves it **off** (see below).
 
 Then, as yourself:
 
@@ -106,6 +107,19 @@ If the install was not run with `sudo` by the person who will use the vault, set
 The unit file (`/usr/lib/systemd/system/claimtagd.service`) gives the service no capabilities, a read-only view of the system, no access to home folders, and write access to two folders only: `/run/claimtag` (its socket) and `/var/lib/claimtag` (the vault file and the audit log).
 
 Because the service cannot see home folders, the list of protected paths (`claimtag protect`) and every file that `claimtag mask-file` changes are handled by the `claimtag` command, which runs as you.
+
+### The file-open guard (optional)
+
+`~/.aws/credentials`, SSH private keys and the like cannot be masked. The guard is a second service, run as root, that the kernel asks before such a file is opened. It refuses a program that an AI tool started and lets every other program through.
+
+    sudo claimtag-guard check                      # reads /etc/claimtag/guard.conf, says what it covers, changes nothing
+    sudo systemctl enable --now claimtag-guard
+    claimtag-guard status
+    sudo claimtag-guard log --denied               # what was refused, and to which program
+
+To try it without refusing anything, write `mode observe` into `/etc/claimtag/guard.conf` first. To turn it off: `sudo systemctl disable --now claimtag-guard`.
+
+Know before you turn it on: an AI tool can then no longer run `aws`, `gcloud`, `kubectl` or `gh` with your stored login, and `git push` over SSH works for it only with a key loaded in an `ssh-agent`. The guard stops what a tool starts itself, not a job the tool hands to `cron`, `systemd-run` or a container. [GUARD.md](GUARD.md) has the settings and every limit.
 
 ### Remove
 

@@ -24,6 +24,7 @@ Until the experimental jobs are green and someone has used it on a real machine,
 | Keys kept out of crash dumps | `MADV_DONTDUMP`, core dumps off | Core dumps off | Crash dialog off |
 | Memory closed to your other programs | Yes: the process is marked non-dumpable | Mostly: debuggers are refused (`PT_DENY_ATTACH`) | **No** |
 | Vault as a separate system user | Yes, with the `.deb` | No | No |
+| Key files closed to what an AI tool starts | Optional root service `claimtag-guard`: fanotify permission events and the kernel's process events (`GUARD.md`) | No | No |
 | Start at sign-in (`claimtag service install`) | systemd user unit | launchd agent | A value under `HKCU\...\CurrentVersion\Run` |
 | Vault file | `~/.local/share/claimtag/vault.json` | `~/Library/Application Support/claimtag/vault.json` | `%LOCALAPPDATA%\claimtag\vault.json` |
 | Audit log | `~/.local/state/claimtag/audit.jsonl` | `~/Library/Logs/claimtag/audit.jsonl` | `%LOCALAPPDATA%\claimtag\audit.jsonl` |
