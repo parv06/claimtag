@@ -1,0 +1,57 @@
+[Unit]
+Description=claimtag vault service
+Documentation=file:///usr/share/doc/claimtag/INSTALL.md
+After=network.target
+# Without an owner the service has nobody to answer and does not start.
+ConditionPathExists=/etc/claimtag/owner
+
+[Service]
+Type=simple
+User=claimtag
+Group=claimtag
+ExecStart=/usr/bin/claimtagd \
+    --socket /run/claimtag/claimtagd.sock \
+    --vault /var/lib/claimtag/vault.json \
+    --audit /var/lib/claimtag/audit.jsonl \
+    --owner-file /etc/claimtag/owner
+Restart=on-failure
+RestartSec=2
+
+# Folders the service may write to. systemd creates them with these modes.
+RuntimeDirectory=claimtag
+RuntimeDirectoryMode=0755
+StateDirectory=claimtag
+StateDirectoryMode=0700
+UMask=0077
+
+# The vault keeps its keys in locked memory and never writes a core file.
+LimitMEMLOCK=infinity
+LimitCORE=0
+
+# Everything else is closed.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallFilter=mlock mlock2 munlock setrlimit prlimit64
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,4 @@
+# The one user the claimtag vault answers. Write that user's login name on a
+# line of its own, then run: sudo systemctl restart claimtagd
+#
+# Every other user is refused, and each refusal is written to the log.
