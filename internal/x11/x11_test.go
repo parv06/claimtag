@@ -392,8 +392,19 @@ func TestEventsKeepTheirOrder(t *testing.T) {
 	f.before = [][32]byte{gone}
 	f.mu.Unlock()
 	c.Atom("TEXT")
-	if ev, _ := c.Next(time.Second); ev.Kind != OwnerChanged || ev.Owner != None {
+	if ev, _ := c.Next(time.Second); ev.Kind != OwnerChanged || ev.Owner != None || !ev.Gone {
 		t.Errorf("after the owner went away: %+v", ev)
+	}
+	// The owner gave the selection up itself: no owner, and not gone.
+	var gaveUp [32]byte
+	gaveUp[0] = 87
+	le.PutUint32(gaveUp[12:], clip)
+	f.mu.Lock()
+	f.before = [][32]byte{gaveUp}
+	f.mu.Unlock()
+	c.Atom("TIMESTAMP")
+	if ev, _ := c.Next(time.Second); ev.Kind != OwnerChanged || ev.Owner != None || ev.Gone {
+		t.Errorf("after the owner gave it up: %+v", ev)
 	}
 }
 
@@ -413,5 +424,26 @@ func TestRefusedAndCutOff(t *testing.T) {
 	}
 	if _, err := c.Next(time.Second); err == nil || errors.Is(err, ErrTimeout) {
 		t.Errorf("a wait on a server that has gone: %v", err)
+	}
+}
+
+// Two windows of one connection are one program; the server's own ids and
+// those of another connection are not.
+func TestSameClient(t *testing.T) {
+	c := &Conn{idBase: 0x200000, idMask: 0x1fffff}
+	for _, k := range []struct {
+		a, b uint32
+		same bool
+	}{
+		{0x200014, 0x200015, true},
+		{0x200014, 0x200014, true},
+		{0x200014, 0x3fffff, true},
+		{0x200014, 0x400002, false},
+		{0x200014, 0x14, false},
+		{0x1200014, 0x200014, false},
+	} {
+		if got := c.SameClient(k.a, k.b); got != k.same {
+			t.Errorf("SameClient(%#x, %#x) = %v, want %v", k.a, k.b, got, k.same)
+		}
 	}
 }

@@ -60,6 +60,9 @@ type Event struct {
 	Property  uint32
 	Time      uint32
 	Deleted   bool // PropertyNotify: the property was deleted, not written
+	// Gone, for OwnerChanged without an owner: the owner's window or program
+	// went away. Otherwise the owner gave the selection up itself.
+	Gone bool
 }
 
 // ErrTimeout is returned when nothing arrived in the time given.
@@ -405,7 +408,7 @@ func (c *Conn) keep(p []byte) {
 		// client has gone, and carry no owner.
 		e = Event{Kind: OwnerChanged, Window: u(4), Owner: u(8), Selection: u(12), Time: u(16)}
 		if p[1] != 0 {
-			e.Owner = None
+			e.Owner, e.Gone = None, true
 		}
 	default:
 		return
@@ -603,6 +606,11 @@ func (c *Conn) changeProperty(mode byte, win, property, typ uint32, format byte,
 	}
 	return c.check(seq)
 }
+
+// SameClient reports whether two ids, such as two windows, belong to one
+// connection. The server gives every connection a range of ids of its own,
+// and a program may ask for a selection from a new window each time.
+func (c *Conn) SameClient(a, b uint32) bool { return a&^c.idMask == b&^c.idMask }
 
 // MaxProperty is the largest value ChangeProperty can write in one request.
 func (c *Conn) MaxProperty() int { return c.maxReq - 32 }
