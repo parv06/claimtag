@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"claimtag/internal/audit"
 	"claimtag/internal/identity"
 	"claimtag/internal/ipc"
 	"claimtag/internal/paths"
@@ -410,5 +411,27 @@ func TestUnlockOnAnOpenVaultDoesNotEndTheCount(t *testing.T) {
 	}
 	if srv.pass.fails != 0 {
 		t.Errorf("the right passphrase did not end the count: %d", srv.pass.fails)
+	}
+}
+
+// Ask for more of the log than one answer holds, and the newest entries come.
+func TestALogLargerThanAnAnswer(t *testing.T) {
+	sock, s := startServer(t, 0)
+	do(t, sock, &ipc.Request{Op: ipc.OpInit, Passphrase: []byte("FAKE passphrase for a test")})
+	long := strings.Repeat("a long reason ", 300)
+	const written = 3000 // about 12 MiB
+	for i := 1; i <= written; i++ {
+		if err := s.log.Write(audit.Entry{Op: fmt.Sprint("test-", i), Result: audit.Refused, Reason: long}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries := do(t, sock, &ipc.Request{Op: ipc.OpLog, Limit: 50000}).Entries
+	if len(entries) < 1000 || len(entries) >= written {
+		t.Fatalf("%d entries", len(entries))
+	}
+	for i, raw := range entries {
+		if want := fmt.Sprintf(`"op":"test-%d"`, written-len(entries)+i+1); !strings.Contains(string(raw), want) {
+			t.Fatalf("entry %d of the answer is not %s: %.120s", i, want, raw)
+		}
 	}
 }

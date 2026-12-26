@@ -101,6 +101,7 @@ First public version of the source. No release has been tagged and no package ha
 - Fake key-shaped values in tests are written so that secret scanners do not take them for keys.
 - The release archives no longer record the login name of whoever built them, nor the dates of the files on that machine: every file carries the commit's date and `root`.
 - The macOS and Windows tests on GitHub are a workflow of their own, `platforms`, so that the `ci` result speaks for Linux alone. macOS is asked for on both processors, a second workflow starts a job again when GitHub had no machine for it (that happened twice on 25 December 2026), and the jobs also run once a week.
+- `claimtag log` shows entries that follow each other and say the same as one line, with their number. `-n` counts lines, `--json` still prints every entry, and `-n` over 10,000 no longer falls back to 50.
 
 ### Added
 

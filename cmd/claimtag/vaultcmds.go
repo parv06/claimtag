@@ -449,12 +449,21 @@ func cmdReveal(args []string) error {
 
 func cmdLog(args []string) error {
 	fs := flag.NewFlagSet("log", flag.ContinueOnError)
-	n := fs.Int("n", 30, "number of entries")
-	asJSON := fs.Bool("json", false, "print the raw JSON lines")
+	n := fs.Int("n", 30, "number of lines; entries that follow each other and say the same are one line")
+	asJSON := fs.Bool("json", false, "print the raw JSON lines, one for each entry")
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}
-	resp, err := call(&ipc.Request{Op: ipc.OpLog, Limit: *n})
+	if *n < 1 {
+		return errors.New("-n takes a number from 1 on")
+	}
+	limit := *n
+	if !*asJSON {
+		// An editor asks about a file at every pause in the typing. Such lines
+		// are shown as one, so more are fetched than are shown.
+		limit = max(min(*n*40, 5000), *n)
+	}
+	resp, err := call(&ipc.Request{Op: ipc.OpLog, Limit: limit})
 	if err != nil {
 		return err
 	}
@@ -464,10 +473,26 @@ func cmdLog(args []string) error {
 		}
 		return nil
 	}
-	names := namesByID()
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "TIME\tOPERATION\tRESULT\tPROGRAM (PID)\tSECRET\tRECEIVED")
-	for _, raw := range resp.Entries {
+	rows := logRows(resp.Entries, namesByID())
+	for _, r := range rows[max(0, len(rows)-*n):] {
+		fmt.Fprintln(w, r)
+	}
+	return w.Flush()
+}
+
+// logRows turns entries of the log into the lines that are shown. Entries that
+// follow each other and say the same are one line, with their number and the
+// time of the last one. Everything that differs keeps a line of its own, so
+// nothing can hide behind a number.
+func logRows(entries []json.RawMessage, names map[string]string) []string {
+	type row struct {
+		when, rest string
+		times      int
+	}
+	var rows []row
+	for _, raw := range entries {
 		var e audit.Entry
 		if json.Unmarshal(raw, &e) != nil {
 			continue
@@ -506,9 +531,22 @@ func cmdLog(args []string) error {
 		if e.Dest != nil && e.Dest.Alias != "" {
 			op += " " + e.Dest.Alias // the gate, or the binding
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", show(when), show(op), show(result), show(who), show(secret), show(e.Received))
+		rest := strings.Join([]string{show(op), show(result), show(who), show(secret), show(e.Received)}, "\t")
+		if n := len(rows); n > 0 && rows[n-1].rest == rest {
+			rows[n-1].when, rows[n-1].times = show(when), rows[n-1].times+1
+			continue
+		}
+		rows = append(rows, row{show(when), rest, 1})
 	}
-	return w.Flush()
+	out := make([]string, 0, len(rows))
+	for _, r := range rows {
+		line := r.when + "\t" + r.rest
+		if r.times > 1 {
+			line += fmt.Sprintf(" (%d times)", r.times)
+		}
+		out = append(out, line)
+	}
+	return out
 }
 
 // callerLabel is what the log's table shows for a caller: its program

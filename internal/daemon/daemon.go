@@ -779,13 +779,19 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 		return &ipc.Response{OK: true, Secret: &m}, okEntry(audit.GotMetadata, m.ID)
 
 	case ipc.OpLog:
-		n := req.Limit
-		if n <= 0 || n > 10000 {
+		n := min(req.Limit, 10000)
+		if n <= 0 {
 			n = 50
 		}
 		entries, err := s.log.Tail(n)
 		if err != nil {
 			return refuse(ipc.CodeError, "the audit log could not be read")
+		}
+		for i, size := len(entries)-1, 0; i >= 0; i-- { // the newest, as many as fit into one answer
+			if size += len(entries[i]) + 1; size > ipc.MaxFrame/2 {
+				entries = entries[i+1:]
+				break
+			}
 		}
 		return &ipc.Response{OK: true, Entries: entries}, okEntry(audit.GotMetadata)
 
