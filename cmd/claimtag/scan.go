@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -163,8 +162,9 @@ type unknown struct {
 // is passed over, and so is a mask that has the shape of a key on purpose.
 func unknowns(name string, text []byte, askVault bool) []unknown {
 	var out []unknown
+	allowed := detect.Allowed(text)
 	for _, f := range detect.Search(text, detect.Options{Name: name, Depth: detect.DefaultDepth}) {
-		if allowed(text, f.Line, 1+bytes.Count(text[f.Start:f.End], []byte{'\n'})) || isMask(string(text[f.Start:f.End]), askVault) {
+		if allowed(f) || isMask(string(text[f.Start:f.End]), askVault) {
 			continue
 		}
 		out = append(out, describe(f))
@@ -183,16 +183,6 @@ func describe(f detect.Find) unknown {
 		return unknown{f, "secret-name", f.Under}
 	}
 	return unknown{f, "secret-name", f.Under + " (" + f.Name + ")"}
-}
-
-// allowed says whether one of n lines, from line on, holds the allow word.
-func allowed(text []byte, line, n int) bool {
-	for ; n > 0; line, n = line+1, n-1 {
-		if bytes.Contains(lineText(text, line), allowWord) {
-			return true
-		}
-	}
-	return false
 }
 
 // scanner collects findings over many files.
@@ -329,21 +319,7 @@ func lineOf(data []byte, offset int) int {
 	return 1 + bytes.Count(data[:offset], []byte("\n"))
 }
 
-func lineText(data []byte, line int) []byte {
-	for i := 1; i < line; i++ {
-		nl := bytes.IndexByte(data, '\n')
-		if nl < 0 {
-			return nil
-		}
-		data = data[nl+1:]
-	}
-	if nl := bytes.IndexByte(data, '\n'); nl >= 0 {
-		data = data[:nl]
-	}
-	return data
-}
-
-var allowWord = []byte("claimtag:allow")
+var allowWord = []byte(detect.AllowWord)
 
 // isMask says whether s is a mask: a plain one by its prefix, a same-shape
 // one by asking the vault, when one answers.
@@ -391,6 +367,21 @@ type pieces struct {
 	allowed map[int]bool    // the lines that hold the allow word
 }
 
+// allowedLines returns the numbers of the lines that hold the allow word.
+func allowedLines(text []byte) map[int]bool {
+	out := map[int]bool{}
+	line := 1
+	for i := 0; ; {
+		j := bytes.Index(text[i:], allowWord)
+		if j < 0 {
+			return out
+		}
+		line += bytes.Count(text[i:i+j], []byte{'\n'})
+		out[line] = true
+		i += j + len(allowWord)
+	}
+}
+
 // part scans a whole file, or with pc one piece of a file.
 func (s *scanner) part(show, tool string, data []byte, depth how, pc *pieces) error {
 	add := func(f finding) {
@@ -434,16 +425,12 @@ func (s *scanner) part(show, tool string, data []byte, depth how, pc *pieces) er
 	if depth == knownOnly {
 		return nil
 	}
+	allowed := allowedLines(text)
 	if pc != nil {
 		// A line may be cut where a piece ends, with the allow word in
 		// the other part: large collects the lines and decides at the end.
-		for i := 0; ; {
-			j := bytes.Index(text[i:], allowWord)
-			if j < 0 {
-				break
-			}
-			pc.allowed[pc.lines+lineOf(text, i+j)] = true
-			i += j + len(allowWord)
+		for l := range allowed {
+			pc.allowed[pc.lines+l] = true
 		}
 	}
 	reported := map[int]bool{}
@@ -468,9 +455,9 @@ func (s *scanner) part(show, tool string, data []byte, depth how, pc *pieces) er
 		for _, e := range parseEnv(text).Entries {
 			// A finding on any of its lines, or the word that allows one,
 			// speaks for the whole value.
-			told := allowed(text, e.Line, e.Lines)
+			told := false
 			for l := e.Line; l < e.Line+e.Lines; l++ {
-				told = told || reported[l]
+				told = told || reported[l] || allowed[l]
 			}
 			v := string(e.Value)
 			if told || isMask(v, s.vault != "absent") {
@@ -611,42 +598,12 @@ func binary(data []byte) bool {
 type ignoreList []string
 
 func readIgnore(root string, extra []string) ignoreList {
-	out := ignoreList(extra)
-	raw, err := os.ReadFile(filepath.Join(root, ".claimtagignore"))
-	if err != nil {
-		return out
-	}
-	for _, line := range strings.Split(string(raw), "\n") {
-		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
-			out = append(out, line)
-		}
-	}
-	return out
+	return append(ignoreList(extra), detect.ReadIgnore(root)...)
 }
 
 // match reports whether rel, a path with forward slashes below the top of
 // the project, is to be skipped.
-func (ig ignoreList) match(rel string) bool {
-	for _, p := range ig {
-		p = strings.TrimPrefix(filepath.ToSlash(p), "./")
-		if dir := strings.TrimSuffix(p, "/"); dir != p {
-			if rel == dir || strings.HasPrefix(rel, dir+"/") || strings.Contains("/"+rel+"/", "/"+dir+"/") && !strings.Contains(dir, "/") {
-				return true
-			}
-			continue
-		}
-		if ok, _ := path.Match(p, rel); ok {
-			return true
-		}
-		if ok, _ := path.Match(p, path.Base(rel)); ok && !strings.Contains(p, "/") {
-			return true
-		}
-		if strings.HasPrefix(rel, p+"/") {
-			return true
-		}
-	}
-	return false
-}
+func (ig ignoreList) match(rel string) bool { return detect.Ignore(ig).Match(rel) }
 
 // project walks a folder.
 func (s *scanner) project(root string, ig ignoreList) error {

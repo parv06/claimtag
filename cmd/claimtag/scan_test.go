@@ -95,8 +95,9 @@ func TestLinesAndBinary(t *testing.T) {
 	if lineOf(data, 0) != 1 || lineOf(data, 4) != 2 || lineOf(data, len(data)) != 3 || lineOf(data, 99) != 1 {
 		t.Error("lineOf counts wrongly")
 	}
-	if string(lineText(data, 2)) != "two" || string(lineText(data, 3)) != "three" || lineText(data, 9) != nil {
-		t.Error("lineText cuts wrongly")
+	marked := allowedLines([]byte("a\nclaimtag:allow b claimtag:allow\n\nc # claimtag:allow"))
+	if len(marked) != 2 || !marked[2] || !marked[4] {
+		t.Errorf("the lines with the allow word are %v, want 2 and 4", marked)
 	}
 	if binary(data) || !binary([]byte("\x7fELF\x00\x01")) {
 		t.Error("binary guesses wrongly")

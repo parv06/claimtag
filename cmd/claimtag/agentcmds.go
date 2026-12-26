@@ -32,6 +32,7 @@ func init() {
 type vaultClient struct {
 	agent, event string
 	names        map[string]string
+	masks        map[string]bool
 	// later holds the notes for the audit log until the answer is out:
 	// see cmdHook. It is nil where notes are sent at once.
 	later *[]*ipc.Note
@@ -75,6 +76,26 @@ func (c *vaultClient) Mask(text string) (string, []hook.Found, error) {
 		found = append(found, hook.Found{Name: name, Mask: h.Mask})
 	}
 	return string(resp.Text), found, nil
+}
+
+// IsMask goes by the list of the masks, which is asked for once: an output
+// can hold very many values that look like keys.
+func (c *vaultClient) IsMask(text string) bool {
+	if strings.HasPrefix(text, "ctag_") {
+		return true
+	}
+	if c.masks == nil {
+		c.masks = map[string]bool{}
+		if list, err := c.List(); err == nil {
+			for _, m := range list {
+				c.masks[m.Mask] = true
+				if m.ShapeMask != "" {
+					c.masks[m.ShapeMask] = true
+				}
+			}
+		}
+	}
+	return c.masks[text]
 }
 
 func (c *vaultClient) Summary() (int, string, error) {
@@ -203,7 +224,12 @@ func cmdHook(args []string) error {
 		// Too large to read, so not judged: see hook.Oversize.
 		out = hook.Oversize(*agent, raw[:hook.MaxEvent], hint, client)
 	} else {
-		out = hook.Run(*agent, raw, hint, client, policy())
+		p := policy()
+		// The owner can switch the guessing off. The variable is read from the
+		// environment of the AI tool, which a command that the tool runs does
+		// not change.
+		p.KnownOnly = os.Getenv("CLAIMTAG_HIDE_UNKNOWN") == "off"
+		out = hook.Run(*agent, raw, hint, client, p)
 	}
 	if len(out.Stdout) > 0 {
 		os.Stdout.Write(append(out.Stdout, '\n'))

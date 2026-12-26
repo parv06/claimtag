@@ -1,0 +1,258 @@
+package hook
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Values nobody told the vault about. All are made up, and put together here
+// so that no scanner takes this file for a leak.
+var (
+	unknownKey  = "Zq7Lk2" + "FAKE" + "Xw9Rt4Vn8Pc3Bh6Md"
+	unknownWord = "Nutmeg" + "84!FAKE"
+)
+
+func ask(t *testing.T, agent string, v Vault, p Policy, event any) (string, map[string]any) {
+	t.Helper()
+	raw, err := json.Marshal(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := Run(agent, raw, Hint{}, v, p)
+	var m map[string]any
+	if len(out.Stdout) > 0 {
+		if err := json.Unmarshal(out.Stdout, &m); err != nil {
+			t.Fatalf("the answer is not JSON: %s", out.Stdout)
+		}
+	}
+	return string(out.Stdout) + out.Stderr, m
+}
+
+type obj = map[string]any
+
+// What looks like a secret and is not in the vault does not reach the model
+// in tool output.
+func TestUnknownSecretsInOutput(t *testing.T) {
+	_, project, policy := testHome(t)
+	os.WriteFile(filepath.Join(project, ".claimtagignore"), []byte("keys/\n"), 0o600)
+	bash := func(command, out string) obj {
+		return obj{"tool_name": "Bash", "tool_input": obj{"command": command}, "tool_response": obj{"stdout": out, "stderr": "", "interrupted": false, "isImage": false}}
+	}
+	read := func(file, content string) obj {
+		return obj{"tool_name": "Read", "tool_input": obj{"file_path": filepath.Join(project, file)},
+			"tool_response": obj{"type": "text", "file": obj{"filePath": filepath.Join(project, file), "content": content, "numLines": 3}}}
+	}
+	for _, c := range []struct {
+		what  string
+		event obj
+		value string // must not be in the answer
+		has   string // must be in the answer, "" for an answer that stays away
+	}{
+		{"a YAML file", read("config.yaml", "db:\n  password: "+unknownWord+"\n  port: 80\n"), unknownWord, "db:\n  password: [hidden by claimtag: a value (1)]\n  port: 80\n"},
+		{"a weak password in a real .env", read(".env", "DB_PASSWORD=supersecret\nPORT=80\n"), "supersecret", "DB_PASSWORD=[hidden by claimtag: a value (1)]\nPORT=80\n"},
+		{"an example of a .env", read(".env.example", "DB_PASSWORD=supersecret\n"), "", ""},
+		{"a test", read("src/login_test.go", "var password = \""+unknownWord+"\"\n"), "", ""},
+		{"a folder the owner set aside", read("keys/a.yaml", "password: "+unknownWord+"\n"), "", ""},
+		{"a line with the allow word", read("a.yaml", "password: "+unknownWord+" # claimtag:allow\n"), "", ""},
+		{"a command that prints the environment", bash("printenv", "PATH=/bin\nAPI_KEY="+unknownKey+"\nCOPY="+unknownKey+"\n"), unknownKey, "PATH=/bin\nAPI_KEY=[hidden by claimtag: a value (1)]\n"},
+		{"cat .env", bash("cd app && cat .env | head", "DB_PASSWORD=supersecret\n"), "supersecret", "DB_PASSWORD=[hidden by claimtag: a value (1)]\n"},
+		{"grep over files", bash("grep -rn PASS .", "./src/a.go:3:var pass string\n./config/.env:2:DB_PASSWORD=supersecret\n"), "supersecret", "./config/.env:2:DB_PASSWORD=[hidden by claimtag: a value (1)]\n"},
+		{"a diff", bash("git diff HEAD~1", "diff --git a/.env b/.env\n--- a/.env\n+++ b/.env\n@@ -1 +1 @@\n-DB_PASSWORD=ctag_aaaaaaaaaaaaaaaaaaaaaaaaaa\n+DB_PASSWORD=supersecret\n"), "supersecret", "+DB_PASSWORD=[hidden by claimtag: a value (1)]\n"},
+		{"a mask in the shape of a key", bash("cat a.txt", "KEY="+shapeMask+"\n"), "", ""},
+		{"a commit id", bash("git log -1", "commit da39a3ee5e6b4b0d3255bfef95601890afd80709\n"), "", ""},
+		{"a structure with a name and a value apart", obj{"tool_name": "mcp__cloud__env", "tool_input": obj{}, "tool_response": []any{obj{"name": "DB_PASSWORD", "value": unknownWord}, obj{"name": "PORT", "value": "80"}}},
+			unknownWord, `[{"name":"DB_PASSWORD","value":"[hidden by claimtag: a value (1)]"},{"name":"PORT","value":"80"}]`},
+		{"a field with a telling name", obj{"tool_name": "mcp__cloud__get", "tool_input": obj{}, "tool_response": obj{"user": "app", "password": unknownWord}}, unknownWord, `"password":"[hidden by claimtag: a value (1)]"`},
+		{"JSON as text", obj{"tool_name": "mcp__cloud__get", "tool_input": obj{}, "tool_response": []any{obj{"type": "text", "text": `{"clientSecret": "` + unknownKey + `"}`}}}, unknownKey, `{\"clientSecret\": \"[hidden by claimtag: a value (1)]\"}`},
+		{"a picture", obj{"tool_name": "Read", "tool_input": obj{"file_path": "a.png"}, "tool_response": obj{"type": "image", "file": obj{"base64": "cGFzc3dvcmQ6IE51dG1lZzg0IUZBS0UKcGFzc3dvcmQ6IE51dG1lZzg0IUZBS0UK", "type": "image/png"}}}, "", ""},
+		{"known and unknown at once", bash("env", "A="+secret+"\nDB_PASSWORD="+unknownWord+"\n"), unknownWord, "A=" + mask + "\nDB_PASSWORD=[hidden by claimtag: a value (1)]\n"},
+	} {
+		for _, down := range []bool{false, true} {
+			if down && c.what == "known and unknown at once" {
+				continue // the known one looks like a key too, and is hidden as one
+			}
+			v := &fakeVault{down: down}
+			event := obj{"hook_event_name": "PostToolUse", "cwd": project}
+			for k, x := range c.event {
+				event[k] = x
+			}
+			out, m := ask(t, "claude-code", v, policy, event)
+			if c.has == "" {
+				if out != "" {
+					t.Errorf("%s (vault down: %v): want no answer, got %s", c.what, down, out)
+				}
+				continue
+			}
+			h, _ := m["hookSpecificOutput"].(map[string]any)
+			updated, _ := json.Marshal(h["updatedToolOutput"])
+			if !strings.Contains(string(updated), c.has) && !strings.Contains(string(updated), jsonInner(c.has)) {
+				t.Errorf("%s (vault down: %v): the new output is %s", c.what, down, updated)
+			}
+			if strings.Contains(out, c.value) || strings.Contains(strings.Join(v.notes, "\n"), c.value) {
+				t.Errorf("%s: the answer or the log holds the value: %s %q", c.what, out, v.notes)
+			}
+			if len(v.notes) == 0 {
+				t.Errorf("%s: nothing was noted for the log", c.what)
+			}
+		}
+	}
+	// The same holds for every other tool whose output a hook can see.
+	for agent, event := range map[string]obj{
+		"codex":      {"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": obj{"command": "env"}, "tool_response": "API_KEY=" + unknownKey + "\n"},
+		"copilot":    {"hookName": "postToolUse", "toolName": "bash", "toolArgs": obj{"command": "env"}, "toolResult": obj{"textResultForLlm": "API_KEY=" + unknownKey + "\n"}},
+		"grok-build": {"hook_event_name": "postToolUse", "tool_name": "Shell", "tool_input": obj{"command": "env"}, "tool_output": "API_KEY=" + unknownKey + "\n"},
+		"gemini-cli": {"hook_event_name": "AfterTool", "tool_name": "run_shell_command", "tool_input": obj{"command": "env"}, "tool_response": obj{"llmContent": "API_KEY=" + unknownKey + "\n"}},
+		"windsurf":   {"hook_event_name": "PostToolUse", "tool_name": "exec", "tool_input": obj{"command": "env"}, "tool_response": "API_KEY=" + unknownKey + "\n"},
+		"kiro":       {"hook_event_name": "PostToolUse", "tool_name": "execute_bash", "tool_input": obj{"command": "env"}, "tool_response": "API_KEY=" + unknownKey + "\n"},
+	} {
+		raw, _ := json.Marshal(event)
+		hint := Hint{Event: "postToolUse"}
+		if agent != "copilot" {
+			hint.Event = ""
+		}
+		v := &fakeVault{}
+		out := Run(agent, raw, hint, v, policy)
+		if text := string(out.Stdout) + out.Stderr; text == "" || strings.Contains(text, unknownKey) || len(v.notes) == 0 {
+			t.Errorf("%s: %q, notes %q", agent, text, v.notes)
+		}
+	}
+}
+
+func TestUnknownSecretsInPrompts(t *testing.T) {
+	_, project, policy := testHome(t)
+	for _, c := range []struct {
+		prompt string
+		stop   string // the answer names this
+	}{
+		{"please rename the function", ""},
+		{"why does this fail?\nDATABASE_URL=postgres://app:" + unknownKey + "@db.shop.test/shop\n", "line 2: a password inside an address"},
+		{"my password is " + unknownWord + ", log in for me", "line 1: a value under a name that says secret"},
+		{"the password is wrong, what now?", ""},
+		{"is " + shapeMask + " a good mask?", ""},
+		{"use " + mask + " here", ""},
+		{"test it with password=" + unknownWord + " claimtag:allow", ""},
+		{"set DB_PASSWORD to $DB_PASSWORD and API_KEY to <your key>", ""},
+	} {
+		v := &fakeVault{}
+		out, m := ask(t, "claude-code", v, policy, obj{"hook_event_name": "UserPromptSubmit", "cwd": project, "prompt": c.prompt})
+		if c.stop == "" {
+			if out != "" {
+				t.Errorf("%q was stopped: %s", c.prompt, out)
+			}
+			continue
+		}
+		reason, _ := m["reason"].(string)
+		if m["decision"] != "block" || !strings.Contains(reason, c.stop) || !strings.Contains(reason, "claimtag:allow") || !strings.Contains(reason, "claimtag add") {
+			t.Errorf("%q: %s", c.prompt, out)
+		}
+		if all := out + strings.Join(v.notes, ""); strings.Contains(all, unknownKey) || strings.Contains(all, unknownWord) || len(v.notes) == 0 {
+			t.Errorf("%q: the answer or the log holds the value, or there is no note: %s %q", c.prompt, out, v.notes)
+		}
+	}
+}
+
+// A note that stands for a hidden value must not take the value's place in a
+// file.
+func TestStandInsAreNotWritten(t *testing.T) {
+	_, project, policy := testHome(t)
+	note := "[hidden by claimtag: a value (1)]"
+	for _, c := range []struct {
+		what, tool string
+		input      obj
+		deny       bool
+	}{
+		{"a whole file", "Write", obj{"file_path": "a.yaml", "content": "password: " + note + "\n"}, true},
+		{"an edit", "Edit", obj{"file_path": "a.yaml", "old_string": "port: 80", "new_string": "port: 81\npassword: " + note}, true},
+		{"an edit of the lines around it", "Edit", obj{"file_path": "a.yaml", "old_string": "port: 80", "new_string": "port: 81"}, false},
+		{"a command", "Bash", obj{"command": "cat > a.yaml <<E\npassword: " + note + "\nE"}, true},
+		{"a tool of another program that writes files", "mcp__fs__write_file", obj{"path": "a.yaml", "content": note}, true},
+		{"a comment that quotes a log", "mcp__tracker__comment", obj{"issue": 7, "body": "it printed API_KEY=" + note}, false},
+		{"text about claimtag", "Write", obj{"file_path": "a.md", "content": "claimtag hides values: [hidden by claimtag: ...]"}, false},
+	} {
+		v := &fakeVault{}
+		out, m := ask(t, "claude-code", v, policy, obj{"hook_event_name": "PreToolUse", "cwd": project, "tool_name": c.tool, "tool_input": c.input})
+		h, _ := m["hookSpecificOutput"].(map[string]any)
+		if got := h["permissionDecision"] == "deny"; got != c.deny {
+			t.Errorf("%s: refused %v, want %v: %s", c.what, got, c.deny, out)
+		}
+		if c.deny && len(v.notes) == 0 {
+			t.Errorf("%s: no note for the log", c.what)
+		}
+	}
+}
+
+// The output of a call that failed cannot be changed by a hook. The turn ends
+// before it is sent to the model.
+func TestFailedCallsAreNotSent(t *testing.T) {
+	_, project, policy := testHome(t)
+	batchOf := func(outputs ...any) obj {
+		var calls []any
+		for _, o := range outputs {
+			calls = append(calls, obj{"tool_name": "Bash", "tool_input": obj{"command": "make deploy"}, "tool_use_id": "t", "tool_response": o})
+		}
+		return obj{"hook_event_name": "PostToolBatch", "cwd": project, "tool_calls": calls}
+	}
+	for _, c := range []struct {
+		what  string
+		event obj
+		stop  string
+	}{
+		{"nothing", batchOf("ok", "Exit code 1\nmake: *** [deploy] Error 1"), ""},
+		{"masked output", batchOf("KEY=" + mask + " and [hidden by claimtag: a value (1)]"), ""},
+		{"masked output that was cut", batchOf("password: [hidden by clai\n\n... [400 characters truncated] ...\n\npassword: ctag_aaaaaa\n\n... [9 characters truncated] ...\n"), ""},
+		{"a file with line numbers", obj{"hook_event_name": "PostToolBatch", "cwd": project, "tool_calls": []any{obj{"tool_name": "Read", "tool_input": obj{"file_path": "a.yaml"},
+			"tool_response": "1\tdb:\n2\t  user: app\n3\t  password: [hidden by claimtag: a value (1)]\n4\t  port: 5432\n"}}}, ""},
+		{"a known secret", batchOf("ok", "Exit code 1\ncurl: (22) Authorization: "+secret), "STRIPE_KEY"},
+		{"an unknown secret", batchOf([]any{obj{"type": "text", "text": "Exit code 2\nlogin failed for postgres://app:" + unknownKey + "@db.shop.test/shop"}}), "a password inside an address"},
+	} {
+		v := &fakeVault{}
+		out, m := ask(t, "claude-code", v, policy, c.event)
+		if c.stop == "" {
+			if out != "" {
+				t.Errorf("%s: want no answer, got %s", c.what, out)
+			}
+			continue
+		}
+		reason, _ := m["reason"].(string)
+		if m["decision"] != "block" || !strings.Contains(reason, c.stop) || !strings.Contains(reason, "has not been sent yet") {
+			t.Errorf("%s: %s", c.what, out)
+		}
+		if all := out + strings.Join(v.notes, ""); strings.Contains(all, secret) || strings.Contains(all, unknownKey) || len(v.notes) != 1 {
+			t.Errorf("%s: the answer or the log holds the secret, or there is no note: %s %q", c.what, out, v.notes)
+		}
+	}
+}
+
+// A very large output is searched up to a limit, and the log says where that
+// ended.
+func TestGuessingHasALimit(t *testing.T) {
+	_, project, policy := testHome(t)
+	v := &fakeVault{}
+	filler := strings.Repeat("nothing to see in this line of output\n", 60000)
+	out, _ := ask(t, "claude-code", v, policy, obj{"hook_event_name": "PostToolUse", "cwd": project, "tool_name": "mcp__x__y", "tool_input": obj{},
+		"tool_response": []any{"API_KEY=" + unknownKey, filler, filler, filler, filler}})
+	if strings.Contains(out, unknownKey) || !strings.Contains(strings.Join(v.notes, "\n"), "not searched for secrets it does not know") || !strings.Contains(out, "were not searched") {
+		t.Errorf("notes: %q", v.notes)
+	}
+	// A list with more secrets than are taken out one by one goes as a whole:
+	// none of them is left, and it takes no time.
+	var list strings.Builder
+	list.WriteString("name,password\n")
+	for i := 0; i < 30000; i++ {
+		fmt.Fprintf(&list, "user%d,FAKE%dxQ!%d\n", i, i*7919, i)
+	}
+	at := time.Now()
+	v = &fakeVault{}
+	out, _ = ask(t, "claude-code", v, policy, obj{"hook_event_name": "PostToolUse", "cwd": project, "tool_name": "mcp__x__y", "tool_input": obj{}, "tool_response": list.String()})
+	if strings.Contains(out, "xQ!") || !strings.Contains(out, "a list of many secrets (1)") {
+		t.Errorf("a long list of passwords: %.300s", out)
+	}
+	if took := time.Since(at); took > 5*time.Second {
+		t.Errorf("a long list of passwords took %v", took)
+	}
+}

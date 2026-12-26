@@ -231,6 +231,7 @@ type claudeEvent struct {
 	Input    map[string]any `json:"tool_input"`
 	Response any            `json:"tool_response"`
 	Prompt   string         `json:"prompt"`
+	Calls    []claudeEvent  `json:"tool_calls"`
 }
 
 // toolEvent fills in the paths, command and texts of a tool call, from the
@@ -302,7 +303,15 @@ func init() {
 				ev.Kind = PreTool
 				toolEvent(&ev, c.Tool, c.Input)
 			case "PostToolUse":
-				ev.Kind, ev.Tool, ev.Output = PostTool, c.Tool, c.Response
+				toolEvent(&ev, c.Tool, c.Input) // which file it read, which command it ran
+				ev.Kind, ev.Output = PostTool, c.Response
+			case "PostToolBatch":
+				ev.Kind = Batch
+				for _, call := range c.Calls {
+					one := Event{Kind: PostTool, Output: call.Response}
+					toolEvent(&one, call.Tool, call.Input)
+					ev.Calls = append(ev.Calls, one)
+				}
 			default:
 				return ev, ErrNotForUs
 			}
@@ -316,6 +325,12 @@ func init() {
 				}
 				return jsonAnswer(map[string]any{"hookSpecificOutput": map[string]any{
 					"hookEventName": "SessionStart", "additionalContext": d.Context}})
+			case Batch:
+				if !d.Deny {
+					return Answer{}
+				}
+				// This ends the turn before the next request to the model.
+				return jsonAnswer(map[string]any{"decision": "block", "reason": d.Reason})
 			case Prompt:
 				if !d.Deny {
 					return Answer{}
@@ -376,7 +391,8 @@ func init() {
 					guessToolEvent(&ev, c.Tool, c.Input)
 				}
 			case "PostToolUse":
-				ev.Kind, ev.Tool, ev.Output = PostTool, c.Tool, c.Response
+				guessToolEvent(&ev, c.Tool, c.Input)
+				ev.Kind, ev.Output = PostTool, c.Response
 			default:
 				return ev, ErrNotForUs
 			}

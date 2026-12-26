@@ -86,14 +86,44 @@ func TestHookAndMCPThroughTheRealService(t *testing.T) {
 		t.Errorf("mcp answers: %s", res.stdout)
 	}
 
-	// With the vault locked the hook still refuses protected paths and stays out of the way otherwise.
+	// A secret nobody told the vault about is taken out as well, and a mask in
+	// the shape of a key is known for a mask by the vault.
+	unknown := "Zq7Lk2" + "FAKE" + "Xw9Rt4Vn8Pc3Bh6Md"
+	_, shape, _ := strings.Cut(w.ok("sk_"+"test_FAKEshapedKEY9wQ2ZxW7pLm8TnR3bY6cHd5vJ", "", "add", "SHAPED_KEY", "--shape").stdout, "Same-shape mask:\n")
+	if shape = strings.TrimSpace(shape); !strings.HasPrefix(shape, "sk_") {
+		t.Fatalf("the mask in the shape of a key is %q", shape)
+	}
+	output := func(text string) string {
+		return w.ok(event(map[string]any{"hook_event_name": "PostToolUse", "cwd": w.home, "tool_name": "Bash", "tool_input": map[string]any{"command": "cat x"},
+			"tool_response": map[string]any{"stdout": text, "stderr": "", "interrupted": false, "isImage": false}}), "", "hook", "--agent", "claude-code").stdout
+	}
+	if out := output("SHAPED_KEY=" + shape + "\nAPI_TOKEN=" + unknown + "\n"); strings.Contains(out, unknown) || !strings.Contains(out, "API_TOKEN=[hidden by claimtag: a value (1)]") || !strings.Contains(out, "SHAPED_KEY="+shape) {
+		t.Errorf("an unknown secret beside the mask %q: %s", shape, out)
+	}
+	prompt := event(map[string]any{"hook_event_name": "UserPromptSubmit", "cwd": w.home, "prompt": "my password is " + unknown})
+	if out := w.ok(prompt, "", "hook", "--agent", "claude-code").stdout; !strings.Contains(out, `"block"`) || strings.Contains(out, unknown) {
+		t.Errorf("a prompt with an unknown secret: %s", out)
+	}
+	was := w.extraEnv
+	w.extraEnv = append(was[:len(was):len(was)], "CLAIMTAG_HIDE_UNKNOWN=off")
+	if out := w.ok(prompt, "", "hook", "--agent", "claude-code").stdout; out != "" {
+		t.Errorf("the guessing was switched off, and the prompt was stopped: %s", out)
+	}
+	w.extraEnv = was
+
+	// With the vault locked the hook still refuses protected paths, still
+	// hides what looks like a secret, and says that it no longer knows the
+	// vault's own.
 	w.ok("", "", "lock")
+	if out := output("API_TOKEN=" + unknown + "\n"); strings.Contains(out, unknown) || !strings.Contains(out, "[hidden by claimtag: a value (1)]") {
+		t.Errorf("an unknown secret while locked: %s", out)
+	}
 	res = w.ok(event(map[string]any{"hook_event_name": "PreToolUse", "cwd": w.home, "tool_name": "Read", "tool_input": map[string]any{"file_path": w.path("keys") + "/prod.pem"}}), "", "hook", "--agent", "claude-code")
 	if !strings.Contains(res.stdout, `"deny"`) {
 		t.Errorf("a protected path was not refused while locked: %q", res.stdout)
 	}
 	res = w.ok(event(map[string]any{"hook_event_name": "SessionStart", "cwd": w.home, "source": "startup"}), "", "hook", "--agent", "claude-code")
-	if !strings.Contains(res.stdout, "masking of prompts and tool output is OFF") {
+	if !strings.Contains(res.stdout, "its secrets are NOT recognised for now, in prompts or in tool output") {
 		t.Errorf("session note while locked: %q", res.stdout)
 	}
 	w.assertClean()

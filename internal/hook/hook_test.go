@@ -14,6 +14,8 @@ import (
 const (
 	secret = "sk_" + "test_FAKEhookTEST4f8Kq2ZxW7pLm9Tn3Rb6"
 	mask   = "ctag_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	// shapeMask is a mask in the shape of a key.
+	shapeMask = "sk_" + "test_FAKEshapedMASK9wQ2ZxW7pLm8Tn3Rb6"
 )
 
 // fakeVault masks one secret by plain replacement. The real matcher has its own tests.
@@ -40,6 +42,8 @@ func (f *fakeVault) Summary() (int, string, error) {
 	}
 	return 3, "127.0.0.1:7777", nil
 }
+
+func (f *fakeVault) IsMask(text string) bool { return text == shapeMask }
 
 func (f *fakeVault) Note(op, result, reason string) {
 	f.notes = append(f.notes, op+":"+result+":"+reason)
@@ -259,7 +263,8 @@ func TestAnswerShapes(t *testing.T) {
 }
 
 // With the vault locked or not running the protected list still holds, the
-// session note says that masking is off, and nothing else gets in the way.
+// session note says that its secrets are not recognised, what looks like a
+// secret is stopped all the same, and nothing else gets in the way.
 func TestVaultDown(t *testing.T) {
 	home, project, policy := testHome(t)
 	fill := fillPaths(home, project)
@@ -270,20 +275,53 @@ func TestVaultDown(t *testing.T) {
 			t.Errorf("%s: a protected path was not refused while the vault is down: %s", agent, out)
 		}
 		out = Run(agent, []byte(fill.Replace(`{"hook_event_name":"SessionStart","cwd":"@PROJECT@","source":"startup"}`)), Hint{}, v, policy).Stdout
-		if !strings.Contains(string(out), "masking of prompts and tool output is OFF") {
-			t.Errorf("%s: the session note does not say that masking is off: %s", agent, out)
+		if !strings.Contains(string(out), "its secrets are NOT recognised for now, in prompts or in tool output") {
+			t.Errorf("%s: the session note does not say that known secrets are not recognised: %s", agent, out)
 		}
 		out = Run(agent, []byte(fill.Replace(`{"hook_event_name":"UserPromptSubmit","cwd":"@PROJECT@","prompt":"show @~/.ssh/id_ed25519"}`)), Hint{}, v, policy).Stdout
 		if !strings.Contains(string(out), "~/.ssh") || !strings.Contains(string(out), "block") {
 			t.Errorf("%s: a protected path named with @ was not refused while the vault is down: %s", agent, out)
 		}
-		for _, ev := range []string{
-			`{"hook_event_name":"UserPromptSubmit","cwd":"@PROJECT@","prompt":"x ` + secret + `"}`,
-			`{"hook_event_name":"PostToolUse","cwd":"@PROJECT@","tool_name":"Bash","tool_input":{},"tool_response":"k=` + secret + `"}`,
-			`{"hook_event_name":"PreToolUse","cwd":"@PROJECT@","tool_name":"Bash","tool_input":{"command":"echo ` + secret + `"}}`,
-		} {
+		// secret has the shape of a key, so it is seen without the vault.
+		events := func(value string) []string {
+			return []string{
+				`{"hook_event_name":"UserPromptSubmit","cwd":"@PROJECT@","prompt":"x ` + value + `"}`,
+				`{"hook_event_name":"PostToolUse","cwd":"@PROJECT@","tool_name":"Bash","tool_input":{},"tool_response":"k=` + value + `"}`,
+				`{"hook_event_name":"PreToolUse","cwd":"@PROJECT@","tool_name":"Bash","tool_input":{"command":"echo ` + value + `"}}`,
+			}
+		}
+		for i, ev := range events(secret) {
+			out := string(Run(agent, []byte(fill.Replace(ev)), Hint{}, v, policy).Stdout)
+			if strings.Contains(out, secret) {
+				t.Errorf("%s: the answer holds the secret: %s", agent, out)
+			}
+			switch i {
+			case 0:
+				if !strings.Contains(out, `"block"`) || !strings.Contains(out, "Stripe") {
+					t.Errorf("%s: a prompt with a key went through while the vault is down: %s", agent, out)
+				}
+			case 1:
+				if !strings.Contains(out, "k=[hidden by claimtag: Stripe secret key (1)]") {
+					t.Errorf("%s: a key in tool output went through while the vault is down: %s", agent, out)
+				}
+			case 2: // the AI tool has this value already: nothing is gained by a refusal
+				if out != "" {
+					t.Errorf("%s: with the vault down the hook must stay out of the way, got %s", agent, out)
+				}
+			}
+		}
+		// A secret of the vault that looks like nothing is not seen then, and
+		// an owner who wants no guessing gets none.
+		knownOnly := policy
+		knownOnly.KnownOnly = true
+		for _, ev := range append(events("harbor-nutmeg-lantern"), events("nothing special")...) {
 			if out := Run(agent, []byte(fill.Replace(ev)), Hint{}, v, policy).Stdout; len(out) != 0 {
 				t.Errorf("%s: with the vault down the hook must stay out of the way, got %s", agent, out)
+			}
+		}
+		for _, ev := range events(secret) {
+			if out := Run(agent, []byte(fill.Replace(ev)), Hint{}, v, knownOnly).Stdout; len(out) != 0 {
+				t.Errorf("%s: with the guessing off the hook must stay out of the way, got %s", agent, out)
 			}
 		}
 	}

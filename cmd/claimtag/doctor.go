@@ -86,6 +86,7 @@ func (noVault) Mask(text string) (string, []hook.Found, error) {
 }
 func (noVault) Summary() (int, string, error)  { return 0, "", errors.New("self-test") }
 func (noVault) Note(op, result, reason string) {}
+func (noVault) IsMask(string) bool             { return false }
 
 func (d *doctor) service() (st *ipc.Status) {
 	d.section = "The vault service"

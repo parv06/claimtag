@@ -24,13 +24,15 @@ The only version this document can name is the one for Claude Code's `onFailure`
 | --- | --- |
 | Session start | Tells the model that claimtag has joined the session: what a mask is, that originals are not available, how to use the broker, and whether the vault is unlocked |
 | Prompt submitted | If the prompt holds a known original, the prompt is stopped and the answer names the mask to use |
+| Prompt submitted | If the prompt holds what looks like a secret and is not in the vault, the prompt is stopped. The answer names the line and the kind and never the value. `claimtag:allow` on that line lets it pass |
 | Prompt submitted | If the prompt names a protected path with `@` (`@~/.ssh/id_ed25519`), the prompt is stopped: several tools put such a file into the conversation with no tool call for a hook to see |
 | Before a tool call | Refuses a file tool or shell command that names a protected path: `~/.aws`, `~/.ssh`, `~/.config/gcloud`, paths added with `claimtag protect`, and claimtag's own folders (the vault, the log, the list of protected paths, the socket) |
 | Before a tool call | Refuses a search that starts above a protected path, and a pattern that can name something inside one. See "How a tool call is checked against the protected list" |
 | Before a tool call | Refuses a call whose input holds a known original (a file about to be written, a command about to run, a message about to be sent) |
-| After a tool call | Replaces known originals in the output with masks, where the tool lets a hook do that |
+| Before a tool call | Refuses a call that would write a note of claimtag's (`[hidden by claimtag: ...]`) into a file, or run it in a command: the note stands for a real value and would overwrite it |
+| After a tool call | Replaces known originals in the output with masks, and what looks like a secret and is not in the vault with a note, where the tool lets a hook do that. The rules are in [DETECTION.md](DETECTION.md) |
 
-If the vault is locked or not running, the protected paths are still refused, the session note says that masking is off, and nothing else is touched. A broken event gives no output and exit status 0: the hook command never fails on purpose. What happens when the command cannot run at all is each tool's own decision; see "When the hook itself fails".
+If the vault is locked or not running, the protected paths are still refused, what looks like a secret is still hidden, and the session note says that the vault's own secrets are not recognised. A broken event gives no output and exit status 0: the hook command never fails on purpose. What happens when the command cannot run at all is each tool's own decision; see "When the hook itself fails".
 
 Every refusal and every masked output is written to the audit log as `hook:<what>`, with the tool's name as a claim. The answer to the AI tool goes out first. The hook then gives the vault two seconds to take its notes; a vault that hangs loses the note, and the refusal stands.
 
@@ -69,9 +71,9 @@ Limits of the work the hook does for one call: at most 16,384 words of a command
 
 - **Shell commands are checked by reading their text.** A command can reach a file through a variable, a script, or a program that builds the path itself. The check catches the plain cases (`cat ~/.ssh/id_ed25519`, `$HOME`, `..`, a symbolic link, a path glued to a redirect) and nothing cleverer.
 - **A hook runs as the user, beside the AI tool.** The tool, or a program it starts, can read a protected file without calling any tool the hook sees. The hook stops the ordinary route, not a determined one. See `THREAT-MODEL.md`.
-- **Only known secrets are masked**, in clear or in an ordinary encoding. See `PERFORMANCE.md`.
+- **A secret that the vault does not know is only judged by its looks.** One that looks like nothing passes. What the vault knows is found for certain, in clear or in an ordinary encoding (`PERFORMANCE.md`).
 - **A stopped prompt was still typed.** It can remain in the tool's own history files on disk.
-- **Sizes.** A tool's output is masked at any depth of its structure, in the names of fields as well as in values. One text of more than 8 MiB is not checked, because the vault takes no more in one message: the rest of the output is still masked, and the audit log gets a line (`hook:mask-output`, or `hook:check-input` for what a tool is about to write). An event of more than 32 MiB is not read at all. Before a tool runs, and for a prompt, such an event is refused with a message that says so, since nothing in it was judged; after a tool has run, its output goes on as it is and the log says so.
+- **Sizes.** A tool's output is masked at any depth of its structure, in the names of fields as well as in values. One text of more than 8 MiB is not checked, because the vault takes no more in one message: the rest of the output is still masked, and the audit log gets a line (`hook:mask-output`, or `hook:check-input` for what a tool is about to write). For secrets the vault does not know, 8 MiB of each event are searched, which takes about a second and a half; the log says when there was more. An event of more than 32 MiB is not read at all. Before a tool runs, and for a prompt, such an event is refused with a message that says so, since nothing in it was judged; after a tool has run, its output goes on as it is and the log says so.
 - **The `claimtag` command must be on PATH** for the hooks and the MCP server to start. What a tool does when it is not there is in the next section.
 - **A program the tool starts can ask the vault for things.** `reveal`, `bind` and `remove` are refused to it, and `claimtag unprotect` refuses to run under it. `bind` and `reveal` need the passphrase as well, which is the gate that holds when the program has cut its link to the tool.
 

@@ -50,7 +50,8 @@ func init() {
 				ev.Kind = PreTool
 				guessToolEvent(&ev, c.ToolName, object(c.ToolArgs))
 			case "posttooluse":
-				ev.Kind, ev.Tool = PostTool, c.ToolName
+				guessToolEvent(&ev, c.ToolName, object(c.ToolArgs))
+				ev.Kind = PostTool
 				// Only the text the model will read is examined and replaced.
 				res := object(c.Result)
 				text, _ := res["textResultForLlm"].(string)
@@ -145,6 +146,7 @@ func init() {
 				}
 				ev.Tool = "preToolUse"
 			case "postToolUse":
+				guessToolEvent(&ev, g.ToolName, object(g.Input))
 				ev.Kind = PostTool
 				ev.Tool = "postToolUse:" + g.ToolName
 				if s, ok := g.Output.(string); ok {
@@ -184,7 +186,7 @@ func init() {
 					return jsonAnswer(map[string]any{"updated_mcp_tool_output": d.Output, "additional_context": d.Context})
 				}
 				// Only the output of MCP tools can be replaced.
-				return jsonAnswer(map[string]any{"additional_context": "claimtag: this tool output holds the original of " + names(d.Found) + "." + outputWarning})
+				return jsonAnswer(map[string]any{"additional_context": "claimtag: this tool output holds " + d.what() + "." + outputWarning})
 			}
 			return Answer{}
 		},
@@ -221,7 +223,8 @@ func init() {
 				ev.Kind = PreTool
 				guessToolEvent(&ev, g.ToolName, g.Input)
 			case "AfterTool":
-				ev.Kind, ev.Tool = PostTool, g.ToolName
+				guessToolEvent(&ev, g.ToolName, g.Input)
+				ev.Kind = PostTool
 				// llmContent is what the model reads.
 				if g.Response != nil && g.Response["llmContent"] != nil {
 					ev.Output = g.Response["llmContent"]
@@ -291,7 +294,8 @@ func init() {
 				ev.Kind = PreTool
 				guessToolEvent(&ev, w.ToolName, w.Input)
 			case "PostToolUse":
-				ev.Kind, ev.Tool = PostTool, w.ToolName
+				guessToolEvent(&ev, w.ToolName, w.Input)
+				ev.Kind = PostTool
 				ev.Output = w.Response
 				if ev.Output == nil {
 					ev.Output = w.Output
@@ -315,7 +319,7 @@ func init() {
 			case PostTool:
 				if d.Replaced {
 					return jsonAnswer(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PostToolUse",
-						"additionalContext": "claimtag: this tool output holds the original of " + names(d.Found) + "." + outputWarning}})
+						"additionalContext": "claimtag: this tool output holds " + d.what() + "." + outputWarning}})
 				}
 			}
 			return Answer{}
@@ -362,7 +366,8 @@ func init() {
 				ev.Kind = PreTool
 				guessToolEvent(&ev, k.ToolName, k.Input)
 			case "PostToolUse":
-				ev.Kind, ev.Tool = PostTool, k.ToolName
+				guessToolEvent(&ev, k.ToolName, k.Input)
+				ev.Kind = PostTool
 				ev.Output = k.Response
 				if ev.Output == nil {
 					ev.Output = k.Output
@@ -385,7 +390,7 @@ func init() {
 				}
 			case PostTool:
 				if d.Replaced {
-					msg := "claimtag: this tool output holds the original of " + names(d.Found) + "." + outputWarning
+					msg := "claimtag: this tool output holds " + d.what() + "." + outputWarning
 					return jsonAnswer(map[string]any{"decision": "block", "reason": msg, "systemMessage": "claimtag: a secret appeared in tool output"})
 				}
 			}

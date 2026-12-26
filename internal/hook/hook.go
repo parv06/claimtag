@@ -15,6 +15,8 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+
+	"claimtag/internal/detect"
 )
 
 // Kind is the moment an event describes.
@@ -26,6 +28,9 @@ const (
 	Prompt
 	PreTool
 	PostTool
+	// Batch is the moment after a group of tool calls and before their
+	// output goes to the model, in tools that have one.
+	Batch
 )
 
 // Event is one hook event, in the form every adapter translates into.
@@ -56,6 +61,9 @@ type Event struct {
 	// Output is what a tool returned, as decoded JSON: a string, or a
 	// structure with strings inside it.
 	Output any
+	// Calls are the tool calls of a Batch, with the output of each as the
+	// model will read it.
+	Calls []Event
 	// Cwd is the folder the AI tool works in.
 	Cwd string
 }
@@ -74,6 +82,9 @@ type Vault interface {
 	Summary() (secrets int, broker string, err error)
 	// Note records a decision in the audit log. It may fail silently.
 	Note(op, result, reason string)
+	// IsMask says whether text is a mask that has the shape of a key. When
+	// the vault does not answer, it is not known to be one.
+	IsMask(text string) bool
 }
 
 // Policy is the list of places no AI tool may open.
@@ -86,6 +97,10 @@ type Policy struct {
 	// The protected paths are kept in that form, so one that lies in the home
 	// folder has to be recognised under either name of it.
 	realHome string
+
+	// KnownOnly leaves alone what looks like a secret and is not in the
+	// vault: see hidden.go.
+	KnownOnly bool
 
 	// disk counts down the folders one event may still list to follow
 	// wildcards through links; nil means a fresh count for each pattern.
@@ -182,6 +197,8 @@ type Decision struct {
 	OutputText string
 	// Found lists the secrets that were seen.
 	Found []Found
+	// Hidden lists what looked like a secret and is not in the vault.
+	Hidden []detect.Hidden
 }
 
 // real resolves symbolic links as far as the path exists, so that a link
@@ -627,7 +644,8 @@ const SessionNote = `claimtag has joined this session and is registered as its s
 - Strings that start with "ctag_" are masks. They stand in for real secrets and open nothing by themselves. Leave them exactly as they are; never ask for or try to find the original.
 - Originals live in a local vault and are not available to you. To call an API that needs a key, send the request through the claimtag broker with the mask in place of the key ("claimtag list" shows names, masks and broker addresses; "claimtag run -- <command>" starts a program with the broker's addresses).
 - Reading ~/.aws, ~/.ssh, ~/.config/gcloud and other protected paths is refused.
-- If a secret appears in tool output it is replaced by its mask.`
+- If a secret appears in tool output it is replaced by its mask.
+- What looks like a secret and is not in the vault is taken out of tool output as well, with a note such as "[hidden by claimtag: GitHub token (1)]" in its place. You do not need the value. Never write such a note into a file or a command: it would overwrite the real value. When the value has to be worked with, ask the user to store it with "claimtag import FILE" or "claimtag add NAME"; its mask takes its place then.`
 
 // Decide applies the rules to one event.
 func Decide(ev Event, v Vault, p Policy) Decision {
@@ -637,7 +655,7 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 		n, broker, err := v.Summary()
 		switch {
 		case err != nil:
-			note += "\nStatus: the vault is locked or not running, so masking of prompts and tool output is OFF for now. The protected paths are still enforced. The user can run \"claimtagd\" and \"claimtag unlock\"."
+			note += "\nStatus: the vault is locked or not running, so its secrets are NOT recognised for now, in prompts or in tool output. What looks like a secret is still taken out, and the protected paths are still enforced. The user can run \"claimtagd\" and \"claimtag unlock\"."
 		case broker != "":
 			note += fmt.Sprintf("\nStatus: active, %d secret(s) protected, broker at http://%s.", n, broker)
 		default:
@@ -653,13 +671,13 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 			return Decision{Deny: true, Reason: fmt.Sprintf("claimtag stopped this prompt: it names %s with @, and that would put the file's content into the conversation with no further check. %s is on the protected list. Nothing was sent. Take the @ reference out and send the prompt again.", p.show(prot), p.show(prot))}
 		}
 		_, found, err := v.Mask(ev.Prompt)
-		if err != nil || len(found) == 0 {
-			return Decision{}
+		if err == nil && len(found) > 0 {
+			reason := "claimtag stopped this prompt: it contains the original of " + names(found) +
+				". Nothing was sent. Write the mask in its place and send the prompt again."
+			v.Note("block-prompt", "refused", "the prompt held an original")
+			return Decision{Deny: true, Reason: reason, Found: found}
 		}
-		reason := "claimtag stopped this prompt: it contains the original of " + names(found) +
-			". Nothing was sent. Write the mask in its place and send the prompt again."
-		v.Note("block-prompt", "refused", "the prompt held an original")
-		return Decision{Deny: true, Reason: reason, Found: found}
+		return promptGuess(ev.Prompt, v, p)
 
 	case PreTool:
 		// One count for the whole event of the folders that may be listed
@@ -740,6 +758,9 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 				return Decision{Deny: true, Found: found, Reason: "claimtag: the input of this " + ev.Tool + " call contains the original of " + names(found) + ". Use the mask in its place."}
 			}
 		}
+		if d := writesStandIn(ev, v); d.Deny {
+			return d
+		}
 		if unchecked > 0 {
 			v.Note("check-input", "error", fmt.Sprintf("%s input: %d part(s) of more than %d MiB were not checked for originals", ev.Tool, unchecked, MaxText>>20))
 		}
@@ -749,24 +770,40 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 		if ev.Output == nil {
 			return Decision{}
 		}
-		m := &masking{vault: v}
-		masked, err := m.tree(ev.Output, 0)
-		if err != nil {
-			return Decision{}
-		}
+		m := newMasking(ev, v, p)
+		masked := m.all(ev.Output)
 		if m.unchecked > 0 {
 			// The owner is told: this output went to the tool as it was.
 			v.Note("mask-output", "error", fmt.Sprintf("%s output: %d part(s) of more than %d MiB were not checked", ev.Tool, m.unchecked, MaxText>>20))
 		}
-		if len(m.found) == 0 {
+		if m.unguessed > 0 {
+			v.Note("mask-output", "error", fmt.Sprintf("%s output: more than %d MiB, so %d part(s) were compared with the vault and not searched for secrets it does not know", ev.Tool, maxGuess>>20, m.unguessed))
+		}
+		if len(m.found) == 0 && m.hider.Places == 0 {
 			return Decision{}
 		}
-		v.Note("mask-output", "ok", ev.Tool+" output held an original")
-		context := "claimtag replaced " + names(m.found) + " in this tool output. The original is not available; work with the mask."
+		var context string
+		if len(m.found) > 0 {
+			v.Note("mask-output", "ok", ev.Tool+" output held an original")
+			context = "claimtag replaced " + names(m.found) + " in this tool output. The original is not available; work with the mask."
+		}
+		if m.hider.Places > 0 {
+			v.Note("mask-output", "ok", ev.Tool+" output held what looks like a secret and is not in the vault: "+kinds(m.hider.Hidden))
+			if context != "" {
+				context += " "
+			}
+			context += hiddenNote(m.hider.Hidden)
+		}
 		if m.unchecked > 0 {
 			context += fmt.Sprintf(" %d part(s) of this output were too large to check and are as the tool gave them.", m.unchecked)
 		}
-		return Decision{Replaced: true, Output: masked, OutputText: flatten(masked), Found: m.found, Context: context}
+		if m.unguessed > 0 {
+			context += fmt.Sprintf(" %d part(s) of this output were not searched for secrets that the vault does not know.", m.unguessed)
+		}
+		return Decision{Replaced: true, Output: masked, OutputText: flatten(masked), Found: m.found, Hidden: m.hider.Hidden, Context: context}
+
+	case Batch:
+		return batch(ev, v, p)
 	}
 	return Decision{}
 }
@@ -805,42 +842,76 @@ type masking struct {
 	// unchecked counts the strings that were too large to check. They are
 	// left as they were, and the caller says so.
 	unchecked int
+	// unguessed counts the strings that were not searched for what looks
+	// like a secret, because the event holds more text than maxGuess.
+	unguessed int
+	// down is set once the vault did not answer: its secrets are not
+	// recognised then, and what looks like a secret is.
+	down bool
+
+	// hider takes out what looks like a secret: see hidden.go. opt says
+	// what file the text is from, and left how much more text is looked at.
+	hider *detect.Hider
+	opt   detect.Options
+	left  int
+	off   bool // the owner does not want that, or not for this file
 }
 
-func (m *masking) text(t string) (string, error) {
-	if t == "" {
-		return t, nil
+// all masks an output: first what the vault knows, then what looks like a
+// secret.
+func (m *masking) all(v any) any {
+	v = m.tree(v, m.text)
+	if m.off {
+		return v
+	}
+	m.look(v, "", 0)
+	if len(m.hider.Hidden) == 0 {
+		return v
+	}
+	return changed(v, m.hider.Hide)
+}
+
+func (m *masking) text(t string) string {
+	if t == "" || m.down {
+		return t
 	}
 	masked, found, err := m.vault.Mask(t)
-	if errors.Is(err, ErrTooLarge) {
+	switch {
+	case errors.Is(err, ErrTooLarge):
 		m.unchecked++
-		return t, nil
-	}
-	if err != nil {
-		return "", err
+		return t
+	case err != nil:
+		m.down = true
+		return t
 	}
 	m.found = append(m.found, found...)
-	return masked, nil
+	return masked
 }
 
-func (m *masking) tree(v any, depth int) (any, error) {
+// tree returns v with every string in it changed by text.
+func (m *masking) tree(v any, text func(string) string) any {
+	return change(v, 0, text, &m.unchecked)
+}
+
+// changed returns v with every string in it changed by text.
+func changed(v any, text func(string) string) any { return change(v, 0, text, new(int)) }
+
+// change is changed for a part of an output. What lies deeper than maxDepth
+// is left as it is, and counted.
+func change(v any, depth int, text func(string) string, deeper *int) any {
 	if depth > maxDepth {
-		m.unchecked++
-		return v, nil
+		*deeper++
+		return v
 	}
 	switch t := v.(type) {
 	case string:
-		return m.text(t)
+		return text(t)
 	case []any:
 		out := make([]any, len(t))
 		for i, item := range t {
-			masked, err := m.tree(item, depth+1)
-			if err != nil {
-				return nil, err
-			}
-			out[i] = masked
+			out[i] = change(item, depth+1, text, deeper)
 		}
-		return out, nil
+		return out
 	case map[string]any:
 		out := make(map[string]any, len(t))
 		keys := make([]string, 0, len(t))
@@ -851,22 +922,15 @@ func (m *masking) tree(v any, depth int) (any, error) {
 		for _, k := range keys {
 			// A name can hold an original as well as a value can: a
 			// table that is keyed by token, a dump of an environment.
-			name, err := m.text(k)
-			if err != nil {
-				return nil, err
-			}
-			masked, err := m.tree(t[k], depth+1)
-			if err != nil {
-				return nil, err
-			}
+			name := text(k)
 			for _, taken := out[name]; taken; _, taken = out[name] {
 				name += "_" // two names that are one after masking: both are kept
 			}
-			out[name] = masked
+			out[name] = change(t[k], depth+1, text, deeper)
 		}
-		return out, nil
+		return out
 	}
-	return v, nil
+	return v
 }
 
 // strings collects every string inside a decoded JSON value.

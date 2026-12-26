@@ -93,6 +93,7 @@ First public version of the source. No release has been tagged and no package ha
 
 ### Added
 
+- **Secrets that nobody has told the vault about.** Until now claimtag knew what was in the vault, and the shapes of 66 well-known keys. A new engine reads a text for the names and places in which secrets stand (`password:`, `-p`, `https://user:...@`, a private key, a column of a table, in 14 programming languages and the usual formats) and judges the value it finds there. In the hook of an AI tool such a value is taken out of a tool's output, with a note such as `[hidden by claimtag: a value (1)]` in its place, together with every copy of it; a prompt that holds one is stopped; and a call that would write the note back over the real value is refused. This works while the vault is locked, too. `claimtag scan` reports what it finds, so that the hooks of git, Mercurial and Subversion stop it. No key is tried out at its provider. `docs/DETECTION.md` has the rules, what was measured, and what is missed. `CLAIMTAG_HIDE_UNKNOWN=off` in the environment of the AI tool switches it off for the hooks.
 - `claimtag completion bash` and `claimtag completion zsh` print a script that completes commands and options in the shell. The `.deb` installs both. A test compares the scripts with the commands and options the program really has.
 - `claimtag import --prefix P`: puts `P` in front of every name, so that two projects can both have a `DB_PASSWORD`.
 - `claimtagd`, the vault service: Argon2id and AES-256-GCM, locked memory, caller check over a Unix socket, audit log.

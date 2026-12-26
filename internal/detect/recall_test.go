@@ -211,10 +211,48 @@ type tally struct{ found, possible, cut, all int }
 
 func (t tally) rate() float64 { return 100 * float64(t.found) / float64(t.all) }
 
-func TestHowMuchIsFound(t *testing.T) {
+// eachMade writes every kind of value in every way, n times, with names that
+// go round.
+func eachMade(n int, each func(m maker, w way, v, text string)) {
 	rng := rand.New(rand.NewSource(20261227))
 	madeNames := []string{"api key", "access token", "client secret", "secret key", "auth token", "encryption key", "api token"}
 	humanNames := []string{"password", "db password", "admin password", "passwd", "smtp password", "user pwd"}
+	try := func(m maker, w way, name string) {
+		v := m.make(rng)
+		styled := name
+		if w.style != nil {
+			styled = w.style(name)
+		}
+		var text string
+		if w.pack != nil {
+			text = w.pack(styled, v)
+		} else {
+			text = strings.ReplaceAll(strings.ReplaceAll(w.text, "@N", styled), "@V", v)
+		}
+		each(m, w, v, text)
+	}
+	for _, m := range makers {
+		names := madeNames
+		if m.human {
+			names = humanNames
+		}
+		for _, w := range ways {
+			for i := 0; i < n; i++ {
+				try(m, w, names[i%len(names)])
+			}
+		}
+		for _, w := range logins {
+			if m.human == (w.what == "Authorization: Bearer") {
+				continue
+			}
+			for i := 0; i < n; i++ {
+				try(m, w, "")
+			}
+		}
+	}
+}
+
+func TestHowMuchIsFound(t *testing.T) {
 	byKind, byWay := map[string]*tally{}, map[string]*tally{}
 	count := func(m map[string]*tally, k string, found, possible, cut bool) {
 		if m[k] == nil {
@@ -231,18 +269,7 @@ func TestHowMuchIsFound(t *testing.T) {
 		}
 	}
 	misses, example := map[string]int{}, map[string]string{}
-	try := func(m maker, w way, name string) {
-		v := m.make(rng)
-		styled := name
-		if w.style != nil {
-			styled = w.style(name)
-		}
-		var text string
-		if w.pack != nil {
-			text = w.pack(styled, v)
-		} else {
-			text = strings.ReplaceAll(strings.ReplaceAll(w.text, "@N", styled), "@V", v)
-		}
+	eachMade(24, func(m maker, w way, v, text string) {
 		found, possible, cut := false, false, false
 		at := strings.LastIndex(text, v)
 		for _, f := range Search([]byte(text), Options{Name: w.file, Depth: DefaultDepth}) {
@@ -261,26 +288,7 @@ func TestHowMuchIsFound(t *testing.T) {
 				example[k] = text
 			}
 		}
-	}
-	for _, m := range makers {
-		names := madeNames
-		if m.human {
-			names = humanNames
-		}
-		for _, w := range ways {
-			for n := 0; n < 24; n++ {
-				try(m, w, names[n%len(names)])
-			}
-		}
-		for _, w := range logins {
-			if m.human == (w.what == "Authorization: Bearer") {
-				continue
-			}
-			for n := 0; n < 24; n++ {
-				try(m, w, "")
-			}
-		}
-	}
+	})
 
 	show := func(title string, m map[string]*tally) (all tally) {
 		var keys []string

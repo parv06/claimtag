@@ -103,15 +103,23 @@ const (
 // Search returns the places in text that look like a secret, in the order
 // they stand in, at most one for each place.
 func Search(text []byte, opt Options) []Find {
+	out, _ := searchAll(text, opt)
+	return out
+}
+
+// searchAll is Search, and says whether there is more than it returns.
+func searchAll(text []byte, opt Options) (out []Find, more bool) {
 	left := room
-	out := resolve(look(text, placeOf(opt.Name), false, opt.Depth, &left))
+	out = look(text, placeOf(opt.Name), false, opt.Depth, &left)
+	more = len(out) >= maxFinds
+	out = resolve(out)
 	line, pos := 1, 0
 	for i := range out {
 		line += bytes.Count(text[pos:out[i].Start], []byte("\n"))
 		pos = out[i].Start
 		out[i].Line = line
 	}
-	return out
+	return out, more
 }
 
 // Assigned judges a value that a program has read from a file of settings,

@@ -1,0 +1,309 @@
+package hook
+
+import (
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+
+	"claimtag/internal/detect"
+)
+
+// This file is about secrets that nobody has told the vault about. The hook
+// goes by what they look like: see docs/DETECTION.md. What is likely a secret
+// is taken out of tool output, and stops a prompt.
+
+// maxGuess is how much text of one event is searched for what looks like a
+// secret. That takes about a second and a half; an AI tool gives a hook ten
+// seconds or more.
+const maxGuess = 8 << 20
+
+func newMasking(ev Event, v Vault, p Policy) *masking {
+	m := &masking{vault: v, hider: &detect.Hider{Keep: v.IsMask}, left: maxGuess}
+	file := outputFile(ev)
+	m.off = p.KnownOnly || setAside(ev, file)
+	m.opt = detect.Options{Name: file, Depth: detect.DefaultDepth}
+	return m
+}
+
+// look goes through an output that was masked already and notes what looks
+// like a secret in it. name is the field that v is the value of, or "".
+func (m *masking) look(v any, name string, depth int) {
+	if depth > maxDepth {
+		return // counted by tree
+	}
+	switch t := v.(type) {
+	case string:
+		if len(t) < 6 {
+			return
+		}
+		if m.left -= len(t); m.left < 0 {
+			m.unguessed++
+			return
+		}
+		opt := m.opt
+		if opt.Name == "" {
+			opt.Name = listedFile(t)
+		}
+		if name == "" {
+			m.hider.Look(t, opt)
+		} else {
+			m.hider.LookUnder(name, t, opt)
+		}
+	case []any:
+		for _, item := range t {
+			m.look(item, name, depth+1)
+		}
+	case map[string]any:
+		if media(t) {
+			return
+		}
+		pair := pairName(t)
+		keys := make([]string, 0, len(t))
+		for k := range t {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			m.look(k, "", depth+1)
+			if pair != "" && strings.EqualFold(k, "value") {
+				m.look(t[k], pair, depth+1) // {"name": "DB_PASSWORD", "value": "..."}
+			} else {
+				m.look(t[k], k, depth+1)
+			}
+		}
+	}
+}
+
+// media says whether an object of a tool's output is a picture, a sound or a
+// document in base64. Its bytes are not text.
+func media(o map[string]any) bool {
+	switch o["type"] {
+	case "image", "audio", "video", "pdf":
+		return true
+	}
+	for _, key := range []string{"media_type", "mimeType", "mime_type"} {
+		if s, ok := o[key].(string); ok && !strings.HasPrefix(s, "text/") && !strings.HasSuffix(s, "json") && !strings.HasSuffix(s, "xml") {
+			return true
+		}
+	}
+	return false
+}
+
+// pairName returns the name of an object that gives a name in one field and
+// its value in another.
+func pairName(o map[string]any) string {
+	for _, key := range []string{"name", "key", "Name", "Key", "variable", "id"} {
+		if s, ok := o[key].(string); ok && s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// outputFile returns the file that the output of a tool call comes from, as
+// far as the call says so. A file that is made for logins is judged more
+// strictly, so it is named when it is one of several.
+func outputFile(ev Event) string {
+	for _, p := range ev.Paths {
+		if detect.MadeForLogins(p) {
+			return p
+		}
+	}
+	if ev.Command != "" {
+		for _, w := range crude(ev.Command) {
+			if detect.MadeForLogins(w.text) {
+				return w.text
+			}
+		}
+		return ""
+	}
+	if len(ev.Paths) == 1 {
+		return ev.Paths[0]
+	}
+	return ""
+}
+
+// listedFile returns the first file made for logins that the lines of a
+// search begin with (config/.env:3:DB_PASSWORD=...) or that a diff changes.
+func listedFile(t string) string {
+	for n := 0; n < 200 && t != ""; n++ {
+		line, rest, _ := strings.Cut(t, "\n")
+		if name, ok := strings.CutPrefix(line, "+++ b/"); ok && detect.MadeForLogins(name) { // a diff
+			return name
+		}
+		if name, _, ok := strings.Cut(line, ":"); ok && len(name) < 300 && !strings.ContainsAny(name, " \t=") && detect.MadeForLogins(name) {
+			return name
+		}
+		t = rest
+	}
+	return ""
+}
+
+// setAside says whether the owner has set aside the file that a tool read: it
+// is named in the .claimtagignore above it. That speaks for guesses only. An
+// original the vault knows is masked all the same.
+func setAside(ev Event, file string) bool {
+	if file == "" || ev.Command != "" {
+		return false
+	}
+	if !filepath.IsAbs(file) {
+		if ev.Cwd == "" {
+			return false
+		}
+		file = filepath.Join(ev.Cwd, file)
+	}
+	file = filepath.Clean(file)
+	for dir, n := filepath.Dir(file), 0; n < 64; n++ {
+		if ig := detect.ReadIgnore(dir); ig != nil {
+			rel, err := filepath.Rel(dir, file)
+			return err == nil && ig.Match(filepath.ToSlash(rel))
+		}
+		up := filepath.Dir(dir)
+		if up == dir {
+			return false
+		}
+		dir = up
+	}
+	return false
+}
+
+// kinds lists what was hidden, for the log and for messages. The names are
+// those of rules and never come from the text.
+func kinds(hidden []detect.Hidden) string {
+	count := map[string]int{}
+	var order []string
+	for _, h := range hidden {
+		if count[h.Name] == 0 {
+			order = append(order, h.Name)
+		}
+		count[h.Name]++
+	}
+	for i, name := range order {
+		if n := count[name]; n > 1 {
+			order[i] = fmt.Sprintf("%s (%d)", name, n)
+		}
+	}
+	if len(order) > 6 {
+		order = append(order[:6], fmt.Sprintf("%d other kind(s)", len(order)-6))
+	}
+	return strings.Join(order, ", ")
+}
+
+func hiddenNote(hidden []detect.Hidden) string {
+	return fmt.Sprintf("claimtag took %d value(s) out of this tool output that look like secrets and are not in the vault. A note in brackets stands in the place of each. You do not need them: do not try to read them in another way, and never write such a note into a file. If a value has to be worked with, ask the user to store it with 'claimtag import FILE' or 'claimtag add NAME'.", len(hidden))
+}
+
+// what names everything that was seen in an output that could not be changed.
+func (d Decision) what() string {
+	var parts []string
+	if len(d.Found) > 0 {
+		parts = append(parts, "the original of "+names(d.Found))
+	}
+	if len(d.Hidden) > 0 {
+		parts = append(parts, "what looks like a secret and is not in the vault: "+kinds(d.Hidden))
+	}
+	return strings.Join(parts, ", and ")
+}
+
+// promptGuess stops a prompt that holds what looks like a secret the vault
+// does not know.
+func promptGuess(prompt string, v Vault, p Policy) Decision {
+	if p.KnownOnly {
+		return Decision{}
+	}
+	if len(prompt) > maxGuess {
+		v.Note("check-prompt", "error", fmt.Sprintf("a prompt of more than %d MiB was not searched for secrets the vault does not know", maxGuess>>20))
+		return Decision{}
+	}
+	text := []byte(prompt)
+	allowed := detect.Allowed(text)
+	var places, seen []string
+	n := 0
+	for _, f := range detect.Search(text, detect.Options{Depth: detect.DefaultDepth}) {
+		if f.Sure < detect.Likely || allowed(f) || v.IsMask(prompt[f.Start:f.End]) {
+			continue
+		}
+		if n++; n <= 5 {
+			places = append(places, fmt.Sprintf("line %d: %s", f.Line, f.Name))
+			seen = append(seen, f.Name)
+		}
+	}
+	if n == 0 {
+		return Decision{}
+	}
+	if n > 5 {
+		places = append(places, fmt.Sprintf("and %d more", n-5))
+	}
+	v.Note("block-prompt", "refused", "the prompt held what looks like a secret and is not in the vault: "+strings.Join(seen, ", "))
+	return Decision{Deny: true, Reason: "claimtag stopped this prompt: it holds what looks like a secret, and the vault does not know it (" + strings.Join(places, "; ") +
+		"). Nothing was sent. If it is one, store it with 'claimtag add NAME' and write the mask it prints in its place. If it is none, write " + detect.AllowWord + " on the same line and send the prompt again."}
+}
+
+// writesStandIn refuses a call that would write the note that stands in the
+// place of a hidden value into a file: the value would be gone.
+func writesStandIn(ev Event, v Vault) Decision {
+	holds := detect.HoldsStandIn(ev.Command)
+	if !holds && len(ev.Paths) > 0 {
+		for _, t := range ev.Texts {
+			holds = holds || detect.HoldsStandIn(t)
+		}
+	}
+	if !holds {
+		return Decision{}
+	}
+	v.Note("deny-write", "refused", ev.Tool+" input held a note that stands for a hidden value")
+	return Decision{Deny: true, Reason: "claimtag: the input of this " + ev.Tool + " call holds a note of claimtag in the place of a value that you were not shown. Written to a file, it would overwrite the real value. Change only the lines around it, or ask the user to store the value with 'claimtag import FILE'; the file holds a mask then, and a mask can be written back."}
+}
+
+// batch looks once more at the output of a group of tool calls, as the model
+// is about to read it. What an earlier hook could change was changed. What is
+// left is the output of calls that failed: no hook can change that, but this
+// one can stop the tool before it is sent.
+func batch(ev Event, v Vault, p Policy) Decision {
+	var d Decision
+	var tools []string
+	for _, call := range ev.Calls {
+		if call.Output == nil {
+			continue
+		}
+		call.Cwd = ev.Cwd
+		if call.Tool == "Read" {
+			// The model gets the file with a number before each line. The
+			// lines are judged as they are in the file, or a value might
+			// look different here from what the first check saw.
+			call.Output = changed(call.Output, unnumbered)
+		}
+		m := newMasking(call, v, p)
+		m.all(call.Output)
+		if len(m.found) == 0 && m.hider.Places == 0 {
+			continue
+		}
+		d.Found = append(d.Found, m.found...)
+		d.Hidden = append(d.Hidden, m.hider.Hidden...)
+		tools = append(tools, call.Tool)
+	}
+	if len(tools) == 0 {
+		return Decision{}
+	}
+	d.Deny = true
+	d.Reason = fmt.Sprintf("claimtag stopped here, before the next request to the model. The output of a call that failed (%s) holds %s. It could not be masked and has not been sent yet. Go back to a point before it, or start a new session. If you go on here, it is sent.", strings.Join(tools, ", "), d.what())
+	v.Note("stop-batch", "refused", "the output of a failed call held "+batchLog(d))
+	return d
+}
+
+var lineNumbers = regexp.MustCompile(`(?m)^ *[0-9]+(?:\t|→)`)
+
+func unnumbered(t string) string { return lineNumbers.ReplaceAllString(t, "") }
+
+func batchLog(d Decision) string {
+	var parts []string
+	if len(d.Found) > 0 {
+		parts = append(parts, "an original")
+	}
+	if len(d.Hidden) > 0 {
+		parts = append(parts, "what looks like a secret: "+kinds(d.Hidden))
+	}
+	return strings.Join(parts, " and ")
+}

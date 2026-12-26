@@ -125,7 +125,7 @@ func pointer(v string) bool {
 		l = l[:40]
 	}
 	l = strings.ToLower(l)
-	for _, m := range []string{"process.env", "os.environ", "os.getenv", "getenv(", "system.getenv", "env[", "env(", "env:", "env.",
+	for _, m := range []string{"[hidden by claimtag", "process.env", "os.environ", "os.getenv", "getenv(", "system.getenv", "env[", "env(", "env:", "env.",
 		"environ[", "secrets.", "vault:", "op://", "bw://", "doppler://", "infisical://", "akv://", "gcp:secretmanager", "aws:secretsmanager",
 		"arn:aws", "ssm:", "sm://", "projects/", "keyvault", "@microsoft.", "!ref", "!getatt", "!sub", "!secret", "!vault", "!env", "fn::",
 		"file://", "file:", "secretref:", "kms:", "keychain:", "sops:", "secret://", "vault://", "resolve:"} {

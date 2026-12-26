@@ -245,11 +245,14 @@ Text that a caller supplies (what it says about itself, and a hook's note) is cu
 | Moment | Action |
 | --- | --- |
 | Before a tool call | Deny a read, or a shell command, that would open a path on the protected list. Default list: `~/.aws`, `~/.ssh`, `~/.config/gcloud`, plus registered paths. A search that starts above a protected path, and a pattern that can name something inside one, are denied too. Shell commands are read as a shell reads them, which is best effort: a path built when the command runs is not seen. The rules are in `docs/INTEGRATIONS.md`, "How a tool call is checked against the protected list" |
-| Prompt submitted | If it holds a known secret, block it and name the mask to use |
-| After a tool call | Where the tool allows it, replace known secrets in the output with masks |
+| Before a tool call | Deny a call that would write the note that stands for a hidden value (see below) into a file, over the real value |
+| Prompt submitted | If it holds a known secret, block it and name the mask to use. If it holds what looks like a secret and is not in the vault, block it and name the line and the kind |
+| After a tool call | Where the tool allows it, replace known secrets in the output with masks, and what looks like a secret and is not in the vault with a note: `[hidden by claimtag: GitHub token (1)]` |
 | Session start | Add a short note: `ctag_` strings are masks, originals are not available, APIs are called through the broker |
 
-If the vault is locked or not running, the hook still enforces the protected list, says once that masking is off, and never fails in a way that stops the AI tool from working. Exact formats come from each tool's official page at M5 and M7, and limits are written in `docs/INTEGRATIONS.md`.
+What looks like a secret is judged by the rules in `docs/DETECTION.md`; only what is likely or certain is hidden. Equal values get the same number, and every copy of a value goes with it, also one in base64 or hexadecimal, and one in another part of the same output. A text with more than 10,000 such values goes as a whole. `claimtag:allow` on a line, or a line in `.claimtagignore` for a file, keeps a guess from being hidden. `CLAIMTAG_HIDE_UNKNOWN=off` in the environment of the AI tool switches the guessing off. None of the three has a say over a secret the vault knows.
+
+If the vault is locked or not running, the hook still enforces the protected list and still hides what looks like a secret, says once that the vault's own secrets are not recognised, and never fails in a way that stops the AI tool from working. Exact formats come from each tool's official page at M5 and M7, and limits are written in `docs/INTEGRATIONS.md`.
 
 ## 12. MCP server
 
