@@ -203,7 +203,7 @@ func TestChipSealerAgainstASoftwareChip(t *testing.T) {
 
 func TestRecoveryKeyAsText(t *testing.T) {
 	key := []byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 250, 251, 252, 253, 254, 255, 16, 32, 64, 128}
-	text := FormatRecovery(key)
+	text := string(FormatRecovery(key))
 	if len(text) != 44 || strings.Count(text, "-") != 8 || strings.ContainsAny(text, "ILOUabcdefghijklmnopqrstuvwxyz") {
 		t.Fatalf("the key as text: %q", text)
 	}
@@ -253,7 +253,7 @@ func TestRecoveryKeyAsText(t *testing.T) {
 		k := make([]byte, RecoveryLen)
 		k[i%RecoveryLen] = byte(i)
 		k[(i*7)%RecoveryLen] ^= byte(i >> 3)
-		s := FormatRecovery(k)
+		s := string(FormatRecovery(k))
 		if got, err := ParseRecovery([]byte(s)); err != nil || !bytes.Equal(got, k) {
 			t.Fatalf("%x: %v", k, err)
 		}

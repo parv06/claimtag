@@ -868,7 +868,7 @@ func (k *newKey) answer(op string) (*ipc.Response, audit.Entry) {
 	case k.chip.RecoveryKey() != nil:
 		entry.Op += "+recovery-key"
 		entry.Received = audit.GotRecovery
-		resp.Recovery = []byte(keyseal.FormatRecovery(k.chip.RecoveryKey()))
+		resp.Recovery = keyseal.FormatRecovery(k.chip.RecoveryKey())
 	}
 	return resp, entry
 }

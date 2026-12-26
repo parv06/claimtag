@@ -376,25 +376,37 @@ var recoveryText = base32.NewEncoding(recoveryAlphabet).WithPadding(base32.NoPad
 
 // recoveryCheck is not a protection, only a spell check: 20 bits that
 // depend on every character of the key.
-func recoveryCheck(key []byte) string {
-	sum := sha256.Sum256(append([]byte("claimtag recovery key check\x00"), key...))
+func recoveryCheck(key []byte) [4]byte {
+	h := sha256.New()
+	h.Write([]byte("claimtag recovery key check\x00"))
+	h.Write(key)
+	var sum [sha256.Size]byte
+	h.Sum(sum[:0])
 	v := uint32(sum[0])<<12 | uint32(sum[1])<<4 | uint32(sum[2])>>4
-	out := make([]byte, 4)
+	var out [4]byte
 	for i := range out {
 		out[i] = recoveryAlphabet[(v>>(15-5*i))&31]
 	}
-	return string(out)
+	return out
 }
 
-// FormatRecovery writes a recovery key the way it is shown to the owner.
-func FormatRecovery(key []byte) string {
-	text := recoveryText.EncodeToString(key) + recoveryCheck(key)
-	var groups []string
-	for len(text) > 0 {
-		groups = append(groups, text[:4])
-		text = text[4:]
+// FormatRecovery writes a recovery key the way it is shown to the owner. It
+// goes through no string: the caller wipes what it gets.
+func FormatRecovery(key []byte) []byte {
+	n := recoveryText.EncodedLen(len(key))
+	plain := make([]byte, n, n+4)
+	defer func() { clear(plain[:cap(plain)]) }()
+	recoveryText.Encode(plain, key)
+	check := recoveryCheck(key)
+	plain = append(plain, check[:]...)
+	out := make([]byte, 0, len(plain)+len(plain)/4)
+	for i := 0; i < len(plain); i += 4 {
+		if i > 0 {
+			out = append(out, '-')
+		}
+		out = append(out, plain[i:min(i+4, len(plain))]...)
 	}
-	return strings.Join(groups, "-")
+	return out
 }
 
 // ErrRecoveryTyped means that what was typed is not a recovery key: it has
@@ -431,7 +443,7 @@ func ParseRecovery(text []byte) ([]byte, error) {
 	}
 	key := make([]byte, RecoveryLen)
 	n, err := recoveryText.Decode(key, clean[:32])
-	if err != nil || n != RecoveryLen || recoveryCheck(key) != string(clean[32:]) {
+	if err != nil || n != RecoveryLen || recoveryCheck(key) != [4]byte(clean[32:36]) {
 		clear(key)
 		return nil, ErrRecoveryTyped
 	}

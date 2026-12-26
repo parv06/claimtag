@@ -49,11 +49,13 @@ func newRecovery() ([]byte, error) {
 		return nil, err
 	}
 	defer secmem.Wipe(key)
-	text := []byte(keyseal.FormatRecovery(key))
+	text := keyseal.FormatRecovery(key) // the caller wipes it
 	fmt.Println()
 	fmt.Println("Recovery key. Write it down now: it is shown this once and stored nowhere.")
 	fmt.Println()
-	os.Stdout.Write(append(append([]byte("    "), text...), '\n'))
+	line := append(append(append(make([]byte, 0, len(text)+5), "    "...), text...), '\n')
+	os.Stdout.Write(line)
+	secmem.Wipe(line)
 	fmt.Println()
 	fmt.Println("Together with the passphrase it opens the vault when this machine's security chip")
 	fmt.Println("is gone, reset or replaced ('claimtag recover'). Keep it away from this machine.")
