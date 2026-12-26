@@ -18,7 +18,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -124,14 +126,52 @@ func privateAddr(ip net.IP) bool {
 		ip.IsMulticast() || ip.IsUnspecified()
 }
 
-var errPrivateAddr = errors.New("the upstream host resolved to a private address")
+var (
+	errPrivateAddr = errors.New("the upstream host resolved to a private address")
+	errV6Loopback  = errors.New("the name stands for the IPv6 loopback address")
+)
 
-// privateGuard checks the address a connection is really made to, after name
-// resolution, so a name cannot be pointed elsewhere between a check and the
-// connection.
-func privateGuard(allowPrivate bool) func(context.Context, string, string, syscall.RawConn) error {
+// agentListenerError says that the destination is a program on this machine
+// that an AI tool started.
+type agentListenerError struct{ tool, addr string }
+
+func (e *agentListenerError) Error() string {
+	return "the program that listens on " + e.addr + " was started by " + e.tool
+}
+
+// listenerTool names the AI tool that started a program which listens on
+// ip:port of this machine, or "". Tests replace it.
+//
+// Only a tool that was recognised counts. A listener that cannot be looked
+// at (another user's database, a container's port) is let through, as it
+// was before this check existed: see identity.Listeners.
+var listenerTool = func(ip net.IP, port int) string {
+	procs, _ := identity.Listeners(ip, port)
+	for _, p := range procs {
+		if p.PID <= 0 {
+			continue
+		}
+		if t := identity.AITool(p); t != "" && t != identity.Unidentified {
+			return t
+		}
+	}
+	return ""
+}
+
+// upstreamGuard checks the address a connection is really made to, after
+// name resolution, so a name cannot be pointed elsewhere between a check and
+// the connection. Three rules:
+//
+//   - A private address needs the binding's word for it.
+//   - The IPv6 loopback address is used only when the binding names it as
+//     [::1]. A name such as localhost stands for ::1 and for 127.0.0.1, and
+//     is tried in that order: a program listening on the one that the
+//     service does not use would be handed the connection.
+//   - On this machine a port belongs to whoever listens on it first. The
+//     listener must not be a program that an AI tool started.
+func upstreamGuard(allowPrivate, v6Loopback, agentListeners bool, skipped *atomic.Bool) func(context.Context, string, string, syscall.RawConn) error {
 	return func(ctx context.Context, network, address string, _ syscall.RawConn) error {
-		host, _, err := net.SplitHostPort(address)
+		host, portText, err := net.SplitHostPort(address)
 		if err != nil {
 			return err
 		}
@@ -142,16 +182,48 @@ func privateGuard(allowPrivate bool) func(context.Context, string, string, sysca
 		if !allowPrivate && privateAddr(ip) {
 			return errPrivateAddr
 		}
+		if !v6Loopback && ip.To4() == nil && ip.IsLoopback() {
+			skipped.Store(true)
+			return errV6Loopback
+		}
+		if !agentListeners && identity.ThisMachine(ip) {
+			port, _ := strconv.Atoi(portText)
+			if tool := listenerTool(ip, port); tool != "" {
+				return &agentListenerError{tool: tool, addr: address}
+			}
+		}
 		return nil
 	}
 }
 
+// v6SkippedError says that a connection failed and that one address of the
+// host was left out because it is the IPv6 loopback address.
+type v6SkippedError struct{ err error }
+
+func (e *v6SkippedError) Error() string { return e.err.Error() }
+func (e *v6SkippedError) Unwrap() error { return e.err }
+
+// upstreamDialer returns the function that connects to a bound host. hostport
+// is the host as the binding writes it.
+func upstreamDialer(allowPrivate, agentListeners bool) func(ctx context.Context, network, hostport string) (net.Conn, error) {
+	return func(ctx context.Context, network, hostport string) (net.Conn, error) {
+		host, _, err := net.SplitHostPort(hostport)
+		literal := err == nil && net.ParseIP(host) != nil
+		var skipped atomic.Bool
+		d := &net.Dialer{Timeout: 15 * time.Second, ControlContext: upstreamGuard(allowPrivate, literal, agentListeners, &skipped)}
+		c, err := d.DialContext(ctx, network, hostport)
+		if err != nil && skipped.Load() {
+			return nil, &v6SkippedError{err}
+		}
+		return c, err
+	}
+}
+
 func (b *Broker) client(roots *x509.CertPool, allowPrivate bool) *http.Client {
-	dialer := &net.Dialer{Timeout: 15 * time.Second, ControlContext: privateGuard(allowPrivate)}
 	return &http.Client{
 		Transport: &http.Transport{
 			Proxy:                 nil, // never through a proxy, whatever the environment says
-			DialContext:           dialer.DialContext,
+			DialContext:           upstreamDialer(allowPrivate, b.srv.AgentListenersAllowed()),
 			TLSClientConfig:       &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
 			ForceAttemptHTTP2:     true,
 			DisableCompression:    true,
@@ -419,6 +491,7 @@ func literalPrivate(hostport string) bool {
 	if h, _, err := net.SplitHostPort(hostport); err == nil {
 		host = h
 	}
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
 	if host == "localhost" {
 		return true
 	}
@@ -438,7 +511,15 @@ func upstreamError(err error) string {
 		timeout  interface{ Timeout() bool }
 		recordEr tls.RecordHeaderError
 	)
+	var agent *agentListenerError
+	var skipped *v6SkippedError
 	switch {
+	case errors.As(err, &agent):
+		return agent.Error() + ", and an original is not sent to such a program. Start the service yourself, in a terminal that no AI tool controls"
+	case errors.As(err, &skipped):
+		// The name leads to ::1 and perhaps to other addresses, which
+		// were tried and failed too.
+		return "no connection could be made. The host name also stands for the IPv6 loopback address (::1), which the broker uses only when the binding names it in so many words: if the service listens there, bind the host as [::1]:PORT"
 	case errors.Is(err, errPrivateAddr):
 		return "the upstream host resolved to a private address, which the binding does not allow"
 	case errors.As(err, &certErr), errors.As(err, &unknown), errors.As(err, &hostErr), errors.As(err, &invalid):

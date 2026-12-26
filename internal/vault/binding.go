@@ -12,7 +12,9 @@ import (
 var (
 	aliasRE  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 	headerRE = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
-	hostRE   = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$`)
+	// A host name or an IPv4 address, or the IPv6 loopback address in
+	// brackets. No other IPv6 address is accepted so far.
+	hostRE   = regexp.MustCompile(`^([A-Za-z0-9.-]{1,253}|\[::1\])(:[0-9]{1,5})?$`)
 	schemeRE = regexp.MustCompile(`^[A-Za-z0-9-]{0,32}$`)
 )
 
@@ -70,6 +72,7 @@ func (b *Binding) Validate() error {
 	if h, _, err := net.SplitHostPort(b.Host); err == nil {
 		name = h
 	}
+	name = strings.TrimSuffix(strings.TrimPrefix(name, "["), "]")
 	if b.Scheme == SchemePostgres {
 		return b.validatePostgres(name)
 	}

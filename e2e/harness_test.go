@@ -98,11 +98,13 @@ func (l *lockedBuf) Bytes() []byte {
 	return append([]byte(nil), l.b.Bytes()...)
 }
 
-// start runs a service that also answers a caller an AI tool started: this
-// test may itself be run by one. startStrict keeps the refusal on.
+// start runs a service that also answers a caller an AI tool started, and
+// that sends an original to a server on this machine whoever started it:
+// this test may itself be run by an AI tool, and the servers that stand in
+// for an API run inside it. startStrict keeps both refusals on.
 func start(t *testing.T, extraArgs ...string) *world {
 	t.Helper()
-	return startStrict(t, append([]string{"--agent-callers", "allow"}, extraArgs...)...)
+	return startStrict(t, append([]string{"--agent-callers", "allow", "--agent-listeners", "allow"}, extraArgs...)...)
 }
 
 func startStrict(t *testing.T, extraArgs ...string) *world {

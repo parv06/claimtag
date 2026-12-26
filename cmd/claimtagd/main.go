@@ -42,6 +42,7 @@ func main() {
 	background := fs.Bool("background", false, "Windows: let go of the console window; used when the service starts at sign-in")
 	chip := fs.String("tpm-device", "", "where the machine's security chip is found (default "+orNone(tpm.DefaultDevice)+"); 'unix:PATH' is the socket of a software chip, for tests")
 	agentCallers := fs.String("agent-callers", "refuse", "'refuse' or 'allow' what is for the owner alone (creating the vault, seeing an original, approving a destination, removing a secret, changing what opens the vault) when the request comes from a program that an AI tool started; the passphrase is asked for either way")
+	agentListeners := fs.String("agent-listeners", "refuse", "'refuse' or 'allow' a destination on this machine (http://127.0.0.1:PORT, a local database) when the program that listens there was started by an AI tool: whoever listens on the port receives the original")
 	version := fs.Bool("version", false, "print the version and exit")
 	fs.Parse(os.Args[1:])
 	if *version {
@@ -72,7 +73,11 @@ func main() {
 		fmt.Fprintln(os.Stderr, "claimtagd: --agent-callers is 'refuse' or 'allow'")
 		os.Exit(1)
 	}
-	if err := run(p, *idle, *brokerAddr, *pgAddr, ownerUID, *agentCallers == "allow", *chip); err != nil {
+	if err == nil && *agentListeners != "refuse" && *agentListeners != "allow" {
+		fmt.Fprintln(os.Stderr, "claimtagd: --agent-listeners is 'refuse' or 'allow'")
+		os.Exit(1)
+	}
+	if err := run(p, *idle, *brokerAddr, *pgAddr, ownerUID, *agentCallers == "allow", *agentListeners == "allow", *chip); err != nil {
 		fmt.Fprintln(os.Stderr, "claimtagd:", err)
 		os.Exit(1)
 	}
@@ -115,11 +120,12 @@ func resolveOwner(owner, file string) (*int, error) {
 	return &uid, nil
 }
 
-func run(p paths.Paths, idle time.Duration, brokerAddr, pgAddr string, owner *int, allowAgentCallers bool, chip string) error {
+func run(p paths.Paths, idle time.Duration, brokerAddr, pgAddr string, owner *int, allowAgentCallers, allowAgentListeners bool, chip string) error {
 	if err := daemon.Harden(); err != nil {
 		return err
 	}
-	srv, err := daemon.New(daemon.Config{Paths: p, Idle: idle, Owner: owner, AllowAgentCallers: allowAgentCallers, Chip: chip})
+	srv, err := daemon.New(daemon.Config{Paths: p, Idle: idle, Owner: owner, AllowAgentCallers: allowAgentCallers,
+		AllowAgentListeners: allowAgentListeners, Chip: chip})
 	if err != nil {
 		return err
 	}

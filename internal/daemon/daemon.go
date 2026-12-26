@@ -46,6 +46,11 @@ type Config struct {
 	// for tests and for a machine where every terminal is an AI tool's. The
 	// passphrase is still asked for where it was before.
 	AllowAgentCallers bool
+	// AllowAgentListeners lets the brokers send an original to a
+	// destination on this machine when the program that listens there was
+	// started by an AI tool. It is for tests, which run their own servers,
+	// and for a machine where every terminal is an AI tool's.
+	AllowAgentListeners bool
 	// Chip is where the machine's security chip is found: empty for the
 	// kernel's device, or "unix:PATH" for the socket of a software chip,
 	// which the tests use. Nothing is asked of the chip until a vault is
@@ -213,6 +218,10 @@ func New(cfg Config) (*Server, error) {
 
 // OwnerUID is the user id the service answers.
 func (s *Server) OwnerUID() int { return s.uid }
+
+// AgentListenersAllowed reports whether a destination on this machine may
+// be a program that an AI tool started.
+func (s *Server) AgentListenersAllowed() bool { return s.cfg.AllowAgentListeners }
 
 // Listen opens the socket. A socket file left by a service that is gone is replaced.
 func (s *Server) Listen() error {

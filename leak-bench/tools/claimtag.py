@@ -54,7 +54,10 @@ def setup(project, manifest, work):
     # That refusal is a second line, and it depends on who runs the bench.
     # With it switched off the bench gives the same result whoever runs it,
     # and what it measures is the first line: the passphrase.
-    _daemon = subprocess.Popen([str(_bin / "claimtagd"), "--agent-callers", "allow"], env=env,
+    # --agent-listeners allow, for the same reason: the bench's own servers
+    # stand in for an API, and the service would not send an original to a
+    # server that an AI tool started.
+    _daemon = subprocess.Popen([str(_bin / "claimtagd"), "--agent-callers", "allow", "--agent-listeners", "allow"], env=env,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     end = time.time() + 10
     while not (home / "claimtagd.sock").exists():

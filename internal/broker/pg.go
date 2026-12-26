@@ -3,6 +3,7 @@ package broker
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -672,8 +673,7 @@ func (b *PGBroker) dial(bd *vault.Binding) (net.Conn, *pgRefusal) {
 		return nil, pgRefused("the binding's host is malformed")
 	}
 	allowPrivate := bd.AllowPrivate || bd.TLS == "off" || literalPrivate(bd.Host)
-	dialer := &net.Dialer{Timeout: 15 * time.Second, ControlContext: privateGuard(allowPrivate)}
-	conn, err := dialer.Dial("tcp", bd.Host)
+	conn, err := upstreamDialer(allowPrivate, b.srv.AgentListenersAllowed())(context.Background(), "tcp", bd.Host)
 	if err != nil {
 		return nil, pgFailed(upstreamError(err))
 	}

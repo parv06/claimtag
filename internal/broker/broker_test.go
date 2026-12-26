@@ -90,14 +90,24 @@ type world struct {
 
 func setup(t *testing.T, roots func(api *fakeAPI) *x509.CertPool) *world {
 	t.Helper()
+	// AllowAgentCallers: this test may itself be run by an AI tool, and its
+	// binds are the owner's. The refusal has its own tests in internal/daemon.
+	// AllowAgentListeners, for the same reason: the servers that stand in
+	// for an API or a database run inside this test. That refusal has its
+	// own tests in local_test.go.
+	return setupWith(t, roots, daemon.Config{AllowAgentCallers: true, AllowAgentListeners: true}, Config{})
+}
+
+// setupWith is setup with the service's and the broker's settings given.
+func setupWith(t *testing.T, roots func(api *fakeAPI) *x509.CertPool, dcfg daemon.Config, bcfg Config) *world {
+	t.Helper()
 	dir, err := os.MkdirTemp("", "ctb")
 	if err != nil {
 		t.Fatal(err)
 	}
 	p := paths.Paths{Socket: filepath.Join(dir, "s"), Vault: filepath.Join(dir, "vault.json"), Audit: filepath.Join(dir, "audit.jsonl")}
-	// AllowAgentCallers: this test may itself be run by an AI tool, and its
-	// binds are the owner's. The refusal has its own tests in internal/daemon.
-	srv, err := daemon.New(daemon.Config{Paths: p, AllowAgentCallers: true})
+	dcfg.Paths = p
+	srv, err := daemon.New(dcfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +129,8 @@ func setup(t *testing.T, roots func(api *fakeAPI) *x509.CertPool) *world {
 	if roots != nil {
 		pool = roots(api)
 	}
-	b, err := Start(srv, Config{Addr: "127.0.0.1:0", RootCAs: pool})
+	bcfg.Addr, bcfg.RootCAs = "127.0.0.1:0", pool
+	b, err := Start(srv, bcfg)
 	if err != nil {
 		t.Fatal(err)
 	}
