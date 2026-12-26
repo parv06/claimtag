@@ -154,6 +154,10 @@ func TestBackslashEscapes(t *testing.T) {
 		{"braces with a wrong digit are kept", `\u{4g}`, `\u{4g}`, kept(`\u{4g}`), false},
 		{"braces that are not closed are kept", `\u{41`, `\u{41`, kept(`\u{41`), false},
 		{"\\u in the middle", `a\u0041b`, "aAb", sp(100, 101, 101, 107, 107, 108), true},
+		// An escape that does not stand at the start of the line: its place in
+		// the text is the line's start plus its own, not the line's start alone.
+		{"eight digits after plain text", `ab\U00000041`, "abA", sp(100, 101, 101, 102, 102, 112), true},
+		{"digits in braces after plain text", `ab\u{e9}`, "ab\xc3\xa9", append(sp(100, 101, 101, 102), each(2, 102, 108)...), true},
 		{"\\x twice", `\x41\x7a`, "Az", sp(100, 104, 104, 108), true},
 		{"the one-letter escapes", `\n\r\t\b\f\"\'\\\/`, "\n\r\t\b\f\"'\\/",
 			sp(100, 102, 102, 104, 104, 106, 106, 108, 108, 110, 110, 112, 112, 114, 114, 116, 116, 118), true},

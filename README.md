@@ -279,6 +279,7 @@ Also not stopped:
 - The test bench in [`leak-bench/`](leak-bench/) runs the leak routes against the tool and reports which ones leak, including the ones that still do. Run it with `cd leak-bench && python3 run.py --tool claimtag`.
 - The browser extension has Playwright tests against a real vault; the editor plugins have their own tests.
 - `packaging/test-deb.sh` installs, uses, removes and purges the `.deb` in a throwaway container.
+- Once a week the tests of the matcher and of the mask code are tested themselves: a tool changes the code in small ways and counts how many changes the tests notice. The last count was 93 of 100; [CONTRIBUTING.md](CONTRIBUTING.md#tests-of-the-tests) says what the others were. Every night the matcher and the PostgreSQL broker's reader of SQL are fed odd input for some minutes.
 
 All of the above was run on Linux. Not checked yet: an outside review; macOS and Windows on real machines; the AI tools themselves (the hook formats were tested against events written after each tool's documentation, not against the running tools, except that Claude Code's plugin validator passes); and Firefox and Edge.
 

@@ -23,6 +23,22 @@ Thank you for looking. This is a small project with a narrow promise, so a few r
     (cd editors/vscode && npm test)
     (cd editors/jetbrains && ./gradlew test)
 
+## Tests of the tests
+
+The matcher and the mask code are the parts where a small slip lets a secret through, so their tests are themselves tested once a week (`.github/workflows/mutation.yml`). A tool makes one small change to the code at a time, a `<` for a `<=` or a `+` for a `-`, and runs the tests against it. A change that no test notices marks a place the tests do not pin down. To run it yourself:
+
+    go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.10.2
+    gremlins unleash --timeout-coefficient 10 --test-memory-limit 2G ./internal/match ./internal/mask
+
+The run of 26 December 2026 made 775 changes. The tests noticed 667 and missed 47; 52 ran out of time on a machine that was busy with other work and count for neither side, 8 did not compile, and 1 was in code that no test reaches. That is 93 noticed of every 100 that were decided. Of the 47 that were missed:
+
+- 4 were a real gap. The place of an escape such as `\U00000041` in the text was only ever tested at the start of a line. Two rows in the table of `TestBackslashEscapes` now cover it, and all four changes are noticed.
+- 11 change only how much memory is set aside before a decoder starts. The result is the same.
+- 2 turn a `< 0` into a `<= 0` in a place that is reached only when the number is not 0. The result is the same.
+- 30 were not gone through one by one. From their lines, most are short cuts that skip work when nothing can be found, and edges such as a value that ends in a line break. They are open, and a test that pins one down is a welcome change.
+
+If you change `internal/match` or `internal/mask`, run the tool on your change before you send it.
+
 ## Sign-off
 
 Add `Signed-off-by: Your Name <email>` to each commit (`git commit -s`). It states that you wrote the change or may submit it under the project's licence (the Developer Certificate of Origin, https://developercertificate.org).

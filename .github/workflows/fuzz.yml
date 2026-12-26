@@ -1,6 +1,7 @@
 name: fuzz
-# Nightly: feed the matcher odd input for ten minutes and run the tests with
-# the race detector many times. A crash or a wrong match fails the job.
+# Nightly: feed the matcher odd input for ten minutes, and the PostgreSQL
+# broker's reader of SQL for three, and run the matcher's tests with the race
+# detector many times. A crash or a wrong match fails the job.
 on:
   schedule:
     - cron: "41 1 * * *"
@@ -18,4 +19,6 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go test -run '^$' -fuzz=FuzzMask -fuzztime=10m ./internal/match/
+      # The reader of SQL in the PostgreSQL broker must end on any input.
+      - run: go test -run '^$' -fuzz=FuzzPGStatements -fuzztime=3m ./internal/broker/
       - run: go test -race -count=20 ./internal/match/ ./internal/mask/
