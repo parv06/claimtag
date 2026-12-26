@@ -13,8 +13,9 @@ import (
 // project folder. Formats follow each tool's official page as read on
 // 25 December 2026; docs/INTEGRATIONS.md lists what was not verified.
 
-// ownFile is a change that writes a file claimtag owns as a whole.
-func ownFile(path string, doc any, what string) ([]change, error) {
+// ownFile is a change that writes a file claimtag owns as a whole, inside
+// the project folder.
+func ownFile(project, path string, doc any, what string) ([]change, error) {
 	content, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return nil, err
@@ -23,7 +24,7 @@ func ownFile(path string, doc any, what string) ([]change, error) {
 	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, content) {
 		return nil, nil
 	}
-	return []change{{path: path, summary: []string{what}, content: content, mode: 0o644}}, nil
+	return []change{{path: path, summary: []string{what}, content: content, mode: 0o644, within: project}}, nil
 }
 
 // hasClaimtag reports whether a list of hook entries already calls claimtag.
@@ -33,8 +34,9 @@ func hasClaimtag(list []any) bool {
 }
 
 // mergeHooks adds one entry per event to the hooks object of a shared
-// config file, unless the event already has a claimtag entry.
-func mergeHooks(path string, hooksKey string, entries map[string]any, extra map[string]any) ([]change, error) {
+// config file inside the project folder, unless the event already has a
+// claimtag entry.
+func mergeHooks(project, path string, hooksKey string, entries map[string]any, extra map[string]any) ([]change, error) {
 	var added []string
 	content, err := mergeJSON(path, func(doc map[string]any) (bool, error) {
 		target := doc
@@ -77,7 +79,7 @@ func mergeHooks(path string, hooksKey string, entries map[string]any, extra map[
 	}
 	summary := []string{"add a claimtag hook for: " + strings.Join(sortedCopy(added), ", "),
 		"everything else in the file is kept; keys are written in alphabetical order"}
-	return []change{{path: path, summary: summary, content: content, mode: 0o644}}, nil
+	return []change{{path: path, summary: summary, content: content, mode: 0o644, within: project}}, nil
 }
 
 func sortedCopy(in []string) []string {
@@ -113,7 +115,7 @@ func init() {
 				"preToolUse":   entry("preToolUse", 10),
 				"postToolUse":  entry("postToolUse", 20),
 			}}
-			return ownFile(filepath.Join(opts.project, ".github", "hooks", "claimtag.json"), doc, "new file: hooks for sessionStart, preToolUse and postToolUse")
+			return ownFile(opts.project, filepath.Join(opts.project, ".github", "hooks", "claimtag.json"), doc, "new file: hooks for sessionStart, preToolUse and postToolUse")
 		},
 	}
 
@@ -131,7 +133,7 @@ func init() {
 			}
 			write := cmd(10)
 			write["matcher"] = "Write"
-			return mergeHooks(filepath.Join(opts.project, ".cursor", "hooks.json"), "hooks", map[string]any{
+			return mergeHooks(opts.project, filepath.Join(opts.project, ".cursor", "hooks.json"), "hooks", map[string]any{
 				"sessionStart":         cmd(10),
 				"beforeSubmitPrompt":   cmd(10),
 				"beforeShellExecution": cmd(10),
@@ -160,7 +162,7 @@ func init() {
 				}
 				return g
 			}
-			return mergeHooks(filepath.Join(opts.project, ".gemini", "settings.json"), "hooks", map[string]any{
+			return mergeHooks(opts.project, filepath.Join(opts.project, ".gemini", "settings.json"), "hooks", map[string]any{
 				"SessionStart": group("", 10000),
 				"BeforeAgent":  group("", 10000),
 				"BeforeTool":   group(".*", 10000),
@@ -186,7 +188,7 @@ func init() {
 				}
 				return g
 			}
-			return mergeHooks(filepath.Join(opts.project, ".devin", "hooks.v1.json"), "", map[string]any{
+			return mergeHooks(opts.project, filepath.Join(opts.project, ".devin", "hooks.v1.json"), "", map[string]any{
 				"SessionStart":     group("", 10),
 				"UserPromptSubmit": group("", 10),
 				"PreToolUse":       group("", 10),
@@ -214,7 +216,7 @@ func init() {
 				h("claimtag-before-tool", "PreToolUse", "PreToolUse", 10),
 				h("claimtag-after-tool", "PostToolUse", "PostToolUse", 20),
 			}}
-			return ownFile(filepath.Join(opts.project, ".kiro", "hooks", "claimtag.json"), doc, "new file: hooks for SessionStart, UserPromptSubmit, PreToolUse and PostToolUse")
+			return ownFile(opts.project, filepath.Join(opts.project, ".kiro", "hooks", "claimtag.json"), doc, "new file: hooks for SessionStart, UserPromptSubmit, PreToolUse and PostToolUse")
 		},
 	}
 }

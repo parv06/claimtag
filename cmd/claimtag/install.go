@@ -23,7 +23,10 @@ type change struct {
 	path    string
 	summary []string // what changes, line by line, for a person
 	content []byte
-	mode    os.FileMode
+	mode    os.FileMode // for a new file; an existing one keeps its own
+	// within is set for a file inside a project folder, and names that
+	// folder. No link is followed below it: see writefile.go.
+	within string
 }
 
 // installer describes how one AI tool is set up.
@@ -101,13 +104,37 @@ func cmdAgents(args []string) error {
 	return applyChanges(changes, *yes)
 }
 
-// applyChanges shows what would be written and writes it after a yes.
+// applyChanges shows what would be written and writes it after a yes. A
+// change that cannot be made safely is named with the reason, the others
+// are still made, and the command then ends with an error.
 func applyChanges(changes []change, yes bool) error {
+	// Where each change would really go is worked out first, so that the
+	// owner sees it before saying yes.
+	targets := make([]string, len(changes))
+	var refused []string
 	fmt.Println("\nclaimtag can write this for you:")
-	for _, c := range changes {
+	for i, c := range changes {
 		fmt.Printf("\n  %s\n", c.path)
+		target, note, err := writeTarget(c)
+		if note != "" {
+			fmt.Println("    " + note)
+		}
 		for _, line := range c.summary {
 			fmt.Println("    " + line)
+		}
+		if err != nil {
+			refused = append(refused, err.Error())
+			continue
+		}
+		targets[i] = target
+	}
+	if len(refused) > 0 {
+		fmt.Println("\nNOT written by claimtag:")
+		for _, r := range refused {
+			fmt.Println("  " + r)
+		}
+		if len(refused) == len(changes) {
+			return errNotWritten
 		}
 	}
 	if !yes {
@@ -122,19 +149,11 @@ func applyChanges(changes []change, yes bool) error {
 			return nil
 		}
 	}
-	for _, c := range changes {
-		if err := os.MkdirAll(filepath.Dir(c.path), 0o755); err != nil {
-			return err
-		}
-		tmp := c.path + ".claimtag-tmp"
-		if err := os.WriteFile(tmp, c.content, c.mode); err != nil {
-			return err
-		}
-		if err := os.Rename(tmp, c.path); err != nil {
-			os.Remove(tmp)
-			return err
-		}
-		fmt.Println("wrote " + c.path)
+	if _, err := writeChanges(changes, targets); err != nil {
+		return err
+	}
+	if len(refused) > 0 {
+		return errNotWritten
 	}
 	return nil
 }

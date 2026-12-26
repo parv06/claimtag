@@ -100,7 +100,7 @@ func cmdIgnore(args []string) error {
 		if len(old) > 0 {
 			what = "add or refresh the claimtag block; other lines are kept"
 		}
-		changes = append(changes, change{path: path, content: []byte(updated), mode: 0o644,
+		changes = append(changes, change{path: path, content: []byte(updated), mode: 0o644, within: dir,
 			summary: []string{fmt.Sprintf("%s, for %s (%s)", what, f.tool, f.checked)}})
 	}
 	fmt.Println("An ignore file asks an AI tool to leave files alone. It is a request the tool honours, not a barrier.")

@@ -149,7 +149,7 @@ func cmdPrecommit(args []string) error {
 		summary = append(summary, "", "A commit is stopped when a staged file holds a secret the vault knows,",
 			"a string with the shape of a well-known key, or a secret-looking value in a .env file.",
 			"The hook lives in this copy of the repository only: git does not share hooks.")
-		return applyChanges([]change{{path: file, summary: summary, content: []byte(next), mode: 0o755}}, *yes)
+		return applyChanges([]change{{path: file, summary: summary, content: []byte(next), mode: 0o755, within: filepath.Dir(file)}}, *yes)
 
 	case "uninstall":
 		if !installed {
@@ -169,7 +169,7 @@ func cmdPrecommit(args []string) error {
 			fmt.Println("deleted " + file)
 			return nil
 		}
-		return applyChanges([]change{{path: file, summary: []string{"claimtag's lines are taken out; the rest of the hook stays"}, content: []byte(next), mode: 0o755}}, *yes)
+		return applyChanges([]change{{path: file, summary: []string{"claimtag's lines are taken out; the rest of the hook stays"}, content: []byte(next), mode: 0o755, within: filepath.Dir(file)}}, *yes)
 	}
 	return errors.New("usage: claimtag precommit install | uninstall | status")
 }

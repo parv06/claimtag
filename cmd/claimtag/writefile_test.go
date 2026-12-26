@@ -1,0 +1,251 @@
+//go:build !windows
+
+package main
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// files is a folder for one test, with helpers that fail the test.
+type files struct {
+	t   *testing.T
+	dir string
+}
+
+func newFiles(t *testing.T) files { return files{t, t.TempDir()} }
+
+func (f files) path(parts ...string) string {
+	return filepath.Join(append([]string{f.dir}, parts...)...)
+}
+
+func (f files) write(mode os.FileMode, content string, parts ...string) string {
+	f.t.Helper()
+	p := f.path(parts...)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), mode); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.Chmod(p, mode); err != nil {
+		f.t.Fatal(err)
+	}
+	return p
+}
+
+func (f files) link(to string, parts ...string) string {
+	f.t.Helper()
+	p := f.path(parts...)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.Symlink(to, p); err != nil {
+		f.t.Fatal(err)
+	}
+	return p
+}
+
+func (f files) read(p string) string {
+	f.t.Helper()
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func (f files) mode(p string) os.FileMode {
+	f.t.Helper()
+	info, err := os.Stat(p)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return info.Mode().Perm()
+}
+
+func (f files) isLink(p string) bool {
+	info, err := os.Lstat(p)
+	return err == nil && info.Mode()&os.ModeSymlink != 0
+}
+
+// noTemp fails the test when a temporary file was left in dir.
+func (f files) noTemp(dir string) {
+	f.t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".claimtag-") && strings.HasSuffix(e.Name(), ".tmp") {
+			f.t.Errorf("a temporary file was left behind: %s", e.Name())
+		}
+	}
+}
+
+func TestApplyChangesWritesNewFilesAndKeepsTheModeOfOldOnes(t *testing.T) {
+	f := newFiles(t)
+	fresh := f.path("new", "folder", "settings.json")
+	private := f.write(0o600, "old", "private.json")
+	hook := f.write(0o644, "old", "pre-commit")
+	closed := f.write(0o600, "old", "closed-hook")
+	err := applyChanges([]change{
+		{path: fresh, content: []byte("fresh"), mode: 0o644},
+		{path: private, content: []byte("new"), mode: 0o644},
+		{path: hook, content: []byte("new"), mode: 0o755},
+		{path: closed, content: []byte("new"), mode: 0o755},
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.read(fresh) != "fresh" || f.mode(fresh) != 0o644 {
+		t.Errorf("the new file: %q, %v", f.read(fresh), f.mode(fresh))
+	}
+	// A file the owner closed to others stays closed.
+	if f.read(private) != "new" || f.mode(private) != 0o600 {
+		t.Errorf("a file with mode 0600 is now %v", f.mode(private))
+	}
+	// A hook becomes runnable for whoever may read it, and for nobody else.
+	if f.mode(hook) != 0o755 || f.mode(closed) != 0o700 {
+		t.Errorf("hooks: %v and %v, want 0755 and 0700", f.mode(hook), f.mode(closed))
+	}
+	f.noTemp(f.dir)
+}
+
+// The file that would hold the new content before it is moved into place
+// had a name anybody could know. A link with that name led the write to
+// any file of the owner.
+func TestApplyChangesIsNotLedAstrayByAPlantedFile(t *testing.T) {
+	f := newFiles(t)
+	victim := f.write(0o600, "the owner's own file", "home", "victim")
+	target := f.path("project", ".cursorignore")
+	planted := f.link(victim, "project", ".cursorignore.claimtag-tmp")
+	if err := applyChanges([]change{{path: target, content: []byte("ignore lines"), mode: 0o644, within: f.path("project")}}, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.read(victim); got != "the owner's own file" {
+		t.Fatalf("the file the planted link leads to was written: %q", got)
+	}
+	if f.read(target) != "ignore lines" || f.isLink(target) {
+		t.Errorf("the target: %q, a link: %v", f.read(target), f.isLink(target))
+	}
+	if !f.isLink(planted) {
+		t.Error("the planted link was touched")
+	}
+	f.noTemp(f.path("project"))
+}
+
+// In the owner's own configuration a link is how dotfiles are kept in one
+// folder: the file it leads to is changed, the link stays, and the owner
+// is told before saying yes.
+func TestApplyChangesFollowsALinkInTheOwnersConfiguration(t *testing.T) {
+	f := newFiles(t)
+	real := f.write(0o600, "{}", "dotfiles", "claude-settings.json")
+	link := f.link(real, "home", ".claude", "settings.json")
+	c := change{path: link, content: []byte(`{"new":true}`), mode: 0o644}
+	target, note, err := writeTarget(c)
+	if err != nil || target != real || !strings.Contains(note, real) {
+		t.Fatalf("target %q, note %q, error %v", target, note, err)
+	}
+	if err := applyChanges([]change{c}, true); err != nil {
+		t.Fatal(err)
+	}
+	if !f.isLink(link) || f.read(real) != `{"new":true}` || f.mode(real) != 0o600 {
+		t.Errorf("a link: %v, content %q, mode %v", f.isLink(link), f.read(real), f.mode(real))
+	}
+	f.noTemp(f.path("dotfiles"))
+	f.noTemp(f.path("home", ".claude"))
+
+	// A link that leads nowhere, or to a folder, is not written through.
+	nowhere := f.link(f.path("no", "such", "file"), "home", "dangling")
+	folder := f.link(f.path("dotfiles"), "home", "to-a-folder")
+	for _, p := range []string{nowhere, folder, f.path("dotfiles")} {
+		if err := applyChanges([]change{{path: p, content: []byte("x"), mode: 0o644}}, true); !errors.Is(err, errNotWritten) {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+	if _, err := os.Stat(f.path("no")); err == nil {
+		t.Error("the place a dangling link leads to was created")
+	}
+}
+
+// Inside a project no link is followed: the project's content may come
+// from somebody else, and a link there can lead to any file of the owner.
+func TestApplyChangesFollowsNoLinkInsideAProject(t *testing.T) {
+	f := newFiles(t)
+	project := f.path("project")
+	victim := f.write(0o600, "export PATH", "home", ".bashrc")
+	other := f.path("home", "elsewhere")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	asFile := f.link(victim, "project", ".cursorignore")                       // the file itself is a link
+	inside := f.link(f.path("project", "real.json"), "project", "linked.json") // even to a file of the project
+	f.write(0o644, "{}", "project", "real.json")
+	f.link(other, "project", ".kiro") // a folder on the way is a link
+	viaFolder := f.path("project", ".kiro", "hooks", "claimtag.json")
+	plain := f.path("project", ".gemini", "settings.json") // nothing wrong with this one
+
+	err := applyChanges([]change{
+		{path: asFile, content: []byte("ignore lines"), mode: 0o644, within: project},
+		{path: inside, content: []byte("changed"), mode: 0o644, within: project},
+		{path: viaFolder, content: []byte("hooks"), mode: 0o644, within: project},
+		{path: plain, content: []byte("fine"), mode: 0o644, within: project},
+	}, true)
+	if !errors.Is(err, errNotWritten) {
+		t.Fatalf("error: %v", err)
+	}
+	if f.read(victim) != "export PATH" || f.read(f.path("project", "real.json")) != "{}" {
+		t.Error("a file behind a link was written")
+	}
+	if entries, _ := os.ReadDir(other); len(entries) != 0 {
+		t.Errorf("something was created behind a linked folder: %v", entries)
+	}
+	if !f.isLink(asFile) || !f.isLink(inside) {
+		t.Error("a link was replaced")
+	}
+	// The change that is in order is still made.
+	if f.read(plain) != "fine" {
+		t.Error("the change that had nothing wrong with it was not made")
+	}
+	// A file that is said to be in the project and is not.
+	if _, _, err := writeTarget(change{path: f.path("home", "x"), within: project}); err == nil {
+		t.Error("a path outside the project was accepted as inside it")
+	}
+	if _, _, err := writeTarget(change{path: f.path("project", "..", "home", "x"), within: project}); err == nil {
+		t.Error("a path that leaves the project with .. was accepted")
+	}
+}
+
+// Without a yes nothing is written, whatever the files are.
+func TestApplyChangesWithoutAYes(t *testing.T) {
+	f := newFiles(t)
+	target := f.path("settings.json")
+	if err := applyChanges([]change{{path: target, content: []byte("x"), mode: 0o644}}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(target); err == nil {
+		t.Error("the file was written without a yes")
+	}
+}
+
+func TestWriteRegisteredReplacesTheListInOneStep(t *testing.T) {
+	f := newFiles(t)
+	file := f.path("claimtag", "protected-paths")
+	if err := writeRegistered(file, []string{"/b", "/a", "/b"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.read(file); !strings.HasSuffix(got, "\n/a\n/b\n") || f.mode(file) != 0o600 {
+		t.Errorf("the list: %q, mode %v", got, f.mode(file))
+	}
+	if err := writeRegistered(file, []string{"/c"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.read(file); !strings.HasSuffix(got, "\n/c\n") || strings.Contains(got, "/a") {
+		t.Errorf("the list after a second write: %q", got)
+	}
+	f.noTemp(f.path("claimtag"))
+}

@@ -246,7 +246,12 @@ func writeRegistered(file string, list []string) error {
 		return err
 	}
 	body := "# Paths no AI tool with the claimtag hook may open. One absolute path per line.\n" + strings.Join(uniq, "\n") + "\n"
-	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+	// In one step: a list cut short by a crash would protect less than the owner asked for.
+	target, _, err := writeTarget(change{path: file})
+	if err != nil {
+		return err
+	}
+	if err := writeFile(target, []byte(body), 0o600); err != nil {
 		return err
 	}
 	fmt.Printf("%d registered path(s), besides the defaults\n", len(uniq))
