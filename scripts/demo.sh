@@ -26,7 +26,7 @@ cd "$DEMO/shop"
 cat > .env <<ENV
 APP_NAME=shop
 PORT=8080
-PAYMENT_API_KEY=FAKE-demo-payment-key-4f9a2c71d0b8
+PAYMENT_API_KEY=FAKE-payment-key-of-the-demo-shop
 DB_PASSWORD=FAKE-demo-db-password-77e1
 ENV
 
@@ -49,7 +49,7 @@ show "claimtag list"; claimtag list
 
 say "Text that carries an original is masked on the way through, also in base64"
 show "echo \"key: <the original>, encoded: <its base64>\" | claimtag filter"
-printf 'key: FAKE-demo-payment-key-4f9a2c71d0b8, encoded: %s\n' "$(printf 'FAKE-demo-payment-key-4f9a2c71d0b8' | base64)" | claimtag filter
+printf 'key: FAKE-payment-key-of-the-demo-shop, encoded: %s\n' "$(printf 'FAKE-payment-key-of-the-demo-shop' | base64)" | claimtag filter
 
 say "Every request is in the log, with the program that asked"
 show "claimtag log --last 4"; claimtag log --last 4 2>/dev/null || claimtag log | tail -4

@@ -105,17 +105,17 @@ func TestLargeFilesThatAreNotCheckedInFull(t *testing.T) {
 	if len(s.findings) != 0 || s.files != 0 || len(s.skipped) != 0 {
 		t.Errorf("a file that is not text: findings %v, files %d, skipped %v", s.findings, s.files, s.skipped)
 	}
-	// A .env file of that size: shapes are found, and the report says
-	// that the names were not checked.
+	// A .env file of that size: names and shapes are checked, and the report
+	// says that a value over several lines was not put together.
 	s = &scanner{vault: "absent", names: map[string]string{}}
-	env := largeText(t, map[int]string{7: "DB_PASSWORD=aB3dE6gH9jK2mN5p", 9: "TOKEN=" + token})
+	env := largeText(t, map[int]string{7: "DB_PASSWORD=aB3dE6gH9jK2mN5p # ", 9: "TOKEN=" + token})
 	if err := s.large("deploy/.env", "", bytes.NewReader(env), full); err != nil {
 		t.Fatal(err)
 	}
-	if len(s.findings) != 1 || s.findings[0].Line != 9 || s.findings[0].Kind != "key-shape" {
-		t.Errorf("a large .env file: findings %+v", s.findings)
+	if f := s.sorted(); len(f) != 2 || f[0].Line != 7 || f[0].Kind != "secret-name" || f[0].What != "DB_PASSWORD" || f[1].Line != 9 || f[1].Kind != "key-shape" {
+		t.Errorf("a large .env file: findings %+v", f)
 	}
-	if len(s.skipped) != 1 || !strings.Contains(s.skipped[0], "deploy/.env") || !strings.Contains(s.skipped[0], "names in it were not checked") {
+	if len(s.skipped) != 1 || !strings.Contains(s.skipped[0], "deploy/.env") || !strings.Contains(s.skipped[0], "over several lines in it were not checked") {
 		t.Errorf("a large .env file: skipped %v", s.skipped)
 	}
 	// Set aside by the ignore list, and no vault: nothing is looked for.

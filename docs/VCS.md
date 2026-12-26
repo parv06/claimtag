@@ -21,7 +21,7 @@ Each check looks for the same three things:
 
 - an original the vault knows, in clear and in the usual encodings. This needs an unlocked vault, and it is the only one of the three that is certain;
 - a string with the shape of a well-known key;
-- in a `.env` file, a value under a name that usually holds a secret, or a password inside an address.
+- a value in a place made for a secret: under a name such as `DB_PASSWORD` or `apiKey`, in the login of an address, after the password option of a command. `DETECTION.md` lists the rules and what they miss.
 
 What was found is named by its file, line and kind. The secret itself is never printed.
 
@@ -90,7 +90,7 @@ TortoiseSVN adds four values to it: the files, the depth, the message and the fo
 
 - **`git commit --no-verify` and `git push --no-verify`.** A hook on your own machine is a help, not a lock: whoever can run git can pass it by. This holds for an AI tool too. A server's hook closes it for a server you run.
 - **A locked vault, or none.** Then originals are not known, and the checks go by shapes and names. They say so. `claimtag precommit install --require-vault` makes the hooks fail in that case.
-- **A secret nobody told the vault about, with no known shape.** A password such as `summer-2019` in a source file looks like any other word.
+- **A secret nobody told the vault about, that looks like nothing.** Random text with no telling name beside it, or a password that is a plain word (`DETECTION.md`, "What is not found").
 - **A secret in a form that is not decoded**: encrypted, inside a picture, or in a format this version does not open.
 - **A hook that is not there.** git does not share hooks: each clone needs `claimtag precommit install` once. `claimtag doctor` says when they are missing.
 - **Submodules.** Each is a repository with hooks of its own.

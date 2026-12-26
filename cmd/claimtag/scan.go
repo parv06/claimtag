@@ -12,22 +12,21 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 
 	"claimtag/internal/audit"
 	"claimtag/internal/daemon"
+	"claimtag/internal/detect"
 	"claimtag/internal/ipc"
 	"claimtag/internal/secmem"
 	"claimtag/internal/vault"
-	"claimtag/rules"
 )
 
 func init() {
-	register("scan", "scan [FILE...] | --project [DIR] | --staged | --changed | --commits | --ai-tools  [--strict] [--json | --sarif]",
-		"report originals and strings that look like keys; changes nothing (see 'claimtag scan --help')", cmdScan)
+	register("scan", "scan [FILE...] | --project [DIR] | --staged | --changed | --commits | --ai-tools  [--strict] [--possible] [--json | --sarif]",
+		"report originals and what looks like a secret; changes nothing (see 'claimtag scan --help')", cmdScan)
 }
 
 const scanHelp = `usage: claimtag scan [FILE...]         the files, or standard input
@@ -55,14 +54,20 @@ Reports three things and changes nothing:
   original     a secret the vault knows, in clear or in an ordinary encoding
   key-shape    a string with the shape of a well-known key that the vault
                does not know
-  secret-name  in a .env file: a value under a name such as DB_PASSWORD that
-               is neither a mask nor a placeholder
+  secret-name  a value in a place that is made for a secret: under a name such
+               as DB_PASSWORD or apiKey, in the login of an address, after the
+               password option of a command, in a header, a cookie, a table of
+               passwords. docs/DETECTION.md lists the rules.
 
 A value is never printed: a finding names the file, the line and the kind.
+Places that may hold a secret and more often do not (a value in a test, a
+word under "password") are only counted; --possible lists them. They never
+make a scan fail.
 
   --strict       exit with an error for key-shape and secret-name findings
                  too (an original always is one; every scan of something that
                  is about to be recorded or sent implies --strict)
+  --possible     list the places that may hold a secret as well
   --json         print the findings as JSON
   --sarif        print the findings as SARIF 2.1.0, for code scanning
   --exclude GLOB skip paths that match; may be repeated
@@ -89,8 +94,13 @@ type finding struct {
 	// Kind is "original", "key-shape" or "secret-name".
 	Kind string `json:"kind"`
 	// What is the secret's name for an original, the kind of key for a
-	// shape, and the variable's name for a secret-name.
+	// shape, and for a secret-name the name the value stands under, or what
+	// the place is: "a password inside an address".
 	What string `json:"what"`
+	// Rule is the rule of docs/DETECTION.md that found it, and Sure how
+	// sure it is: certain, likely or possible. An original has neither.
+	Rule string `json:"rule,omitempty"`
+	Sure string `json:"sure,omitempty"`
 	// Form says how an original was written: plain, base64 and so on.
 	Form string `json:"form,omitempty"`
 	// Tool is the AI tool that writes this file, when it is one of theirs.
@@ -108,6 +118,14 @@ func (f finding) place() string {
 	return f.Path
 }
 
+// grade is the word before the sentence.
+func (f finding) grade() string {
+	if f.Sure == detect.Possible.String() {
+		return "note"
+	}
+	return "warning"
+}
+
 func (f finding) sentence() string {
 	switch f.Kind {
 	case "original":
@@ -119,7 +137,62 @@ func (f finding) sentence() string {
 	case "key-shape":
 		return "looks like a " + f.What + " that the vault does not know. If it is real, add it with 'claimtag add'."
 	}
-	return "the value of " + f.What + " looks like a secret by its name. If it is real, store it with 'claimtag import'."
+	store := "store it with 'claimtag import'."
+	if env, _ := envFile(f.Path); !env {
+		store = "add it with 'claimtag add' and put its mask in the file."
+	}
+	may := ""
+	if f.Sure == detect.Possible.String() {
+		may = "may be a secret: "
+	}
+	if f.Rule != "" && f.Rule != "secret-name" {
+		return may + "holds " + f.What + ". If it is real, " + store
+	}
+	return may + "the value of " + f.What + " looks like a secret by its name. If it is real, " + store
+}
+
+// unknown is a place in a text that looks like a secret the vault does not
+// know, in the words of a report.
+type unknown struct {
+	detect.Find
+	kind, what string
+}
+
+// unknowns searches text, which is masked already where there is a vault, for
+// secrets nobody has told the vault about. A line that holds the allow word
+// is passed over, and so is a mask that has the shape of a key on purpose.
+func unknowns(name string, text []byte, askVault bool) []unknown {
+	var out []unknown
+	for _, f := range detect.Search(text, detect.Options{Name: name, Depth: detect.DefaultDepth}) {
+		if allowed(text, f.Line, 1+bytes.Count(text[f.Start:f.End], []byte{'\n'})) || isMask(string(text[f.Start:f.End]), askVault) {
+			continue
+		}
+		out = append(out, describe(f))
+	}
+	return out
+}
+
+// describe puts a find into the words of a report.
+func describe(f detect.Find) unknown {
+	switch {
+	case strings.HasPrefix(f.Rule, "format/"):
+		return unknown{f, "key-shape", f.Name}
+	case f.Under == "":
+		return unknown{f, "secret-name", f.Name}
+	case f.Rule == "secret-name":
+		return unknown{f, "secret-name", f.Under}
+	}
+	return unknown{f, "secret-name", f.Under + " (" + f.Name + ")"}
+}
+
+// allowed says whether one of n lines, from line on, holds the allow word.
+func allowed(text []byte, line, n int) bool {
+	for ; n > 0; line, n = line+1, n-1 {
+		if bytes.Contains(lineText(text, line), allowWord) {
+			return true
+		}
+	}
+	return false
 }
 
 // scanner collects findings over many files.
@@ -135,6 +208,10 @@ type scanner struct {
 	// ignored are the paths that .claimtagignore or --exclude names. A
 	// file among them is still checked for originals the vault knows.
 	ignored []string
+	// possible counts the places that may hold a secret and are not in the
+	// report, or with showPossible are.
+	possible     int
+	showPossible bool
 	// commitCount is how many commits a scan of commits read.
 	commitCount int
 	// stopped says why a scan of commits ended before it had seen all of
@@ -150,7 +227,8 @@ type scanner struct {
 type how int
 
 const (
-	// full: originals the vault knows, shapes of keys, names in a .env file.
+	// full: originals the vault knows, and what looks like a secret that
+	// it does not know.
 	full how = iota
 	// knownOnly: only originals the vault knows. For a file that is not
 	// text, and for one the ignore list names.
@@ -226,19 +304,7 @@ var skippedDirs = map[string]bool{
 // with: empty, short, a reference to another variable, or a word like
 // "changeme".
 func placeholder(v string) bool {
-	t := strings.ToLower(strings.TrimSpace(v))
-	if len(t) < 8 || strings.ContainsAny(t, "<>") || strings.HasPrefix(t, "$") || strings.Contains(t, "${") {
-		return true
-	}
-	if strings.Trim(t, "x*.-_ ") == "" {
-		return true
-	}
-	for _, w := range []string{"changeme", "change-me", "change_me", "example", "placeholder", "your-", "your_", "yourkey", "dummy", "todo", "replace", "insert", "secret-here", "redacted"} {
-		if strings.Contains(t, w) {
-			return true
-		}
-	}
-	return false
+	return len(strings.TrimSpace(v)) < 8 || detect.Unset(v)
 }
 
 // envFile says whether a file is read as NAME=value lines, and whether it
@@ -292,32 +358,14 @@ func isMask(s string, ask bool) bool {
 	return err == nil && resp.OK
 }
 
-// notSecretName matches names that sound like a secret and hold something
-// else: an address, a file name, a setting, a public key.
-var notSecretName = regexp.MustCompile(`(?i)(public|publishable|_(url|uri|host|path|file|dir|user|username|name|id|ids|ttl|timeout|enabled|algorithm|alg|region|type|mode|endpoint|port|domain|issuer|audience|scopes?|header|prefix|length|version|expir\w*|lifetime|size|count|limit)$)`)
-
-// urlPassword finds a password written into an address: scheme://user:PASSWORD@host.
-var urlPassword = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*://([^/\s:@]*):([^@\s/]+)@[^\s/@]+`)
-
-// weakWords are passwords that every example uses. They are bad passwords,
-// and reporting them would bury the findings that matter.
-var weakWords = map[string]bool{"password": true, "postgres": true, "root": true, "admin": true, "secret": true,
-	"test": true, "guest": true, "mysql": true, "redis": true, "mongo": true, "user": true, "pass": true, "docker": true}
-
 // envSecret says whether the value under name in a .env file looks like a
 // secret, and if so what to call it in the report.
 func envSecret(name, value string) (what string, yes bool) {
-	if m := urlPassword.FindStringSubmatch(value); m != nil {
-		pass := m[2]
-		if pass == m[1] || weakWords[strings.ToLower(pass)] || len(pass) < 6 || strings.ContainsAny(pass, "<>$*{}") || strings.HasPrefix(pass, "ctag_") {
-			return "", false
-		}
-		return name + " (a password inside an address)", true
-	}
-	if !secretName.MatchString(name) || notSecretName.MatchString(name) || placeholder(value) {
+	f, yes := detect.Assigned(name, value)
+	if !yes {
 		return "", false
 	}
-	return name, true
+	return describe(f).what, true
 }
 
 // one scans the content of a file that fits in one request. show is the
@@ -399,38 +447,39 @@ func (s *scanner) part(show, tool string, data []byte, depth how, pc *pieces) er
 		}
 	}
 	reported := map[int]bool{}
-	for _, f := range rules.Detect(text) {
-		if bytes.Contains(lineText(text, f.Line), allowWord) {
-			continue
+	for _, u := range unknowns(show, text, s.vault != "absent") {
+		if u.Sure == detect.Possible {
+			s.possible++
+			if !s.showPossible {
+				continue
+			}
 		}
-		// A same-shape mask has the shape of a key on purpose.
-		if isMask(string(text[f.Start:f.End]), s.vault != "absent") {
-			continue
+		for l := u.Line; l <= u.Line+bytes.Count(text[u.Start:u.End], []byte{'\n'}); l++ {
+			reported[l] = true
 		}
-		reported[f.Line] = true
-		add(finding{Path: show, Line: f.Line, Kind: "key-shape", What: f.Name, Tool: tool})
+		add(finding{Path: show, Line: u.Line, Kind: u.kind, What: u.what, Rule: u.Rule, Sure: u.Sure.String(), Form: u.Form, Tool: tool})
 	}
 	if pc != nil {
-		return nil // the names in a .env file are not read piece by piece: see large
+		return nil // a value of several lines in a .env file may be cut: it is read by its first line only
 	}
+	// A value in a .env file may run over several lines or be written with
+	// escapes. Then it is seen whole only after it was read as programs do.
 	if env, real := envFile(show); env && real {
 		for _, e := range parseEnv(text).Entries {
-			// A value may run over several lines: a finding on any of
-			// them, or the word that allows one, speaks for the whole value.
-			told, allowed := false, false
+			// A finding on any of its lines, or the word that allows one,
+			// speaks for the whole value.
+			told := allowed(text, e.Line, e.Lines)
 			for l := e.Line; l < e.Line+e.Lines; l++ {
 				told = told || reported[l]
-				allowed = allowed || bytes.Contains(lineText(text, l), allowWord)
-			}
-			if told || allowed {
-				continue
 			}
 			v := string(e.Value)
-			what, yes := envSecret(e.Name, v)
-			if !yes || isMask(v, s.vault != "absent") {
+			if told || isMask(v, s.vault != "absent") {
 				continue
 			}
-			add(finding{Path: show, Line: e.Line, Kind: "secret-name", What: what, Tool: tool})
+			if f, yes := detect.Assigned(e.Name, v); yes {
+				u := describe(f)
+				add(finding{Path: show, Line: e.Line, Kind: u.kind, What: u.what, Rule: u.Rule, Sure: u.Sure.String(), Tool: tool})
+			}
 		}
 	}
 	return nil
@@ -489,11 +538,11 @@ const (
 )
 
 // large scans a file that is too long for one request, piece by piece:
-// for the originals the vault knows and for the shapes of keys, like any
-// other file. Three things differ. The names in a .env file of that size
-// are not checked, and the file is listed for it. An original is counted
-// once for each line it stands on. And a file that is not text is
-// compared with the vault only, as a smaller one is.
+// for the originals the vault knows and for what looks like a secret, like
+// any other file. Three things differ. A value in a .env file of that size
+// that runs over several lines is not put together, and the file is listed
+// for it. An original is counted once for each line it stands on. And a file
+// that is not text is compared with the vault only, as a smaller one is.
 func (s *scanner) large(show, tool string, r io.Reader, depth how) error {
 	buf := make([]byte, pieceOverlap+pieceSize)
 	defer secmem.Wipe(buf)
@@ -540,7 +589,7 @@ func (s *scanner) large(show, tool string, r io.Reader, depth how) error {
 		s.files++
 		s.scanned = append(s.scanned, show)
 		if env, real := envFile(show); env && real {
-			s.skipped = append(s.skipped, fmt.Sprintf("%s: a .env file of more than %d MiB: the names in it were not checked", show, maxFileSize>>20))
+			s.skipped = append(s.skipped, fmt.Sprintf("%s: a .env file of more than %d MiB: values that run over several lines in it were not checked", show, maxFileSize>>20))
 		}
 	}
 	return nil
@@ -802,6 +851,18 @@ func (s *scanner) count(kind string) int {
 	return n
 }
 
+// secrets counts the findings that look like a secret the vault does not
+// know. The possible ones are not among them.
+func (s *scanner) secrets() int {
+	n := 0
+	for _, f := range s.findings {
+		if f.Kind != "original" && f.Sure != detect.Possible.String() {
+			n++
+		}
+	}
+	return n
+}
+
 func (s *scanner) sorted() []finding {
 	out := append([]finding(nil), s.findings...)
 	sort.SliceStable(out, func(i, j int) bool {
@@ -845,18 +906,26 @@ func (s *scanner) sarif() ([]byte, error) {
 			Region region `json:"region"`
 		} `json:"physicalLocation"`
 	}
+	type properties struct {
+		Rule string `json:"rule,omitempty"`
+		Sure string `json:"sure,omitempty"`
+	}
 	type result struct {
-		RuleID    string     `json:"ruleId"`
-		Level     string     `json:"level"`
-		Message   msg        `json:"message"`
-		Locations []location `json:"locations"`
+		RuleID     string     `json:"ruleId"`
+		Level      string     `json:"level"`
+		Message    msg        `json:"message"`
+		Locations  []location `json:"locations"`
+		Properties properties `json:"properties"`
 	}
 	const uri = "https://github.com/parv06/claimtag"
 	results := []result{}
 	for _, f := range s.sorted() {
 		level := "warning"
-		if f.Kind == "original" {
+		switch {
+		case f.Kind == "original":
 			level = "error"
+		case f.Sure == detect.Possible.String():
+			level = "note"
 		}
 		var loc location
 		loc.PhysicalLocation.ArtifactLocation.URI = filepath.ToSlash(f.Path)
@@ -866,7 +935,7 @@ func (s *scanner) sarif() ([]byte, error) {
 			text += " (commit " + f.Commit + ")"
 		}
 		results = append(results, result{RuleID: "claimtag/" + f.Kind, Level: level,
-			Message: msg{text}, Locations: []location{loc}})
+			Message: msg{text}, Locations: []location{loc}, Properties: properties{f.Rule, f.Sure}})
 	}
 	doc := map[string]any{
 		"$schema": "https://json.schemastore.org/sarif-2.1.0.json",
@@ -877,7 +946,7 @@ func (s *scanner) sarif() ([]byte, error) {
 				"rules": []rule{
 					{"claimtag/original", "KnownSecretInFile", msg{"A secret the vault knows is written in a file"}, uri + "/blob/main/docs/SPEC.md"},
 					{"claimtag/key-shape", "KeyShapedString", msg{"A string has the shape of a well-known key"}, uri + "/blob/main/docs/SPEC.md"},
-					{"claimtag/secret-name", "SecretByName", msg{"A value in a .env file sits under a name that usually holds a secret"}, uri + "/blob/main/docs/SPEC.md"},
+					{"claimtag/secret-name", "SecretByName", msg{"A value stands under a name, or in a place, that usually holds a secret"}, uri + "/blob/main/docs/DETECTION.md"},
 				},
 			}},
 			"results": results,
@@ -907,6 +976,7 @@ func cmdScan(args []string) error {
 	ai := fset.Bool("ai-tools", false, "")
 	strict := fset.Bool("strict", false, "")
 	needVault := fset.Bool("require-vault", false, "")
+	possible := fset.Bool("possible", false, "")
 	asJSON := fset.Bool("json", false, "")
 	asSARIF := fset.Bool("sarif", false, "")
 	help := fset.Bool("help", false, "")
@@ -952,6 +1022,7 @@ func cmdScan(args []string) error {
 	}
 
 	s := newScanner()
+	s.showPossible = *possible
 	whole := modes == 1 // a whole tree: the report lists findings, not every clean file
 	// waits is set when something is recorded or sent if this scan ends well.
 	// Then what could not be checked counts as a finding.
@@ -1056,10 +1127,10 @@ func cmdScan(args []string) error {
 		}
 	}
 
-	originals, others := s.count("original"), len(s.findings)-s.count("original")
+	originals, others := s.count("original"), s.secrets()
 	switch {
 	case *asJSON:
-		out := map[string]any{"vault": s.vault, "files": s.files, "skipped": s.skipped, "ignored": s.ignored, "findings": s.sorted()}
+		out := map[string]any{"vault": s.vault, "files": s.files, "skipped": s.skipped, "ignored": s.ignored, "findings": s.sorted(), "possible": s.possible}
 		if s.findings == nil {
 			out["findings"] = []finding{}
 		}
@@ -1147,7 +1218,7 @@ func (s *scanner) print(whole bool) {
 				count[f.What]++
 				continue
 			}
-			fmt.Fprintf(os.Stderr, "%s:%d: warning: %s\n", audit.Printable(p), f.Line, f.sentence())
+			fmt.Fprintf(os.Stderr, "%s:%d: %s: %s\n", audit.Printable(p), f.Line, f.grade(), f.sentence())
 		}
 		if len(count) > 0 {
 			var parts []string
@@ -1174,6 +1245,7 @@ func (s *scanner) print(whole bool) {
 				fmt.Printf("%s: clean\n", audit.Printable(p))
 			}
 		}
+		s.maybe()
 		return
 	}
 	for _, sk := range s.skipped {
@@ -1199,21 +1271,29 @@ func (s *scanner) print(whole bool) {
 		what = fmt.Sprintf("%d commit(s) and the %d version(s) of files they bring", s.commitCount, s.files)
 	}
 	fmt.Printf("%s checked: %d original(s), %d string(s) that look like secrets.\n",
-		what, s.count("original"), len(s.findings)-s.count("original"))
+		what, s.count("original"), s.secrets())
+	s.maybe()
 }
 
-// warnUnknownKeys prints one warning for every place in masked text that has
-// the shape of a well-known key and is not a mask of the vault. It prints the
-// place and the kind, never the text: the string may be a real secret that
-// was not added yet.
+// maybe tells of the places that are not in the report.
+func (s *scanner) maybe() {
+	if s.possible > 0 && !s.showPossible {
+		fmt.Fprintf(os.Stderr, "note: %d more place(s) may hold a secret and more often do not. --possible lists them.\n", s.possible)
+	}
+}
+
+// warnUnknownKeys prints one warning for every place in masked text that
+// looks like a secret and is not a mask of the vault. It prints the place and
+// the kind, never the text: the string may be a real secret that was not added
+// yet.
 func warnUnknownKeys(path string, masked []byte) int {
 	n := 0
-	for _, f := range rules.Detect(masked) {
-		// A same-shape mask has the shape of a key on purpose.
-		if isMask(string(masked[f.Start:f.End]), true) {
+	for _, u := range unknowns(path, masked, true) {
+		if u.Sure < detect.Likely {
 			continue
 		}
-		fmt.Fprintf(os.Stderr, "%s:%d: warning: looks like a %s that the vault does not know. If it is real, add it with 'claimtag add'.\n", path, f.Line, f.Name)
+		f := finding{Path: path, Line: u.Line, Kind: u.kind, What: u.what, Rule: u.Rule, Sure: u.Sure.String()}
+		fmt.Fprintf(os.Stderr, "%s:%d: %s: %s\n", path, f.Line, f.grade(), f.sentence())
 		n++
 	}
 	return n

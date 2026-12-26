@@ -12,10 +12,10 @@ import (
 	"sort"
 	"strings"
 
+	"claimtag/internal/detect"
 	"claimtag/internal/ipc"
 	"claimtag/internal/secmem"
 	"claimtag/internal/vault"
-	"claimtag/rules"
 )
 
 const importUsage = "import FILE|- [--all | --name A,B] [--prefix P] [--shape] [--yes]"
@@ -23,9 +23,6 @@ const importUsage = "import FILE|- [--all | --name A,B] [--prefix P] [--shape] [
 func init() {
 	register("import", importUsage, "store the secrets of a .env file in the vault and put masks in the file ('-' reads NAME=value lines from standard input)", cmdImport)
 }
-
-// secretName matches names that usually hold a secret.
-var secretName = regexp.MustCompile(`(?i)(key|secret|token|password|passwd|pwd|credential|private|auth)`)
 
 var (
 	schemeOnly = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*$`)
@@ -37,14 +34,10 @@ var (
 // its name says so, its value has the shape of a well-known key, or it is an
 // address with a password in it. These are the rules 'claimtag scan' reports by.
 func looksSecret(e envEntry) bool {
-	if secretName.MatchString(e.Name) && !notSecretName.MatchString(e.Name) {
-		return true
+	if from, to, address, doubt := addressPassword(e.Value); address && doubt == "" {
+		return !detect.Unset(string(e.Value[from:to]))
 	}
-	if len(rules.Detect(e.Value)) > 0 {
-		return true
-	}
-	_, yes := envSecret(e.Name, string(e.Value))
-	return yes
+	return detect.Offered(e.Name, string(e.Value))
 }
 
 const (
@@ -260,7 +253,7 @@ func cmdImport(args []string) error {
 		case !named && !*all && !looksSecret(e) && !unclear:
 			plain = append(plain, e.Name)
 			continue
-		case !named && !unclear && (weakWords[strings.ToLower(v)] || len(it.value) >= vault.MinValueLen && placeholder(v)):
+		case !named && !unclear && (detect.Unset(v) || len(it.value) >= vault.MinValueLen && placeholder(v)):
 			// A stand-in, or a word that every example uses: as a "secret"
 			// it would be replaced by a mask wherever it stands in any text.
 			weak = append(weak, e.Name)

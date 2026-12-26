@@ -92,4 +92,4 @@ Limits of the stream:
 
 ## Format rules
 
-`rules/formats.json` holds the shapes of 15 kinds of well-known keys. A match gives a warning from `claimtag scan` and `claimtag mask-file` ("looks like a GitHub token that the vault does not know"), with the file and line and without the text. Nothing is masked or refused because of a rule.
+`rules/formats.json` holds the shapes of 66 kinds of well-known keys. With the rules for names and places it finds secrets the vault was never told about: see `DETECTION.md`. That is a judgement and slower than the matcher, about 5 to 7 MB per second.

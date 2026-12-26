@@ -233,7 +233,7 @@ In a git repository this sets up three hooks: one for the files of a commit, one
 
 A file can be set aside with a `.claimtagignore` at the top of the repository (one glob per line, a name ending in `/` is a folder), and one line with the words `claimtag:allow` on it. Both speak for strings that only look like secrets. An original the vault knows is reported all the same: in a file that is set aside, on a line that is allowed, and in a file that is not text, such as a picture or a database file.
 
-- With a locked vault, or none, the hooks know no original. They still stop a commit for the shape of a key or a secret-looking value in a `.env` file, and print that originals were not looked for. With `claimtag precommit install --require-vault` they fail in that case.
+- With a locked vault, or none, the hooks know no original. They still stop a commit for the shape of a key or a value in a place made for a secret (`DETECTION.md`), and print that originals were not looked for. With `claimtag precommit install --require-vault` they fail in that case.
 - `.claimtagignore` is read from the folder as it is, not from the commit. The report names the staged paths that it set aside, so a line that somebody added is seen there, and it can hide a shape but never a known original.
 - `--no-verify` skips every hook. Whoever can run that can commit and push anything.
 - A staged file that git cannot read fails the check. The scan does not call a file clean that it did not read.

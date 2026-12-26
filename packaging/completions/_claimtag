@@ -27,7 +27,7 @@ _claimtag() {
     'remove:delete a secret from the vault'
     'reveal:print an original, after the passphrase is entered again'
     'run:start a command with the broker'\''s addresses in its environment'
-    'scan:report originals and strings that look like keys; changes nothing (see '\''claimtag scan --help'\'')'
+    'scan:report originals and what looks like a secret; changes nothing (see '\''claimtag scan --help'\'')'
     'service:start the vault service when you sign in (the change is shown first)'
     'status:show the state of the vault service'
     'tpm:bind the vault to this machine'\''s security chip (TPM 2.0), so that a copy of the vault file opens nowhere else'
@@ -59,7 +59,7 @@ _claimtag() {
     precommit) subs=(install uninstall status); flags=(--project --hooks --require-vault --yes) ;;
     recover) subs=(); flags=(--passphrase-fd --recovery-key-fd --passphrase-only --no-recovery-key --allow-pipe) ;;
     reveal) subs=(); flags=(--passphrase-fd --allow-pipe) ;;
-    scan) subs=(); flags=(--project --staged --changed --commits --ai-tools --message --pushed --received --hg-commit --svn-commit --tortoise-svn --strict --json --sarif --exclude --require-vault --help) ;;
+    scan) subs=(); flags=(--project --staged --changed --commits --ai-tools --message --pushed --received --hg-commit --svn-commit --tortoise-svn --strict --possible --json --sarif --exclude --require-vault --help) ;;
     service) subs=(install uninstall status); flags=(--yes) ;;
     status) subs=(); flags=(--json) ;;
     tpm) subs=(status bind unbind); flags=(--json --passphrase-fd --no-recovery-key --allow-pipe) ;;
