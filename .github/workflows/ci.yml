@@ -36,6 +36,9 @@ jobs:
       # The tool is run on its own source: no string with the shape of a key
       # outside the fixtures, which .claimtagignore lists.
       - run: go build -o bin/ ./cmd/... && bin/claimtag scan --project . --strict
+      # The translations of the README: a file that claims to match the
+      # English text must match it; one that is behind only says so.
+      - run: python3 scripts/i18n.py check
       # The programs must at least build for every system and processor.
       - run: |
           for os in linux darwin windows; do for arch in amd64 arm64; do

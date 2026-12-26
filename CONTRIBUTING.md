@@ -39,6 +39,14 @@ The run of 26 December 2026 made 775 changes. The tests noticed 667 and missed 4
 
 If you change `internal/match` or `internal/mask`, run the tool on your change before you send it.
 
+## Translations
+
+The English `README.md` is the reference. The translations in `i18n/README.<code>.md` were made by machine and have not been read by native speakers yet, so a correction of wording is one of the most useful small pull requests.
+
+- Keep the structure of the English file: the same headings, tables, commands and links in the same order. Commands and text in backticks are not translated; a comment after a command may be.
+- After editing a translation, run `python3 scripts/i18n.py fix <code>`. It writes the language line, the link targets and the anchors of the headings, and says what does not match the English text.
+- When you change `README.md`, the translations fall behind. That is allowed: `python3 scripts/i18n.py check` reports it, and CI does not fail for it. Bring along the translations you can write and leave the others.
+
 ## Sign-off
 
 Add `Signed-off-by: Your Name <email>` to each commit (`git commit -s`). It states that you wrote the change or may submit it under the project's licence (the Developer Certificate of Origin, https://developercertificate.org).

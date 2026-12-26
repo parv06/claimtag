@@ -1,5 +1,7 @@
 # claimtag
 
+Languages: **English**
+
 [![ci](https://github.com/parv06/claimtag/actions/workflows/ci.yml/badge.svg)](https://github.com/parv06/claimtag/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Platforms: Linux, macOS, Windows](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey.svg)
@@ -134,7 +136,7 @@ Open a new terminal, then:
 
     claimtag service install         # starts the vault at sign-in, after asking
 
-**macOS and Windows are experimental.** The programs build for both and their unit tests pass, but nobody has yet run them on a real Mac or Windows machine. Some protections are weaker there; the [comparison](#linux-macos-and-windows-compared) says which.
+**macOS and Windows are experimental.** Their tests are run on Mac and Windows machines at GitHub, and [docs/PLATFORMS.md](docs/PLATFORMS.md) says what the last run showed. No person has used claimtag there day to day yet. Some protections are weaker there; the [comparison](#linux-macos-and-windows-compared) says which.
 
 ## First steps
 
@@ -240,7 +242,8 @@ The design is the same everywhere. How the operating system is asked differs, an
 
 | | Linux | macOS | Windows |
 | --- | --- | --- | --- |
-| Tested on a real machine | **Yes** | Not yet | Not yet |
+| Used by a person day to day | **Yes** | Not yet | Not yet |
+| Automated tests run on it | Yes | Yes, on GitHub's machines | The unit tests, on GitHub's machines |
 | The caller's user is checked by the system | Yes | Yes | Yes |
 | The vault's memory is closed to your other programs | Yes | Debuggers are refused | **No** |
 | The vault can run as a separate system user | Yes (`.deb`) | No | No |
@@ -282,7 +285,7 @@ Also not stopped:
 - `packaging/test-deb.sh` installs, uses, removes and purges the `.deb` in a throwaway container. `packaging/test-units.sh` does it under a real systemd: the vault runs as its own user there, as on your machine, and the owner, another user and a stand-in AI tool each ask it for things, through the socket and through the broker.
 - Once a week the tests of the matcher and of the mask code are tested themselves: a tool changes the code in small ways and counts how many changes the tests notice. The last count was 93 of 100; [CONTRIBUTING.md](CONTRIBUTING.md#tests-of-the-tests) says what the others were. Every night the matcher and the PostgreSQL broker's reader of SQL are fed odd input for some minutes.
 
-All of the above was run on Linux. On macOS and Windows the unit tests ran once on real machines, GitHub's, on 26 December 2026: all but three tests passed on macOS and all but one on Windows. Those four are corrected, and the corrections have not run there yet; nor have the end-to-end tests ([docs/PLATFORMS.md](docs/PLATFORMS.md)). Not checked yet: an outside review; a person using it on macOS or Windows; the AI tools themselves (the hook formats were tested against events written after each tool's documentation, not against the running tools, except that Claude Code's plugin validator passes); and Firefox and Edge.
+All of the above runs on Linux. On macOS the unit tests and the end-to-end tests are run on GitHub's machines, on Windows the unit tests; [docs/PLATFORMS.md](docs/PLATFORMS.md) keeps what the last run showed and what still fails there. Not checked yet: an outside review; a person using it on macOS or Windows; the AI tools themselves (the hook formats were tested against events written after each tool's documentation, not against the running tools, except that Claude Code's plugin validator passes); and Firefox and Edge.
 
 ## Questions
 
@@ -333,6 +336,6 @@ Issues and pull requests are welcome, and reports from macOS and Windows machine
 
 Please report a weakness privately. See [SECURITY.md](SECURITY.md).
 
-## Licence
+## License
 
 MIT. See [LICENSE](LICENSE). [NOTICE](NOTICE) holds the licence of the Go modules that the programs are built with.
