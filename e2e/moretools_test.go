@@ -68,6 +68,16 @@ func TestMoreToolsSetupAndIgnoreSync(t *testing.T) {
 	if raw, _ := os.ReadFile(filepath.Join(project, ".geminiignore")); !strings.HasPrefix(string(raw), "node_modules/\n") || strings.Count(string(raw), "# >>> claimtag") != 1 {
 		t.Errorf(".geminiignore: the user's lines were not kept: %q", raw)
 	}
+	// The same project named through a link (a second disk, /tmp on macOS):
+	// the protected folder inside it is still listed.
+	link := filepath.Join(w.home, "link-to-project")
+	if err := os.Symlink(project, link); err == nil {
+		os.Remove(filepath.Join(project, ".aiignore"))
+		w.ok("", "", "ignore", "sync", "--project", link, "--yes")
+		if raw, _ := os.ReadFile(filepath.Join(project, ".aiignore")); !strings.Contains(string(raw), "/deploy-keys/") {
+			t.Errorf("through a link to the project, .aiignore does not list the protected folder: %q", raw)
+		}
+	}
 	if res := w.ok("", "", "ignore", "sync", "--project", project, "--yes"); !strings.Contains(res.stdout, "Nothing to write") {
 		t.Error("a second ignore sync wrote again")
 	}

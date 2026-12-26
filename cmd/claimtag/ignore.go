@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"claimtag/internal/hook"
 )
 
 func init() {
@@ -42,7 +44,11 @@ func ignoreBlock(project string) string {
 		"# Files that hold key material as a whole and cannot be masked.",
 		"# .env and config files are not listed: they hold masks, and tools may read them."}
 	lines = append(lines, keyFilePatterns...)
-	// Registered protected paths that lie inside this project.
+	// Registered protected paths that lie inside this project. They are kept
+	// with every link followed, so the project's folder is compared in the
+	// same form: a project reached through a link (a second disk, /tmp on
+	// macOS) would otherwise seem to hold none of them.
+	project = hook.Real(project)
 	for _, p := range policy().Protected {
 		if rel, err := filepath.Rel(project, p); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
 			lines = append(lines, "/"+filepath.ToSlash(rel)+"/")
