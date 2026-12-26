@@ -585,3 +585,21 @@ func BenchmarkMaskBase64Text(b *testing.B) {
 		})
 	}
 }
+
+// Data that is not text, as a picture or an archive is: 'claimtag scan'
+// compares such files with the secrets too.
+func BenchmarkMaskBinary(b *testing.B) {
+	raw := make([]byte, 4<<20)
+	state := uint64(20261226)
+	for i := range raw {
+		state = state*6364136223846793005 + 1442695040888963407
+		raw[i] = byte(state >> 56)
+	}
+	m := benchMatcher(b, 10)
+	defer m.Close()
+	b.SetBytes(int64(len(raw)))
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		m.Mask(raw)
+	}
+}

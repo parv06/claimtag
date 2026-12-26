@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"compress/zlib"
 	"io"
+	"slices"
 	"unicode/utf8"
 )
 
@@ -20,7 +21,46 @@ type view struct {
 	form     string
 }
 
+// newView returns an empty view with room for n decoded bytes.
+func newView(form string, n int) *view {
+	return &view{form: form, data: make([]byte, 0, n), from: make([]int32, 0, n), to: make([]int32, 0, n)}
+}
+
+// reset empties v for another use, with room for n decoded bytes. A view
+// is valid only until the call it was handed to returns (see peel), so a
+// decoder that reports many small views fills the same one each time.
+func (v *view) reset(form string, n int) *view {
+	v.form = form
+	v.data = slices.Grow(v.data[:0], n)
+	v.from = slices.Grow(v.from[:0], n)
+	v.to = slices.Grow(v.to[:0], n)
+	return v
+}
+
+// same appends bytes that stand for themselves: data[k] came from the one
+// source byte at base+k.
+func (v *view) same(data []byte, base int) {
+	if v == nil || len(data) == 0 {
+		return
+	}
+	n := len(v.data)
+	v.data = append(v.data, data...)
+	v.from = slices.Grow(v.from, len(data))[:n+len(data)]
+	v.to = slices.Grow(v.to, len(data))[:n+len(data)]
+	from, to := v.from[n:], v.to[n:]
+	for k := range from {
+		from[k], to[k] = int32(base+k), int32(base+k+1)
+	}
+}
+
+// add appends one decoded byte. On a nil view it does nothing: a decoder is
+// first run that way, to learn whether it would change anything at all,
+// and builds its view only then. Most text decodes to itself, and a view
+// costs nine bytes for each byte of text.
 func (v *view) add(b byte, from, to int) {
+	if v == nil {
+		return
+	}
 	v.data = append(v.data, b)
 	v.from = append(v.from, int32(from))
 	v.to = append(v.to, int32(to))
@@ -41,6 +81,9 @@ const maxInflateTries = 16
 // peel calls yield for every way a part of data decodes through one ordinary
 // encoding. minLen is the length of the shortest secret: a view shorter than
 // that cannot hold one and is not reported.
+//
+// A view belongs to the decoder that made it and is valid only until yield
+// returns: yield takes what it needs from it and keeps no part of it.
 //
 // room is how many bytes compressed data may still expand to in this search;
 // what is used is taken off it.
@@ -141,7 +184,7 @@ func peelBinary(data []byte, room *int, emit func(*view)) {
 			if c.zeros*10 < n*8 {
 				continue
 			}
-			v := &view{form: "utf16"}
+			v := newView("utf16", len(data)/2+1)
 			for i := c.first; i < len(data); i += 2 {
 				v.add(data[i], i-c.first, min(i-c.first+2, len(data)))
 			}
@@ -154,17 +197,25 @@ func peelBinary(data []byte, room *int, emit func(*view)) {
 
 func isSpace(c byte) bool { return c == ' ' || c == '\n' || c == '\r' || c == '\t' }
 
-func unhex(c byte) int {
-	switch {
-	case c >= '0' && c <= '9':
-		return int(c - '0')
-	case c >= 'a' && c <= 'f':
-		return int(c-'a') + 10
-	case c >= 'A' && c <= 'F':
-		return int(c-'A') + 10
+// hexTab and b32Tab give the value of a hex digit, in either case, and of a
+// character of the standard base32 alphabet; -1 for every other byte.
+var hexTab, b32Tab = func() (h, b [256]int8) {
+	for i := range h {
+		h[i], b[i] = -1, -1
 	}
-	return -1
-}
+	for i, c := range "0123456789abcdef" {
+		h[c] = int8(i)
+	}
+	for i, c := range "ABCDEF" {
+		h[c] = int8(i + 10)
+	}
+	for i, c := range "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567" {
+		b[c] = int8(i)
+	}
+	return
+}()
+
+func unhex(c byte) int { return int(hexTab[c]) }
 
 // peelPercent decodes every run of non-space characters that holds a %XX. A
 // run that also holds a + is read a second time with every + as a space, as
@@ -172,6 +223,7 @@ func unhex(c byte) int {
 // here: the matcher searches for that spelling of a secret directly, see
 // Builder.Add.)
 func peelPercent(data []byte, minLen int, emit func(*view)) {
+	var scratch view
 	for i := 0; i < len(data); {
 		for i < len(data) && isSpace(data[i]) {
 			i++
@@ -194,7 +246,7 @@ func peelPercent(data []byte, minLen int, emit func(*view)) {
 			if plusIsSpace && !plus {
 				break
 			}
-			v := &view{form: "url"}
+			v := scratch.reset("url", i-start)
 			for j := start; j < i; j++ {
 				c := data[j]
 				if c == '%' && j+2 < i && unhex(data[j+1]) >= 0 && unhex(data[j+2]) >= 0 {
@@ -216,6 +268,7 @@ func peelPercent(data []byte, minLen int, emit func(*view)) {
 
 // peelLines decodes every line that holds the trigger byte.
 func peelLines(data []byte, trigger byte, form string, decode func(line []byte, base int, v *view) bool, emit func(*view)) {
+	var scratch view
 	for start := 0; start < len(data); {
 		end := bytes.IndexByte(data[start:], '\n')
 		if end < 0 {
@@ -224,11 +277,14 @@ func peelLines(data []byte, trigger byte, form string, decode func(line []byte, 
 			end += start
 		}
 		line := data[start:end]
-		if bytes.IndexByte(line, trigger) >= 0 {
-			v := &view{form: form}
-			if decode(line, start, v) {
-				emit(v)
-			}
+		// The first run only asks whether the line would change.
+		if bytes.IndexByte(line, trigger) >= 0 && decode(line, start, nil) {
+			// An escape may stand for up to four bytes, and the shortest
+			// one that does, "&#x80;", is longer than that: a decoded
+			// line is never longer than the line.
+			v := scratch.reset(form, len(line))
+			decode(line, start, v)
+			emit(v)
 		}
 		start = end + 1
 	}
@@ -250,6 +306,9 @@ func hexRun(s []byte, n int) (int, bool) {
 }
 
 func (v *view) addRune(r rune, from, to int) {
+	if v == nil {
+		return
+	}
 	var buf [4]byte
 	n := utf8.EncodeRune(buf[:], r)
 	for i := 0; i < n; i++ {
@@ -262,8 +321,17 @@ func (v *view) addRune(r rune, from, to int) {
 func unescapeBackslash(line []byte, base int, v *view) bool {
 	changed := false
 	for i := 0; i < len(line); {
+		// Everything up to the next backslash stands for itself.
+		if k := bytes.IndexByte(line[i:], '\\'); k != 0 {
+			if k < 0 {
+				k = len(line) - i
+			}
+			v.same(line[i:i+k], base+i)
+			i += k
+			continue
+		}
 		c := line[i]
-		if c != '\\' || i+1 >= len(line) {
+		if i+1 >= len(line) {
 			v.add(c, base+i, base+i+1)
 			i++
 			continue
@@ -340,15 +408,22 @@ var htmlNames = map[string]byte{"amp": '&', "lt": '<', "gt": '>', "quot": '"', "
 func unescapeHTML(line []byte, base int, v *view) bool {
 	changed := false
 	for i := 0; i < len(line); {
-		if line[i] == '&' {
-			// The longest reference that is decoded is "&#x10FFFF;", ten bytes.
-			if semi := bytes.IndexByte(line[i:min(i+12, len(line))], ';'); semi > 1 {
-				if r, ok := htmlRef(line[i+1 : i+semi]); ok {
-					v.addRune(r, base+i, base+i+semi+1)
-					i += semi + 1
-					changed = true
-					continue
-				}
+		// Everything up to the next ampersand stands for itself.
+		if k := bytes.IndexByte(line[i:], '&'); k != 0 {
+			if k < 0 {
+				k = len(line) - i
+			}
+			v.same(line[i:i+k], base+i)
+			i += k
+			continue
+		}
+		// The longest reference that is decoded is "&#x10FFFF;", ten bytes.
+		if semi := bytes.IndexByte(line[i:min(i+12, len(line))], ';'); semi > 1 {
+			if r, ok := htmlRef(line[i+1 : i+semi]); ok {
+				v.addRune(r, base+i, base+i+semi+1)
+				i += semi + 1
+				changed = true
+				continue
 			}
 		}
 		v.add(line[i], base+i, base+i+1)
@@ -401,9 +476,32 @@ func zeroWidth(r rune) bool {
 // peelUnicode drops zero-width characters and turns full-width forms into
 // plain ASCII. These two are cheap to undo exactly; other disguises are not attempted.
 func peelUnicode(data []byte, emit func(*view)) {
-	v := &view{form: "unicode"}
+	// The first run only asks whether anything would change.
+	if !foldUnicode(data, nil) {
+		return
+	}
+	v := newView("unicode", len(data))
+	foldUnicode(data, v)
+	emit(v)
+}
+
+// foldUnicode writes data to v without its zero-width characters and with
+// full-width forms as ASCII, and reports whether that changed anything.
+func foldUnicode(data []byte, v *view) bool {
 	changed := false
 	for i := 0; i < len(data); {
+		// A byte below 0xC2 or above 0xF4 begins no character of more than
+		// one byte: it is ASCII, or it is not UTF-8 and counts as one byte.
+		// Either way it stands for itself.
+		j := i
+		for j < len(data) && (data[j] < 0xC2 || data[j] > 0xF4) {
+			j++
+		}
+		if j > i {
+			v.same(data[i:j], i)
+			i = j
+			continue
+		}
 		r, n := utf8.DecodeRune(data[i:])
 		switch {
 		case zeroWidth(r):
@@ -419,9 +517,7 @@ func peelUnicode(data []byte, emit func(*view)) {
 		}
 		i += n
 	}
-	if changed {
-		emit(v)
-	}
+	return changed
 }
 
 // ---- base64 -----------------------------------------------------------------
@@ -462,10 +558,11 @@ func lineBreak(data []byte, i int) int {
 func peelBase64(data []byte, minLen int, emit func(*view)) {
 	minChars := (minLen*4 + 2) / 3
 	var idx []int32
+	var scratch view
 	flush := func() {
 		if len(idx) >= minChars {
 			for cut := 0; cut < 4 && cut < len(idx); cut++ {
-				emit(decodeBase64(data, idx[cut:]))
+				emit(decodeBase64(&scratch, data, idx[cut:]))
 			}
 		}
 		idx = idx[:0]
@@ -486,13 +583,11 @@ func peelBase64(data []byte, minLen int, emit func(*view)) {
 	flush()
 }
 
-func decodeBase64(data []byte, idx []int32) *view {
-	v := &view{form: "base64"}
+// decodeBase64 decodes the characters of data that idx lists into v, which
+// it empties first.
+func decodeBase64(v *view, data []byte, idx []int32) *view {
 	n := len(idx)
-	room := n*3/4 + 3
-	v.data = make([]byte, 0, room)
-	v.from = make([]int32, 0, room)
-	v.to = make([]int32, 0, room)
+	v.reset("base64", n*3/4+3)
 	for i := 0; i+1 < n; i += 4 {
 		var q [4]uint32
 		k := 0
@@ -529,6 +624,7 @@ func hexGap(data []byte, i int) int {
 // peelHex decodes runs of hex digits, in either case, with or without
 // separators between the pairs.
 func peelHex(data []byte, minLen int, emit func(*view)) {
+	var scratch view
 	// Unbroken runs. A hex digit glued in front shifts the pairs, so both starts are tried.
 	for i := 0; i < len(data); {
 		if unhex(data[i]) < 0 {
@@ -541,7 +637,7 @@ func peelHex(data []byte, minLen int, emit func(*view)) {
 		}
 		if i-start >= 2*minLen {
 			for cut := 0; cut < 2; cut++ {
-				v := &view{form: "hex"}
+				v := scratch.reset("hex", (i-start)/2)
 				for j := start + cut; j+1 < i; j += 2 {
 					v.add(byte(unhex(data[j])<<4|unhex(data[j+1])), j, j+2)
 				}
@@ -559,7 +655,7 @@ func peelHex(data []byte, minLen int, emit func(*view)) {
 		if !isPair(i) {
 			continue
 		}
-		v := &view{form: "hex"}
+		v := scratch.reset("hex", 0)
 		j := i
 		for isPair(j) {
 			v.add(byte(unhex(data[j])<<4|unhex(data[j+1])), j, j+2)
@@ -576,19 +672,12 @@ func peelHex(data []byte, minLen int, emit func(*view)) {
 
 // ---- base32 -----------------------------------------------------------------
 
-func b32val(c byte) int {
-	switch {
-	case c >= 'A' && c <= 'Z':
-		return int(c - 'A')
-	case c >= '2' && c <= '7':
-		return int(c-'2') + 26
-	}
-	return -1
-}
+func b32val(c byte) int { return int(b32Tab[c]) }
 
 // peelBase32 decodes runs of the standard base32 alphabet.
 func peelBase32(data []byte, minLen int, emit func(*view)) {
 	minChars := (minLen*8 + 4) / 5
+	var scratch view
 	for i := 0; i < len(data); {
 		if b32val(data[i]) < 0 {
 			i++
@@ -604,7 +693,7 @@ func peelBase32(data []byte, minLen int, emit func(*view)) {
 		// A stream may be cut inside a run, so each of the eight positions in
 		// a group is tried as the start.
 		for cut := 0; cut < 8 && start+cut < i; cut++ {
-			v := &view{form: "base32"}
+			v := scratch.reset("base32", (i-start)*5/8+1)
 			var acc uint32
 			// first is the character that holds the first bits of the next byte.
 			bits, first := 0, start+cut
