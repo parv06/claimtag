@@ -42,7 +42,11 @@ jobs:
     name: go (macOS ${{ matrix.processor }}, experimental)
     runs-on: ${{ matrix.machine }}
     continue-on-error: true
-    timeout-minutes: 30
+    # On the ARM machine the service's tests alone took seven minutes with
+    # the race detector on (26 December 2026), against Go's limit of ten for
+    # one package. Both limits are raised so that a slow machine is not
+    # taken for a failure.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -57,8 +61,8 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go vet ./...
-      - run: go test -race ./...
-      - run: go test -race -tags e2e ./e2e/
+      - run: go test -race -timeout 25m ./...
+      - run: go test -race -timeout 25m -tags e2e ./e2e/
 
   windows:
     name: go (Windows, experimental)
