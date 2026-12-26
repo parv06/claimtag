@@ -25,6 +25,10 @@ The vault has to be unlocked: a locked vault cannot recognise a secret. The guar
 4. If nothing was found, that is the end: the clipboard still belongs to the program you copied from, with every form it offered.
 5. If a secret was found, the guard takes the clipboard over and offers the masked text as plain text. Other forms of the same copy, such as HTML from a web page, are gone with the old owner.
 
+The guard takes the clipboard as of the display's time before it read the copy. If you copy something else while the first copy is still being read and checked, the display passes the guard's request over: your newer copy stays, and is checked in its turn.
+
+One copy is read at a time. A program has 2 seconds to answer, 5 seconds for each piece of a large copy, and 30 seconds for the whole of it. A program that is slower is given up on, and the guard says that this copy was not checked. What such a program still sends afterwards is thrown away and is not mixed into the next copy.
+
 What you copy is held in memory only, wiped after use, and never written to a file or a log. The audit log gets one line per copy: the time, and which secrets were found, by id. A copy larger than 8 MiB is not checked, and the guard says so.
 
 ## Putting an original on the clipboard on purpose
@@ -56,6 +60,8 @@ The guard is an X11 program. On X11 the clipboard is not a store: the program yo
 
 The X11 protocol is spoken directly over the display's local socket, in Go, with no C library: `internal/x11` holds the few requests this needs. A display on another machine is refused, since the clipboard would cross the network in clear.
 
+On Linux a display is used only when its socket is held by you or by root, which the kernel is asked before anything is sent. The folder of the display sockets can be written by every user of the machine: where no X server holds a display number, for example one left over in a terminal from an earlier session, another user could listen in its place and would be handed what you copy. Such a display is refused with a message that names the user id. Root may use any display.
+
 **Wayland.** A Wayland desktop gives ordinary programs no way to watch the clipboard in the background, on purpose. The guard therefore runs through XWayland, the X11 server that Wayland desktops keep for older programs. This works where the desktop keeps the X11 clipboard and the Wayland clipboard in step for a program that has no window in front. GNOME does. Sway, Hyprland and KDE Plasma are not known to: there an X11 program may only change the clipboard while one of its windows has the focus, so the guard would see a copy and be unable to swap it. For those desktops the right tool is a guard that speaks Wayland's own clipboard-control protocol, which claimtag does not have yet.
 
 ## What was tested
@@ -68,6 +74,8 @@ The X11 protocol is spoken directly over the display's local socket, in Go, with
 
 The list for the first row: text without a secret is left alone; a secret alone, inside a line, in base64, two different ones, and the same one twice are each swapped for exactly what `claimtag filter` gives; all text forms the guard offers hold the mask; a copy of 1.3 MB, which arrives in pieces, is swapped; the next copy belongs to its own program again; a copy that is not text is not touched; the primary selection is left alone unless asked for, and guarded when asked for; a secret copied before the guard started is swapped when it starts; a locked vault is reported, and checking resumes after the unlock; `clipboard copy` serves one paste, clears the clipboard after it, after the time limit, and not at all when something else was copied meanwhile; with a stand-in for a desktop's keeper, which asks at once and offers again what it was given when its owner goes away, the keeper is given nothing, also when the command is killed, and offers nothing again when the command ends or is stopped after a late question; two questions from two windows of one program are one paste, and a second program gets nothing; a wrong passphrase puts nothing on the clipboard; the loop stop engages; the guard ends with an error when the display goes away; the authorisation cookie is used, and a wrong one is reported; nothing the guard prints or logs holds an original.
 
+Also tested with Xvfb, with stand-in programs: a copy made while the guard checks the one before it stays, and a program that sends its copy in pieces without end is given up on after the time allowed, with the next five copies swapped as they should be.
+
 **Not tested:**
 
 - A real program on the Wayland side, such as a browser or a terminal. In the test with the second GNOME Shell the Wayland side is played through the window manager's remote-desktop interface, which reads and offers the clipboard as the window manager does for a Wayland program.
@@ -75,6 +83,8 @@ The list for the first row: text without a secret is left alone; a secret alone,
 - GNOME 50 (Ubuntu 26.04), KDE Plasma, Sway, Hyprland, and any X11 desktop session other than Xvfb.
 - `claimtag clipboard install` to the end. The unit's text is checked by `systemd-analyze verify`; enabling it was not run.
 - How clipboard history tools treat the hint. GNOME Shell 46 does not follow it.
+- A display whose socket belongs to another user. The rule is tested, and so is the reading of a socket's user from the kernel for a socket of the test's own. A second user was not set up.
+- That a late piece from a program that was given up on is kept out of the next copy. The guard moves to another property for it, and the test with the endless copy passes with and without that step.
 
 To try it on your own desktop, with a made-up text on the primary selection and nothing of yours read or shown:
 
