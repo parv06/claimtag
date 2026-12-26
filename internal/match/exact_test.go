@@ -250,10 +250,35 @@ func TestMoreEncodingsAndTheFormThatIsReported(t *testing.T) {
 		if c.want != "" && string(out) != c.want {
 			t.Errorf("%s:\n  got: %q\n want: %q", c.name, out, c.want)
 		}
-		if want := []Hit{{ID: c.s.id, Mask: c.s.mask, Form: c.form}}; !reflect.DeepEqual(hits, want) {
-			t.Errorf("%s: hits %+v, want %+v", c.name, hits, want)
+		if len(hits) != 1 {
+			t.Errorf("%s: %d hits, want 1: %+v", c.name, len(hits), hits)
+			continue
+		}
+		if want := (Hit{ID: c.s.id, Mask: c.s.mask, Form: c.form, Start: hits[0].Start, End: hits[0].End}); hits[0] != want {
+			t.Errorf("%s: hit %+v, want %+v", c.name, hits[0], want)
+		}
+		if again := rebuild([]byte(c.in), hits); again != string(out) {
+			t.Errorf("%s: the mask stands at another place than the hit says:\n  got: %q\n want: %q", c.name, again, out)
 		}
 	}
+}
+
+// rebuild puts the masks at the places that the hits name.
+func rebuild(in []byte, hits []Hit) string {
+	var b strings.Builder
+	pos, last := 0, -1
+	for _, h := range hits {
+		if h.Start != last { // two secrets in one place come one after the other
+			if h.Start < pos || h.End <= h.Start || h.End > len(in) {
+				return fmt.Sprintf("a hit at %d to %d of %d bytes, after one that ends at %d", h.Start, h.End, len(in), pos)
+			}
+			b.Write(in[pos:h.Start])
+			pos, last = h.End, h.Start
+		}
+		b.WriteString(h.Mask)
+	}
+	b.Write(in[pos:])
+	return b.String()
 }
 
 func TestThreeLayersAreFoundAndFourAreNot(t *testing.T) {
@@ -659,6 +684,9 @@ func streamInPieces(t *testing.T, m *Matcher, doc []byte, cuts []int, what strin
 	}
 	if !bytes.Equal(out.Bytes(), want) {
 		t.Fatalf("%s: the stream result differs from the one-shot result\n  stream:   %q\n  one-shot: %q", what, out.Bytes(), want)
+	}
+	if again := rebuild(doc, w.Hits()); again != out.String() {
+		t.Errorf("%s: the masks stand at other places than the hits of the stream say:\n  got: %q\n want: %q", what, again, out.String())
 	}
 	if len(w.Hits()) != len(wantHits) {
 		t.Errorf("%s: %d hits in the stream, %d in one shot", what, len(w.Hits()), len(wantHits))

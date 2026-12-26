@@ -30,6 +30,11 @@ type Hit struct {
 	// Form says how the secret was written: "plain", "base64", "hex",
 	// "base64>gzip" and so on.
 	Form string `json:"form"`
+	// Start and End are the place of what was replaced, in bytes of the text
+	// that was searched. For a stream they count from its first byte. Two
+	// secrets that share bytes have one place, and both masks stand there.
+	Start int `json:"start"`
+	End   int `json:"end"`
 }
 
 // WholeBlock reports whether the secret sat inside a compressed block. Such a
@@ -221,7 +226,7 @@ func (m *Matcher) mask(text []byte) ([]byte, []Hit) {
 	pos := 0
 	for _, s := range spans {
 		out = append(out, text[pos:s.start]...)
-		out, hits = m.emit(out, hits, s)
+		out, hits = m.emit(out, hits, s, 0)
 		pos = s.end
 	}
 	return append(out, text[pos:]...), hits
@@ -240,10 +245,12 @@ func index(spans []span, data, value []byte, item int, form string) []span {
 	return spans
 }
 
-func (m *Matcher) emit(out []byte, hits []Hit, s span) ([]byte, []Hit) {
+// emit writes the masks for one span. The text it was found in begins at byte
+// from of all that is searched.
+func (m *Matcher) emit(out []byte, hits []Hit, s span, from int) ([]byte, []Hit) {
 	for _, i := range s.items {
 		out = append(out, m.items[i].mask...)
-		hits = append(hits, Hit{ID: m.items[i].id, Mask: m.items[i].mask, Form: s.form})
+		hits = append(hits, Hit{ID: m.items[i].id, Mask: m.items[i].mask, Form: s.form, Start: from + s.start, End: from + s.end})
 	}
 	return out, hits
 }

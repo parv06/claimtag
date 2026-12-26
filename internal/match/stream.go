@@ -31,6 +31,7 @@ type Writer struct {
 	hits   []Hit
 	window int // the tail that is kept when collected text goes out
 	limit  int // how much is collected before that happens
+	gone   int // how much of what was written has gone out
 	err    error
 	// binary: what is held back has a byte that ordinary text does not have.
 	// high: it has a byte outside ASCII.
@@ -128,6 +129,7 @@ func (w *Writer) flush(how int) {
 	}
 	if w.m == nil || len(w.m.items) == 0 {
 		_, w.err = w.w.Write(w.buf)
+		w.gone += len(w.buf)
 		w.buf = w.buf[:0]
 		w.binary, w.high = false, false
 		return
@@ -162,11 +164,12 @@ func (w *Writer) flush(how int) {
 			break
 		}
 		out = append(out, w.buf[pos:s.start]...)
-		out, w.hits = w.m.emit(out, w.hits, s)
+		out, w.hits = w.m.emit(out, w.hits, s, w.gone)
 		pos = s.end
 	}
 	out = append(out, w.buf[pos:commit]...)
 	_, w.err = w.w.Write(out)
+	w.gone += commit
 	rest := copy(w.buf, w.buf[commit:])
 	clear(w.buf[rest:])
 	w.buf = w.buf[:rest]

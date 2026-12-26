@@ -93,6 +93,9 @@ func MadeForLogins(name string) bool {
 type Hidden struct {
 	Name   string // "GitHub token", "a password inside an address"
 	Number int    // the same for equal values that one Hider met
+	// What says it in full where the name stands beside the value and Name
+	// leaves it out: "a value under a name that says password".
+	What string
 }
 
 // String is the stand-in that takes the secret's place.
@@ -143,6 +146,12 @@ type inText struct {
 	cuts  []cut // values that are too ordinary to be looked for elsewhere
 }
 
+// Cut is a place in a text that Hide changes.
+type Cut struct {
+	Start, End int
+	Hidden     Hidden
+}
+
 // cut is a part of a text that goes, and the number of its note.
 type cut struct{ start, end, number int }
 
@@ -181,7 +190,7 @@ func (h *Hider) look(text string, finds []Find, more bool) {
 			continue
 		}
 		if more || len(h.Hidden) >= maxHidden {
-			h.in(text).whole = h.next(Hidden{Name: "a list of many secrets"})
+			h.in(text).whole = h.next(Hidden{Name: "a list of many secrets", What: "a list of many secrets"})
 			return
 		}
 		end := f.End
@@ -230,7 +239,7 @@ func (h *Hider) note(f Find, text string, start, end int) {
 	key := h.hash(value)
 	n, met := h.number[key]
 	if !met {
-		one := Hidden{Name: f.Name}
+		one := Hidden{Name: f.Name, What: f.Name}
 		if f.Rule == "secret-name" || f.Rule == "table-column" {
 			one.Name = "a value" // the name stands beside it
 		}
@@ -300,14 +309,42 @@ func mixed(s string) bool {
 // Hide returns text without the values that Look found, in this text or in
 // another.
 func (h *Hider) Hide(text string) string {
-	if len(h.Hidden) == 0 || text == "" {
+	cuts := h.Cuts(text)
+	if len(cuts) == 0 {
 		return text
+	}
+	var b strings.Builder
+	b.Grow(len(text))
+	pos := 0
+	for _, c := range cuts {
+		b.WriteString(text[pos:c.Start])
+		b.WriteString(c.StandIn(text))
+		pos = c.End
+	}
+	b.WriteString(text[pos:])
+	h.Places += len(cuts)
+	return b.String()
+}
+
+// StandIn is what takes the place of a cut in text: the note, and as many line
+// breaks as go with the value, so that the lines that follow keep their
+// numbers.
+func (c Cut) StandIn(text string) string {
+	if c.Start == 0 && c.End == len(text) {
+		return c.Hidden.String()
+	}
+	return c.Hidden.String() + strings.Repeat("\n", strings.Count(text[c.Start:c.End], "\n"))
+}
+
+// Cuts returns the places that Hide takes out of text, in their order.
+func (h *Hider) Cuts(text string) []Cut {
+	if len(h.Hidden) == 0 || text == "" {
+		return nil
 	}
 	var cuts []cut
 	if in := h.texts[h.hash(text)]; in != nil {
 		if in.whole > 0 {
-			h.Places++
-			return h.Hidden[in.whole-1].String()
+			return []Cut{{0, len(text), h.Hidden[in.whole-1]}}
 		}
 		cuts = append(cuts, in.cuts...)
 	}
@@ -316,32 +353,21 @@ func (h *Hider) Hide(text string) string {
 		left := room
 		cuts = h.copies.in([]byte(text), DefaultDepth, &left, cuts)
 	}
-	if len(cuts) == 0 {
-		return text
-	}
 	sort.SliceStable(cuts, func(i, j int) bool {
 		if cuts[i].start != cuts[j].start {
 			return cuts[i].start < cuts[j].start
 		}
 		return cuts[i].end > cuts[j].end
 	})
-	var b strings.Builder
-	b.Grow(len(text))
-	pos := 0
+	var out []Cut
 	for i := 0; i < len(cuts); {
 		c := cuts[i]
 		for i++; i < len(cuts) && cuts[i].start < c.end; i++ {
 			c.end = max(c.end, cuts[i].end) // two that overlap go together
 		}
-		b.WriteString(text[pos:c.start])
-		b.WriteString(h.Hidden[c.number-1].String())
-		// The lines that follow keep their numbers.
-		b.WriteString(strings.Repeat("\n", strings.Count(text[c.start:c.end], "\n")))
-		pos = c.end
-		h.Places++
+		out = append(out, Cut{c.start, c.end, h.Hidden[c.number-1]})
 	}
-	b.WriteString(text[pos:])
-	return b.String()
+	return out
 }
 
 // standingAlone finds the values that count only where they are not a part

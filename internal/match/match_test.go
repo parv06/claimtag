@@ -384,6 +384,9 @@ func streamMask(t testing.TB, m *Matcher, in []byte, chunk int) ([]byte, []Hit) 
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
+	if again := rebuild(in, w.Hits()); again != out.String() {
+		t.Errorf("in pieces of %d: the masks stand at other places than the hits say", chunk)
+	}
 	return out.Bytes(), w.Hits()
 }
 
