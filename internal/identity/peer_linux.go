@@ -67,10 +67,12 @@ func FromConn(c *net.UnixConn) (Peer, error) {
 	p.describe()
 	if _, err := os.Stat("/proc/" + strconv.Itoa(p.PID) + "/stat"); err != nil {
 		p.forget()
-		if os.IsNotExist(err) {
+		// Not there: the process has ended, or /proc hides it. The handle
+		// tells the two apart; without one, "ended" is the likelier.
+		if os.IsNotExist(err) && (pidfd < 0 || ended(pidfd)) {
 			return p, errEnded
 		}
-		return p, fmt.Errorf("the calling process %d cannot be looked at (%v). When /proc hides other users' processes, the service's user needs the right to see them", p.PID, err)
+		return p, fmt.Errorf("the calling process %d runs, but this service cannot see it in /proc (%v). When /proc hides other users' processes (the mount option hidepid), the service's user needs the right to see them", p.PID, err)
 	}
 	if pidfd >= 0 {
 		if ended(pidfd) {

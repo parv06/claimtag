@@ -33,6 +33,9 @@ LimitMEMLOCK=infinity
 LimitCORE=0
 
 # Everything else is closed.
+# ProtectProc= and ProcSubset= are left out on purpose: the vault has to see
+# the owner's processes in /proc to tell which program calls and what
+# started it. With either of them every request would be turned away.
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 AmbientCapabilities=

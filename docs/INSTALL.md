@@ -128,6 +128,8 @@ The service has no rights over your processes either, and that shows in two plac
 - **The log names a program by its short name.** The kernel lets one user read the short name of another user's process (what `ps` shows in its last column) and the start of its command line, but not which file it runs. `claimtag log` shows such a caller in square brackets, as in `[python3] (4312)`. A process can give itself another short name, so read it as a hint. In the development setup the log holds the program file's full path.
 - **Which AI tool started a caller** is worked out from the same two things, the short names and the command lines of the caller and its parents. That is enough for the tools on the list, and it is tested in this install.
 
+A system that hides other users' processes (`/proc` mounted with `hidepid`) does not get in the way of this install: systemd gives the service a `/proc` of its own, and the package's test checks that the vault still sees its callers there. It matters only where `claimtagd` is started as a separate user by other means. Such a vault sees nothing of a caller, turns every request away and says why. Put its user into the group that may see all processes (the one named in the mount's `gid=` option) and start it again.
+
 ### The file-open guard (optional)
 
 `~/.aws/credentials`, SSH private keys and the like cannot be masked. The guard is a second service, run as root, that the kernel asks before such a file is opened. It refuses a program that an AI tool started and lets every other program through.

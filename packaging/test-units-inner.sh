@@ -167,6 +167,38 @@ check "the program that waited was let go" test -e /t/waited.code
 i=0; while ! systemctl is-active --quiet claimtag-guard && [ $i -lt 50 ]; do sleep 0.2; i=$((i+1)); done
 deny  "and afterwards the stand-in tool is refused again" as dev "claude -c 'cat /home/dev/.aws/credentials'"
 
+echo "== a system that hides other users' processes"
+# With /proc mounted hidepid a user sees no process of another user. The
+# vault's user would then see nothing of the owner's programs. systemd gives
+# this unit a /proc of its own (ProtectKernelTunables= and
+# ProtectControlGroups= bring that with them), so the system's setting does
+# not reach the vault, also not when it is started on such a system.
+as dev 'sleep 300 >/dev/null 2>&1 &'
+sleep 0.3; dp=$(pgrep -u dev -n sleep)
+if mount -o remount,hidepid=2 /proc 2>/dev/null; then
+  deny  "with hidepid the user claimtag sees no process of the owner" runuser -u claimtag -- test -e "/proc/$dp"
+  check "the vault answers the owner all the same" as dev claimtag status
+  systemctl restart claimtagd
+  check "and so does a vault that was started on such a system" as dev claimtag status
+  mount -o remount,hidepid=0 /proc
+else
+  echo "skip  /proc cannot be mounted with hidepid here"
+fi
+# A vault that does lose sight of its callers (an older systemd, or a start
+# without this unit) has to say so, and to answer nothing meanwhile. Here
+# the vault's own /proc is given the option.
+vp=$(mainpid claimtagd)
+if nsenter -t "$vp" -m -- mount -o remount,hidepid=2 /proc 2>/dev/null; then
+  out=$(as dev 'claimtag status' 2>&1)
+  case "$out" in *hidepid*) ok "a vault that cannot see its caller says so, and why";; *) bad "a vault that cannot see its caller says so, and why"; echo "$out";; esac
+  deny  "and answers no request meanwhile" as dev claimtag status
+  nsenter -t "$vp" -m -- mount -o remount,hidepid=0 /proc
+  check "it answers again once it sees its callers" as dev claimtag status
+else
+  echo "skip  the vault's own /proc cannot be mounted with hidepid here"
+fi
+kill "$dp" 2>/dev/null
+
 echo "== exposure, as systemd rates the two units (0 is closed, 10 is open; for information)"
 systemd-analyze security --no-pager claimtagd.service claimtag-guard.service 2>/dev/null | grep -i "overall exposure" | sed 's/^[^O]*//'
 
