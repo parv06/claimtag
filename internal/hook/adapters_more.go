@@ -131,8 +131,11 @@ func init() {
 					ev.Texts = []string{g.Content}
 				}
 			case "beforeMCPExecution":
+				// An MCP tool's arguments are not known: every text in them
+				// is checked for an original, and as a path.
 				ev.Kind = PreTool
-				ev.Texts = stringsIn(object(g.Input), 0)
+				guessToolEvent(&ev, g.ToolName, object(g.Input))
+				ev.Tool = g.Event
 			case "preToolUse":
 				ev.Kind = PreTool
 				in := object(g.Input)

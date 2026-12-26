@@ -42,27 +42,125 @@ func jsonAnswer(v any) Answer { return Answer{Stdout: marshal(v)} }
 // for shell commands. They are used for tools whose pages do not name their
 // arguments, and for tools that did not exist when this was written.
 var (
-	pathKeys    = map[string]bool{"file_path": true, "filePath": true, "path": true, "absolute_path": true, "notebook_path": true, "target_file": true, "dir_path": true, "directory": true}
-	commandKeys = map[string]bool{"command": true, "cmd": true, "script": true}
+	pathKeys = map[string]bool{"file_path": true, "filePath": true, "path": true, "absolute_path": true, "notebook_path": true,
+		"target_file": true, "dir_path": true, "directory": true, "paths": true, "dir": true, "folder": true, "root": true,
+		"target_directory": true, "search_path": true, "file": true, "files": true, "filename": true}
+	commandKeys = map[string]bool{"command": true, "cmd": true, "script": true, "commandLine": true,
+		"command_line": true, "shell_command": true, "bash": true, "sh": true}
+	// scriptKeys name code in another language than the shell's.
+	scriptKeys = map[string]bool{"code": true, "source_code": true, "snippet": true, "expression": true, "program": true}
 )
 
-// guessToolEvent sorts a tool call's arguments into paths, a command and
-// other text, by the names of the arguments.
+// guessToolEvent sorts a tool call's arguments into paths, commands and
+// other text, by the names of the arguments, however deep they lie. It is
+// for tools whose arguments are not known: every text they carry is also
+// looked at as a path, whatever its argument is called, so that a tool
+// nobody has heard of cannot be handed a protected file by name.
 func guessToolEvent(ev *Event, tool string, in map[string]any) {
 	ev.Tool = tool
-	for key, val := range in {
-		s, isString := val.(string)
-		switch {
-		case isString && commandKeys[key]:
-			ev.Command = s
-		case isString && pathKeys[key]:
-			ev.Paths = append(ev.Paths, s)
-		default:
-			ev.Texts = append(ev.Texts, stringsIn(val, 0)...)
+	local, byName := searches(tool)
+	var commands []string
+	roots := 0
+	var walk func(key string, v any, depth int)
+	walk = func(key string, v any, depth int) {
+		if depth > 64 {
+			return
+		}
+		switch t := v.(type) {
+		case string:
+			if t == "" {
+				return
+			}
+			ev.Loose = append(ev.Loose, t)
+			switch {
+			case commandKeys[key]:
+				commands = append(commands, t)
+				return // Decide looks for originals in the command itself
+			case scriptKeys[key]:
+				ev.Scripts = append(ev.Scripts, t)
+			case pathKeys[key]:
+				ev.Paths = append(ev.Paths, t)
+				if byName {
+					ev.Search = append(ev.Search, t)
+					roots++
+				}
+			}
+			ev.Texts = append(ev.Texts, t)
+		case []any:
+			if commandKeys[key] {
+				// A command as a list of words: ["sh", "-c", "..."].
+				var words []string
+				for _, item := range t {
+					if w, ok := item.(string); ok {
+						words = append(words, w)
+					}
+				}
+				if len(words) == len(t) && len(words) > 0 {
+					ev.Loose = append(ev.Loose, words...)
+					commands = append(commands, quoteWords(words))
+					return
+				}
+			}
+			for _, item := range t {
+				walk(key, item, depth+1)
+			}
+		case map[string]any:
+			keys := make([]string, 0, len(t))
+			for k := range t {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				walk(k, t[k], depth+1)
+			}
 		}
 	}
+	walk("", map[string]any(in), 0)
+	if local && roots == 0 {
+		ev.Search = append(ev.Search, "") // it searches the folder the tool works in
+	}
+	ev.Command = strings.Join(commands, "\n")
 	sort.Strings(ev.Paths)
 	sort.Strings(ev.Texts)
+	sort.Strings(ev.Search)
+}
+
+// quoteWords writes a list of words as one command line that reads back as
+// the same words.
+func quoteWords(words []string) string {
+	quoted := make([]string, len(words))
+	for i, w := range words {
+		quoted[i] = "'" + strings.ReplaceAll(w, "'", `'"'"'`) + "'"
+	}
+	return strings.Join(quoted, " ")
+}
+
+// localSearch are the names AI tools give their own tools that go through
+// the files of a folder. Given no folder, such a tool starts in the one
+// the AI tool works in.
+var localSearch = map[string]bool{
+	"grep": true, "glob": true, "rg": true, "ripgrep": true, "find": true, "tree": true,
+	"search_file_content": true, "grep_search": true, "file_search": true, "codebase_search": true,
+	"glob_file_search": true, "find_files": true, "search_files": true, "directory_tree": true,
+	"findfiles": true, "searchfiles": true, "find_by_name": true, "semantic_search": true,
+}
+
+// searches says what a tool's name tells about it. local: it is one of the
+// AI tools' own file searches, which start in the working folder when no
+// folder is given. byName: the name says that it goes through a folder it
+// is given (search_files, directory_tree, mcp__fs__find). A tool such as a
+// web search is byName too, but it is given no folder, so nothing follows.
+func searches(tool string) (local, byName bool) {
+	name := strings.ToLower(tool)
+	if localSearch[name] {
+		return true, true
+	}
+	for _, part := range []string{"grep", "search", "glob", "find", "tree", "codebase", "walk"} {
+		if strings.Contains(name, part) {
+			return false, true
+		}
+	}
+	return false, false
 }
 
 // object reads a value that is a JSON object, or a string holding one.
@@ -146,18 +244,44 @@ func toolEvent(ev *Event, tool string, in map[string]any) {
 				ev.Paths = append(ev.Paths, p)
 			}
 		}
-		for _, key := range []string{"content", "new_string", "new_source"} {
-			if t := str(in, key); t != "" {
-				ev.Texts = append(ev.Texts, t)
+		// What the call would write: at the top, and for MultiEdit in each edit.
+		edits, _ := in["edits"].([]any)
+		for _, item := range append([]any{map[string]any(in)}, edits...) {
+			m, _ := item.(map[string]any)
+			for _, key := range []string{"content", "new_string", "new_source"} {
+				if t := str(m, key); t != "" {
+					ev.Texts = append(ev.Texts, t)
+				}
 			}
+		}
+		switch tool {
+		case "Glob":
+			// The pattern is read from the folder of the search.
+			if pattern := str(in, "pattern"); pattern != "" {
+				ev.Patterns = append(ev.Patterns, from(str(in, "path"), pattern))
+			}
+		case "Grep":
+			// Grep reads every file below its folder, whatever the glob
+			// that goes with it says about names.
+			ev.Search = append(ev.Search, str(in, "path"))
 		}
 	case "Bash", "PowerShell":
 		ev.Command = str(in, "command")
 	default:
-		// MCP tools, web tools and anything new: every text they carry is
-		// checked for an original, and nothing is read as a path.
-		ev.Texts = stringsIn(map[string]any(in), 0)
+		// MCP tools, web tools and anything new. Their arguments are not
+		// known: every text they carry is checked for an original, and as
+		// a path.
+		guessToolEvent(ev, tool, in)
 	}
+}
+
+// from writes a pattern out from the folder it is read in. A pattern that
+// starts at the top of the file system or at the home folder stays as it is.
+func from(dir, pattern string) string {
+	if dir == "" || strings.HasPrefix(pattern, "/") || strings.HasPrefix(pattern, "~") || len(pattern) > 1 && pattern[1] == ':' {
+		return pattern
+	}
+	return strings.TrimRight(dir, "/\\") + "/" + pattern
 }
 
 func init() {
@@ -248,7 +372,8 @@ func init() {
 					patch := str(c.Input, "command")
 					ev.Paths, ev.Texts = patchPaths(patch), []string{patch}
 				default:
-					ev.Texts = stringsIn(map[string]any(c.Input), 0)
+					// MCP tools and anything new: their arguments are not known.
+					guessToolEvent(&ev, c.Tool, c.Input)
 				}
 			case "PostToolUse":
 				ev.Kind, ev.Tool, ev.Output = PostTool, c.Tool, c.Response

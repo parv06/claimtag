@@ -32,8 +32,20 @@ type Event struct {
 	Tool string
 	// Paths are the files or folders the tool call names.
 	Paths []string
+	// Patterns are paths with wildcards in them, such as the pattern of a
+	// file search, written out from its starting folder.
+	Patterns []string
+	// Search are the folders a search goes through, with all that is below
+	// them. "" is the folder the tool works in.
+	Search []string
+	// Loose are texts of an unknown tool's input that may be paths.
+	Loose []string
 	// Command is a shell command the tool call would run.
 	Command string
+	// Scripts are texts in another language that the tool call would run,
+	// such as Python. They are searched for the protected paths, and not
+	// read as shell commands.
+	Scripts []string
 	// Texts are other texts the tool call carries, such as the content of a file to write.
 	Texts []string
 	// Prompt is what the user typed.
@@ -65,6 +77,10 @@ type Vault interface {
 type Policy struct {
 	Home      string
 	Protected []string // absolute paths
+
+	// disk counts down the folders one event may still list to follow
+	// wildcards through links; nil means a fresh count for each pattern.
+	disk *int
 }
 
 // DefaultProtected are the folders protected without being registered.
@@ -171,18 +187,32 @@ func real(path string) string {
 	}
 }
 
-// expand turns a path as written into an absolute one.
+// expand turns a path as written into the absolute path the system would
+// open: see physical.
 func (p Policy) expand(path, cwd string) string {
-	switch {
-	case path == "~":
-		path = p.Home
-	case strings.HasPrefix(path, "~/"), backslashes && strings.HasPrefix(path, "~\\"):
-		path = filepath.Join(p.Home, path[2:])
+	return physical(p.absolute(path, cwd))
+}
+
+// touches returns the protected entry that a path names, or "". A path
+// with wildcards in it names an entry when it can match the entry or
+// something inside it; above is then the folder the pattern starts in, if
+// that is not inside the entry already.
+func (p Policy) touches(path, cwd string) (prot, above string) {
+	if hasMeta(path) || strings.Contains(path, "{") {
+		if prot, above := p.reach(path, cwd, false); prot != "" {
+			return prot, above
+		}
 	}
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(cwd, path)
+	return p.protects(p.expand(path, cwd)), ""
+}
+
+// pathLike reports whether a text of unknown meaning is written like a path.
+func pathLike(s string) bool {
+	if s == "" || len(s) > 4096 || strings.ContainsAny(s, "\n\r") {
+		return false
 	}
-	return real(filepath.Clean(path))
+	return s[0] == '/' || s[0] == '~' || s[0] == '.' || strings.Contains(s, "/") ||
+		backslashes && (strings.Contains(s, "\\") || len(s) > 1 && s[1] == ':')
 }
 
 // protects returns the protected entry that covers path, or "".
@@ -197,6 +227,9 @@ func (p Policy) protects(abs string) string {
 
 // show writes a protected path the way a person would: ~/.ssh.
 func (p Policy) show(path string) string {
+	if p.Home != "" && norm(path) == norm(p.Home) {
+		return "~"
+	}
 	if p.Home != "" && path != p.Home && under(path, p.Home) {
 		return "~/" + filepath.ToSlash(path[len(p.Home)+1:])
 	}
@@ -218,48 +251,255 @@ func homeVariables() []string {
 // file in ways no reading of its text reveals: through a variable, a script,
 // a program that builds the path itself.
 func (p Policy) commandTouches(command, cwd string) string {
+	prot, _ := p.commandReaches(command, cwd)
+	return prot
+}
+
+// maxNested is how deep a command inside a command is read: sh -c '...'.
+const maxNested = 3
+
+// maxWords is how many words of one command are looked up on disk. The
+// words after that are still read, and compared with the protected list as
+// text.
+const maxWords = 16384
+
+// commandReaches is commandTouches with one more answer: when the command
+// does not name the protected entry but a folder above it, which a program
+// of the command goes through, from is that folder.
+func (p Policy) commandReaches(command, cwd string) (prot, from string) {
 	// The home folder written as a variable.
 	text := command
 	for _, v := range homeVariables() {
 		text = strings.ReplaceAll(text, v, p.Home)
 	}
-	// 1. Words of the command that are paths.
-	words := strings.FieldsFunc(text, func(r rune) bool {
-		return strings.ContainsRune(" \t\n\r;|&()<>\"'`=,{}$", r)
-	})
-	for _, w := range words {
-		if w == "" || strings.HasPrefix(w, "-") && !strings.Contains(w, "/") {
-			continue
+	// 1. The words of the command as a shell would hand them to its
+	// programs: quotes taken off, escapes undone, {a,b} written out,
+	// variables set on the same line filled in.
+	r := &reader{p: p, left: maxWords}
+	if prot, from := r.read(text, cwd, 0); prot != "" {
+		return prot, from
+	}
+	return p.textNames(text, cwd, r), ""
+}
+
+// textNames returns the protected entry that a text names somewhere in it.
+// It is the part of reading a command that needs no knowledge of the
+// language the text is written in.
+func (p Policy) textNames(text, cwd string, r *reader) string {
+	if r == nil {
+		for _, v := range homeVariables() {
+			text = strings.ReplaceAll(text, v, p.Home)
 		}
-		if prot := p.protects(p.expand(w, cwd)); prot != "" {
+		r = &reader{p: p, left: maxWords}
+	}
+	// 2. The pieces a simpler reading gives: the text cut at every character
+	// that can stand between a path and something else. A piece that
+	// follows a variable or the output of another command starts in a place
+	// that cannot be known, so it is also tried from the home folder.
+	for _, piece := range crude(text) {
+		if r.left--; r.left < 0 {
+			break
+		}
+		if prot := p.wordTouches(piece.text, cwd); prot != "" {
 			return prot
 		}
-		// A path written from the home folder without saying so: .ssh/id_ed25519
-		if p.Home != "" && !filepath.IsAbs(w) && !strings.HasPrefix(w, "~") {
-			if prot := p.protects(filepath.Clean(filepath.Join(p.Home, w))); prot != "" {
+		if piece.glued || strings.Contains(piece.text, "..") {
+			if prot := p.fromHome(piece.text); prot != "" {
 				return prot
 			}
 		}
 	}
-	// 2. The protected path anywhere in the text, however it is glued to
-	// other characters.
-	for _, prot := range p.Protected {
-		forms := []string{prot}
-		if p.Home != "" && prot != p.Home && under(prot, p.Home) {
-			forms = append(forms, "~/"+filepath.ToSlash(prot[len(p.Home)+1:]))
-		}
-		// On macOS and Windows the text is compared without regard to case,
-		// and on Windows without regard to which slash is used. norm keeps
-		// every character in its place, so positions in text stay valid.
-		text := norm(text)
-		for _, f := range forms {
-			f = norm(f)
-			if i := strings.Index(text, f); i >= 0 {
-				end := i + len(f)
-				if end == len(text) || !isNameByte(text[end]) {
-					return prot
+	// 3. The protected path anywhere in the text, however it is glued to
+	// other characters: in the text as written, and as a shell reads it.
+	for _, text := range []string{text, strings.Join(r.said, " ")} {
+		for _, prot := range p.Protected {
+			forms := []string{prot}
+			if p.Home != "" && prot != p.Home && under(prot, p.Home) {
+				forms = append(forms, "~/"+filepath.ToSlash(prot[len(p.Home)+1:]))
+			}
+			// On macOS and Windows the text is compared without regard to case,
+			// and on Windows without regard to which slash is used. norm keeps
+			// every character in its place, so positions in text stay valid.
+			text := norm(text)
+			for _, f := range forms {
+				f = norm(f)
+				for from := 0; ; {
+					i := strings.Index(text[from:], f)
+					if i < 0 {
+						break
+					}
+					end := from + i + len(f)
+					if end == len(text) || !isNameByte(text[end]) {
+						return prot
+					}
+					from = end
 				}
 			}
+		}
+	}
+	return ""
+}
+
+// reader goes through a command line the way a shell would.
+type reader struct {
+	p    Policy
+	said []string // every word, for the search in the text as a shell reads it
+	left int      // words that may still be looked up on disk
+}
+
+// read goes through one command line that runs in the folder at.
+func (r *reader) read(text, at string, depth int) (prot, from string) {
+	p := r.p
+	vars := map[string]string{"PWD": at}
+	for _, cmd := range shellCommands(text) {
+		var words []string
+		for _, w := range cmd {
+			words = append(words, braces(substitute(w, vars))...)
+		}
+		r.said = append(r.said, words...)
+		for _, w := range words {
+			if len(w) <= maxWord {
+				for _, piece := range pieces(w) {
+					touches := p.wordTouches
+					if r.left--; r.left < 0 {
+						touches = p.byText
+					}
+					if prot := touches(piece, at); prot != "" {
+						return prot, ""
+					}
+				}
+			}
+			// A word that is a command line of its own: sh -c '...'.
+			if depth < maxNested && strings.ContainsAny(w, " \t\n;|&") {
+				if prot, from := r.read(w, at, depth+1); prot != "" {
+					return prot, from
+				}
+			}
+		}
+		// A program that goes through a whole tree opens what lies below
+		// the folder it is given, or below the one it runs in.
+		if walk, operands, here := walks(words); walk && r.left > 0 {
+			var roots []string
+			for _, w := range operands {
+				abs := p.expand(w, at)
+				if _, err := os.Lstat(abs); err == nil || pathLike(w) {
+					roots = append(roots, abs)
+				}
+			}
+			if len(roots) == 0 && here {
+				roots = []string{p.expand(".", at)}
+			}
+			for _, root := range roots {
+				if prot := p.holds(root); prot != "" {
+					return prot, root
+				}
+			}
+		}
+		for _, w := range words {
+			if name, value, ok := assignment(w); ok && len(vars) < 64 && len(value) <= 4096 {
+				vars[name] = value
+			}
+		}
+		// After "cd DIR" the rest of the line is read from DIR.
+		if len(words) >= 2 && !hasMeta(words[1]) && words[1] != "-" {
+			switch program(words[0]) {
+			case "cd", "pushd", "chdir", "set-location", "sl":
+				at = p.expand(words[1], at)
+				vars["PWD"] = at
+			}
+		}
+	}
+	return "", ""
+}
+
+// A piece is a part of a command line that may be a path.
+type piece struct {
+	text string
+	// glued says that the piece follows a variable or the output of
+	// another command without a space: $X/.ssh, $(pwd)/.ssh.
+	glued bool
+}
+
+// crude cuts a command line at every character that can stand between a
+// path and something else.
+func crude(text string) []piece {
+	const cut = " \t\n\r;|&()<>\"'`=,{}$"
+	var out []piece
+	start, glued := -1, false
+	for i := 0; i <= len(text); i++ {
+		if i < len(text) && strings.IndexByte(cut, text[i]) < 0 {
+			if start < 0 {
+				start = i
+				// What stands right before the piece.
+				glued = i > 0 && strings.IndexByte(")`}$", text[i-1]) >= 0
+			}
+			continue
+		}
+		if start >= 0 {
+			one := piece{text: text[start:i], glued: glued}
+			if start > 0 && (text[start-1] == '$' || text[start-1] == '{' && start > 1 && text[start-2] == '$') {
+				// The piece starts with the name of a variable: what
+				// follows the name is the path.
+				if j := strings.IndexAny(one.text, "/\\"); j >= 0 {
+					one.text, one.glued = one.text[j:], true
+				} else {
+					one.text = ""
+				}
+			}
+			if one.text != "" {
+				out = append(out, one)
+			}
+			start = -1
+		}
+	}
+	return out
+}
+
+// pieces returns a word of a command and the parts of it that may be paths
+// of their own: --file=PATH, a,b and host:PATH.
+func pieces(word string) []string {
+	out := []string{word}
+	if strings.ContainsAny(word, "=,:") {
+		for _, part := range strings.FieldsFunc(word, func(r rune) bool { return r == '=' || r == ',' || r == ':' }) {
+			if part != word {
+				out = append(out, part)
+			}
+		}
+	}
+	return out
+}
+
+// byText is wordTouches without a look at the disk, for the words of a
+// command that come after maxWords: links and wildcards are not followed.
+func (p Policy) byText(w, cwd string) string {
+	if w == "" || len(w) > maxWord {
+		return ""
+	}
+	if prot := p.protects(filepath.Clean(p.absolute(w, cwd))); prot != "" {
+		return prot
+	}
+	if p.Home != "" && !filepath.IsAbs(w) && !strings.HasPrefix(w, "~") {
+		return p.protects(filepath.Clean(filepath.Join(p.Home, w)))
+	}
+	return ""
+}
+
+// wordTouches returns the protected entry that one word of a command names.
+func (p Policy) wordTouches(w, cwd string) string {
+	if w == "" || len(w) > maxWord || strings.HasPrefix(w, "-") && !strings.ContainsAny(w, "/\\") {
+		return ""
+	}
+	if prot, _ := p.touches(w, cwd); prot != "" {
+		return prot
+	}
+	// A path written from the home folder without saying so: .ssh/id_ed25519
+	if p.Home != "" && !filepath.IsAbs(w) && !strings.HasPrefix(w, "~") {
+		if prot := p.protects(filepath.Clean(filepath.Join(p.Home, w))); prot != "" {
+			return prot
+		}
+		if hasMeta(w) {
+			prot, _ := p.reach(w, p.Home, false)
+			return prot
 		}
 	}
 	return ""
@@ -305,6 +545,14 @@ func (p Policy) mentionTouches(prompt, cwd string) string {
 	}
 	return ""
 }
+
+// searchReason tells the model why a search was stopped and what to do instead.
+func searchReason(from, prot string) string {
+	return fmt.Sprintf("claimtag: this goes through everything below %s, and %s lies below it. %s is on the protected list, so it may not be opened. Name the folders you need instead of the one above them; do not try another way to read %s.", from, prot, prot, prot)
+}
+
+// maxLoose is how many texts of an unknown tool's input are read as paths.
+const maxLoose = 512
 
 func isNameByte(c byte) bool {
 	return c == '_' || c == '-' || c == '.' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
@@ -362,17 +610,64 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 		return Decision{Deny: true, Reason: reason, Found: found}
 
 	case PreTool:
-		for _, path := range ev.Paths {
+		// One count for the whole event of the folders that may be listed
+		// to follow wildcards through links.
+		reads := diskReads
+		p.disk = &reads
+		refuse := func(prot, above string) Decision {
+			if above != "" {
+				v.Note("deny-search", "refused", ev.Tool+" with a pattern that reaches "+p.show(prot))
+				return Decision{Deny: true, Reason: fmt.Sprintf("claimtag: this pattern starts in %s and can name files in %s, which is on the protected list, so %s may not run it. Start in the folders you need, or write the pattern so that it cannot reach %s; do not try another way to read it.", p.show(above), p.show(prot), ev.Tool, p.show(prot))}
+			}
+			v.Note("deny-path", "refused", ev.Tool+" on "+p.show(prot))
+			return Decision{Deny: true, Reason: fmt.Sprintf("claimtag: %s is on the protected list, so %s may not open anything in it. Do not try another way to read it; ask the user if the file is really needed.", p.show(prot), ev.Tool)}
+		}
+		named := append([]string(nil), ev.Paths...)
+		for i, s := range ev.Loose {
+			if i < maxLoose && pathLike(s) {
+				named = append(named, s)
+			}
+		}
+		for _, path := range named {
 			if path == "" {
 				continue
 			}
-			if prot := p.protects(p.expand(path, ev.Cwd)); prot != "" {
-				v.Note("deny-path", "refused", ev.Tool+" on "+p.show(prot))
-				return Decision{Deny: true, Reason: fmt.Sprintf("claimtag: %s is on the protected list, so %s may not open anything in it. Do not try another way to read it; ask the user if the file is really needed.", p.show(prot), ev.Tool)}
+			if prot, above := p.touches(path, ev.Cwd); prot != "" {
+				return refuse(prot, above)
+			}
+		}
+		// The pattern of a search for file names.
+		for _, pattern := range ev.Patterns {
+			if prot, above := p.reach(pattern, ev.Cwd, true); prot != "" {
+				return refuse(prot, above)
+			}
+		}
+		// A search goes through everything below the folder it starts in.
+		for _, root := range ev.Search {
+			if root == "" {
+				root = "."
+			}
+			if hasMeta(root) {
+				continue // judged as a pattern above
+			}
+			abs := p.expand(root, ev.Cwd)
+			if prot := p.holds(abs); prot != "" {
+				v.Note("deny-search", "refused", ev.Tool+" from above "+p.show(prot))
+				return Decision{Deny: true, Reason: searchReason(p.show(abs), p.show(prot))}
+			}
+		}
+		for _, script := range ev.Scripts {
+			if prot := p.textNames(script, ev.Cwd, nil); prot != "" {
+				v.Note("deny-command", "refused", ev.Tool+" names "+p.show(prot))
+				return Decision{Deny: true, Reason: fmt.Sprintf("claimtag: this code refers to %s, which is on the protected list. Do not try another way to read it; ask the user if the file is really needed.", p.show(prot))}
 			}
 		}
 		if ev.Command != "" {
-			if prot := p.commandTouches(ev.Command, ev.Cwd); prot != "" {
+			if prot, from := p.commandReaches(ev.Command, ev.Cwd); prot != "" {
+				if from != "" {
+					v.Note("deny-search", "refused", ev.Tool+" from above "+p.show(prot))
+					return Decision{Deny: true, Reason: searchReason(p.show(from), p.show(prot))}
+				}
 				v.Note("deny-command", "refused", ev.Tool+" names "+p.show(prot))
 				return Decision{Deny: true, Reason: fmt.Sprintf("claimtag: this command refers to %s, which is on the protected list. Do not try another way to read it; ask the user if the file is really needed.", p.show(prot))}
 			}
