@@ -255,6 +255,9 @@ func look(text []byte, p place, decoded bool, depth int, left *int) []Find {
 		if s.personal {
 			s.numbers()
 		}
+		if !decoded && !p.joined {
+			s.pasted(left)
+		}
 	}
 	if depth <= 0 {
 		return s.out

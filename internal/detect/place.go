@@ -26,6 +26,7 @@ type place struct {
 	pgpass   bool // PostgreSQL's password file, which has a form of its own
 	exported bool // a table that a program wrote: .csv
 	joined   bool // not text, but the readable parts of something else
+	named    bool // it is a file, and its name is known
 	is       Extent
 	personal bool // the numbers of people are looked for, too
 }
@@ -67,6 +68,7 @@ func placeOf(name string) (p place) {
 	if name == "" {
 		return p
 	}
+	p.named = true
 	parts := strings.Split(strings.ToLower(strings.ReplaceAll(name, "\\", "/")), "/")
 	base := parts[len(parts)-1]
 	for _, dir := range parts[:len(parts)-1] {

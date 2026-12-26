@@ -5,6 +5,7 @@
 //
 //	go run ./internal/detect/measure DIR...          counts by rule
 //	go run ./internal/detect/measure -show 40 DIR... and some of the places
+//	go run ./internal/detect/measure -message -ext .md DIR...  as if each file were pasted into a chat
 //	go run ./internal/detect/measure -packed DIR...  what is not text: programs, archives and the files in them
 //	go run ./internal/detect/measure -pairs DIR      the table in letters.go
 //
@@ -41,6 +42,7 @@ func main() {
 	ext := flag.String("ext", "", "only files with this ending, such as .md")
 	depth := flag.Int("depth", detect.DefaultDepth, "how many encodings inside each other are opened")
 	rule := flag.String("rule", "", "with -show: only this rule")
+	message := flag.Bool("message", false, "judge every text file as if it were a message: without its name")
 	personal := flag.Bool("personal", false, "look for the numbers of people, too")
 	packed := flag.Bool("packed", false, "search what is not text, and the files in archives, in place of text files")
 	pairs := flag.Bool("pairs", false, "work out the table of letter pairs from the comments of Go files below DIR")
@@ -72,6 +74,9 @@ func main() {
 		}
 		start := time.Now()
 		opt := detect.Options{Name: path, Depth: *depth, Is: detect.Whole, Personal: *personal}
+		if *message {
+			opt.Name, opt.Is = "", detect.Message
+		}
 		var finds []detect.Find
 		if notText(data) {
 			finds = detect.SearchBinary(data, opt)

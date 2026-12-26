@@ -96,6 +96,8 @@ var found = []struct {
 	{"Docker", "config.json", `{"auths": {"ghcr.shop.test": {"auth": "` + b64("anna:"+human) + `"}}}`, b64("anna:" + human), "packed-login", Likely},
 	{".netrc", ".netrc", "machine api.shop.test\n  login anna\n  password " + human + "\n", human, "netrc", Likely},
 	{".pgpass", ".pgpass", "# host:port\ndb:5432:*:app:" + human + "\n", human, "pgpass", Likely},
+	{".netrc, a bad password", ".netrc", "machine api.shop.test login anna password harborlantern\n", "harborlantern", "netrc", Likely},
+	{".pgpass, a bad password", ".pgpass", "db:5432:*:app:harborlantern\n", "harborlantern", "pgpass", Likely},
 	{"SQL", "a.sql", "CREATE USER app IDENTIFIED BY '" + human + "';", human, "sql-login", Likely},
 	{"SQL with a plugin", "a.sql", "ALTER USER app IDENTIFIED WITH mysql_native_password BY '" + human + "';", human, "sql-login", Likely},
 	{"Kubernetes", "a.yaml", "kind: Secret\ndata:\n  smtp: " + b64(human) + "\n", b64(human), "kube-secret", Likely},

@@ -86,6 +86,15 @@ func login(user, pass string) Sure {
 	return sure
 }
 
+// login is the same for a place in this text. In a file made for logins a bad
+// password counts as well.
+func (s *search) login(user, pass string) Sure {
+	if s.kind == kindEnv && len(pass) >= 6 && pass != user && !Unset(pass) {
+		return Likely
+	}
+	return login(user, pass)
+}
+
 // ---- a login inside an address -------------------------------------------------
 
 // maxAddress is how much of an address is read to find the login in it.
@@ -136,11 +145,7 @@ func (s *search) address(at int) {
 		if pass == "" || pass == "x-oauth-basic" || pass == "x" {
 			sign, pass = colon, "" // the token stands in the user's place
 		} else {
-			sure := login(user, pass)
-			if s.kind == kindEnv && len(pass) >= 6 && pass != user && !Unset(pass) {
-				sure = Likely
-			}
-			if sure > 0 {
+			if sure := s.login(user, pass); sure > 0 {
 				s.add("url-password", "a password inside an address", s.nameBefore(begin), sure, from+colon+1, from+sign)
 			}
 			return
@@ -312,10 +317,10 @@ var netrcEntry = regexp.MustCompile(`^(?i:machine)[ \t]+\S+\s+login[ \t]+(\S+)\s
 func (s *search) netrc(at int) {
 	window := s.text[at:min(at+2000, len(s.text))]
 	m := netrcEntry.FindSubmatchIndex(window)
-	if m == nil {
+	if m == nil || bytes.HasPrefix(window[m[4]:], []byte("[hidden by claimtag: ")) { // a note has spaces in it
 		return
 	}
-	if sure := login(string(window[m[2]:m[3]]), string(window[m[4]:m[5]])); sure > 0 {
+	if sure := s.login(string(window[m[2]:m[3]]), string(window[m[4]:m[5]])); sure > 0 {
 		s.add("netrc", "a password in a .netrc entry", "", sure, at+m[4], at+m[5])
 	}
 }
@@ -329,7 +334,7 @@ func (s *search) passwordFile() {
 		}
 		line := bytes.TrimRight(s.text[start:end], "\r")
 		if parts := bytes.SplitN(line, []byte(":"), 5); len(parts) == 5 && len(line) > 0 && line[0] != '#' {
-			if sure := login(string(parts[3]), string(parts[4])); sure > 0 {
+			if sure := s.login(string(parts[3]), string(parts[4])); sure > 0 {
 				s.add("pgpass", "a password in a .pgpass entry", "", sure, start+len(line)-len(parts[4]), start+len(line))
 			}
 		}

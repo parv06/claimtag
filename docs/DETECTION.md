@@ -68,6 +68,7 @@ One archive may cost at most 256 MiB unpacked and 20,000 files, because a small 
 - **Made by a program:** the mix of letters and digits, and for letters alone the order of the letters: `qzxkjvbp` follows no language. This is measured letter pair by letter pair, not by entropy alone, which takes long words for keys.
 - **Made by a person:** words with capitals, digits or signs in them, such as `Word84!`.
 - **In a real `.env` file, and in others made for logins** (`.npmrc`, `.netrc`, `credentials`, `terraform.tfvars` …) nearly any value under a secret name is likely. A bad password opens the door as well as a good one, so `supersecret` and `password123` are reported there. Only what was plainly never filled in is passed over. An example (`.env.example`) is judged like any other file.
+- **What was copied out of such a file** is judged as it would be there: two or more lines together that read `NAME=value` with the name in capitals, in a message also one of them in the middle of a sentence, and a file that a tool put into a request with its name (`<file path="secrets.yml">`, a fence with a name above it or in it). In a text that is itself a file with another name, such as a README, that rule does not count: what stands there is mostly an example.
 - **With no name beside it** a value is likely when it is all there is and looks made by a program: large and small letters and digits in no order. That is a key pasted by itself, or printed by a command. In a message of up to 1,500 characters it is likely in the middle of a sentence too, unless the word before it says something else ("commit", "id"). Nothing but hexadecimal digits is at most possible, because commits, digests and ids look like that. Two things settle it for any value: a file named for it (`master.key`, `db_password.txt`, `/run/secrets/…`), and a command that is made to print a secret (`pass show`, `op read`, `kubectl get secret`, `aws secretsmanager get-secret-value`, `openssl rand` and about 30 others). The first line is the secret there, whatever it looks like.
 - **In tests, examples and templates** a value under a name is at most possible, unless it has the shape of a well-known key.
 
@@ -107,7 +108,7 @@ A value with no name beside it was likely in none of these files. To see what a 
 
 ## What is not found
 
-- **A secret that looks like nothing.** In a program, a log, a long text or a field of an answer, random text with no telling name beside it is left alone, because hashes, ids and pieces of data look the same. A password that is a plain word is at most possible outside files made for logins.
+- **A secret that looks like nothing.** In a program, a log, a long text or a field of an answer, random text with no telling name beside it is left alone, because hashes, ids and pieces of data look the same. A password that is a plain word is at most possible outside files made for logins and the lines copied from them.
 - **A key put together by a program** from pieces under names that say nothing, or turned around, or shifted.
 - **A picture, a scan of a page, sound.** Nothing is read in them.
 - **What is encrypted or in a format that is not opened,** as named above. An original the vault knows is still looked for in the bytes of such a file as they are. In the packed pages of a PDF that finds nothing.
