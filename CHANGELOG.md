@@ -43,6 +43,7 @@ First public version of the source. No release has been tagged and no package ha
 
 ### Fixed
 
+- **The packaged service's log named no program.** That service runs as a user of its own and may not read which file another user's process runs, so `claimtag log` showed a dot in place of every program, and the entries held a process number alone. The log now holds the short name the kernel shows for such a process and for each program above it (`name`, in place of `exe`), and the table shows it in square brackets, as in `[python3] (4312)`. A process can change its short name: `INSTALL.md` says what it is worth.
 - `claimtagd version`, or any other word that is not an option, started the service with its usual socket, vault file and log. Such a word is refused now, and `claimtagd version` prints the version.
 - Under systemd the vault counted as started the moment its program ran, before it had its socket: `systemctl start claimtagd` returned too early, and so did the installation of the package. The vault now tells systemd when it is ready (`Type=notify`).
 - The file-open guard called itself version "dev" where the other programs said "0.1.0-dev"; the install scripts asked for Go 1.26 where `go.mod` asks for 1.27.5; a build with `scripts/install.sh` from a checkout without a release tag named itself by a commit. A test now compares the version in every part of the project.

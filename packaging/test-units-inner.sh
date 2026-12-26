@@ -50,6 +50,14 @@ check "the stand-in tool may still ask for a mask" sh -c "runuser -u dev -- clau
 out=$(as dev 'claimtag filter </t/value')
 case "$out" in *ctag_*) ok "owner: filter returns a mask";; *) bad "owner: filter returns a mask";; esac
 case "$out" in *"$FAKE"*) bad "filter output is free of the original";; *) ok "filter output is free of the original";; esac
+# The service may not read the program file of the owner's processes. The
+# log names the caller all the same: by the short name the kernel shows.
+as dev 'claimtag log' > /t/log.txt 2>&1
+as dev 'claimtag log --json' > /t/log.json 2>&1
+check "the log names the program behind a request" grep -q '\[claimtag\] ([0-9]*)' /t/log.txt
+deny  "no entry shows a dot where a program belongs" grep -q ' \. ([0-9]*)' /t/log.txt
+check "the log's entries carry the short name" grep -q '"caller":{[^}]*"name":"claimtag"' /t/log.json
+check "and the short names of what started the caller" grep -q '"parents":\[{"pid":[0-9]*,"name":"' /t/log.json
 check "the vault keeps its memory locked" sh -c "awk '/^VmLck:/ {exit !(\$2 > 0)}' /proc/$vp/status"
 deny  "the original is not in the journal" sh -c "journalctl -u claimtagd --no-pager | grep -qF '$FAKE'"
 systemctl restart claimtagd

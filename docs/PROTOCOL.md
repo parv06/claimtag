@@ -117,11 +117,14 @@ One JSON object per line, appended to `audit.jsonl` (mode `0600`).
 | Field | Source | Trust |
 | --- | --- | --- |
 | `caller.pid`, `uid`, `gid`, `exe` | kernel | certain when `verified` is true |
-| `caller.parents` | `/proc` at request time | best effort |
+| `caller.name` | kernel | the short name the system shows for the process, in place of `exe` where the program file could not be read. Weaker than `exe`: a process can give itself another short name |
+| `caller.parents` | `/proc` at request time | best effort; each has `pid` and `exe`, or `name` in its place |
 | `claimed` | the caller | a claim, never used |
 | `received` | the service | `nothing`, `mask`, `masked-text`, `metadata`, `original`, `upstream-response`, or `recovery-key` when the service made a recovery key and returned it |
 
 The log never holds a value, a passphrase, a recovery key, or the text that was masked.
+
+`exe` or `name`, never both. A service can read the program file of its own user's processes only. In the development setup that covers your programs, and `name` shows up for parents that belong to the system, such as the first process. The packaged service runs as a user of its own and can read no program file of yours: there every caller has a `name`, and `claimtag log` shows it in square brackets, as in `[claimtag] (1234)`. A caller of a broker whose process was not found has a user id and nothing else.
 
 `op` is the request's name, with these exceptions. A name the service does not know is logged as `unknown-request`: it is the caller's own text. A request with `"check": true` is logged as `init-check`, `seal-check` or `recover-check`. A request that sealed the vault anew is logged by what it did: `tpm-bind`, `tpm-unbind`, `passphrase-change`, or `seal-again` for a bound vault that was bound again, joined with `+` when one request did two of them, after `init` or `recover` where that is what the request was, and ending in `+recovery-key` when the vault has a recovery key afterwards. So `init+tpm-bind+recovery-key` is a new vault that is bound and has a key.
 

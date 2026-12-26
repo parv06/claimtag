@@ -227,6 +227,7 @@ JSON lines, append-only, mode `0600`. One entry per request to the vault, the br
 | --- | --- | --- |
 | `time`, `op`, `result`, `reason` | Daemon | Certain |
 | `caller.pid`, `caller.uid`, `caller.exe` | Kernel | Certain |
+| `caller.name` | Kernel | The process's short name, where the program file could not be read (the rule in the packaged install). The process can change it |
 | `caller.parents` | `/proc` walk at request time | Best effort |
 | `caller.agent` | Hook adapter | Claimed |
 | `secret_id` | Vault | Certain |

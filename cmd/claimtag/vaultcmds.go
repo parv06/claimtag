@@ -17,6 +17,7 @@ import (
 	"claimtag/internal/audit"
 	"claimtag/internal/buildinfo"
 	"claimtag/internal/daemon"
+	"claimtag/internal/identity"
 	"claimtag/internal/ipc"
 	"claimtag/internal/match"
 	"claimtag/internal/secmem"
@@ -473,7 +474,7 @@ func cmdLog(args []string) error {
 		}
 		who := "-"
 		if e.Caller != nil {
-			who = fmt.Sprintf("%s (%d)", filepath.Base(e.Caller.Exe), e.Caller.PID)
+			who = callerLabel(e.Caller)
 		}
 		if e.Claimed != nil && e.Claimed.Agent != "" {
 			who += " for " + e.Claimed.Agent + "?"
@@ -504,6 +505,25 @@ func cmdLog(args []string) error {
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", show(when), show(e.Op), show(result), show(who), show(secret), show(e.Received))
 	}
 	return w.Flush()
+}
+
+// callerLabel is what the log's table shows for a caller: its program
+// file's name and its process number. Where the program file could not be
+// read (the packaged service has no right to read it for your processes),
+// the short name the system shows stands in, in square brackets, as ps
+// writes a process whose command line it cannot show. A caller of a broker
+// whose process was not found is known by its user alone.
+func callerLabel(p *identity.Peer) string {
+	switch {
+	case p.Exe != "":
+		return fmt.Sprintf("%s (%d)", filepath.Base(p.Exe), p.PID)
+	case p.Name != "":
+		return fmt.Sprintf("[%s] (%d)", p.Name, p.PID)
+	case p.PID > 0:
+		return fmt.Sprintf("? (%d)", p.PID)
+	default:
+		return fmt.Sprintf("? (user %d)", p.UID)
+	}
 }
 
 func cmdStatus(args []string) error {
