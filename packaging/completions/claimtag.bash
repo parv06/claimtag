@@ -8,7 +8,7 @@ _claimtag() {
     fi
     case "${COMP_WORDS[1]}" in
         add) subs="" flags="--shape" ;;
-        agents) subs="install" flags="--settings --project --yes" ;;
+        agents) subs="install" flags="--settings --project --system --yes" ;;
         bind) subs="" flags="--alias --host --scheme --path --header --header-scheme --allow-private --database --user --tls --methods --passphrase-fd --clear --help" ;;
         browser) subs="install" flags="--extension-id --browser --dir --yes" ;;
         clipboard) subs="watch copy install uninstall status" flags="--primary --seconds --yes --passphrase-fd" ;;

@@ -106,8 +106,28 @@ func writeChanges(changes []change, targets []string) (int, error) {
 		if targets[i] == "" {
 			continue
 		}
+		var made []string
+		if c.public {
+			for dir := filepath.Dir(targets[i]); ; dir = filepath.Dir(dir) {
+				if _, err := os.Lstat(dir); err == nil || dir == filepath.Dir(dir) {
+					break
+				}
+				made = append(made, dir)
+			}
+		}
 		if err := writeFile(targets[i], c.content, c.mode); err != nil {
 			return done, err
+		}
+		// The caller's umask may keep others out.
+		if c.public {
+			for _, dir := range made {
+				if err := os.Chmod(dir, 0o755); err != nil {
+					return done, err
+				}
+			}
+			if err := os.Chmod(targets[i], 0o644); err != nil {
+				return done, err
+			}
 		}
 		done++
 		fmt.Println("wrote " + c.path)

@@ -1,0 +1,166 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// at puts the file for the whole machine into a folder of the test.
+func at(t *testing.T, name, file string) {
+	t.Helper()
+	was := systemSetups[name]
+	now := was
+	now.file = func() string { return file }
+	systemSetups[name] = now
+	t.Cleanup(func() { systemSetups[name] = was })
+}
+
+func readDoc(t *testing.T, file string) map[string]any {
+	t.Helper()
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("%s: %v", file, err)
+	}
+	return doc
+}
+
+// The settings for every user hold the same hooks as the plugin, and what a
+// plugin cannot carry.
+func TestSystemSettingsOfClaudeCode(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "claude-code", "managed-settings.d", "50-claimtag.json")
+	at(t, "claude-code", file)
+	changes, err := systemChanges("claude-code", "/usr/bin/claimtag")
+	if err != nil || len(changes) != 1 {
+		t.Fatal(changes, err)
+	}
+	if err := applyChanges(changes, true); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		for _, p := range []string{file, filepath.Dir(file), filepath.Dir(filepath.Dir(file))} {
+			if info, err := os.Stat(p); err != nil || info.Mode().Perm()&0o444 != 0o444 {
+				t.Errorf("%s cannot be read by every user: %v %v", p, info.Mode(), err)
+			}
+		}
+	}
+	doc := readDoc(t, file)
+	plugin := readDoc(t, filepath.Join("..", "..", "plugins", "claude-code", "hooks", "hooks.json"))
+
+	// The program is named with its full path; all else is what the plugin says.
+	raw, _ := json.Marshal(doc["hooks"])
+	var hooks any
+	json.Unmarshal([]byte(strings.ReplaceAll(string(raw), "/usr/bin/claimtag", "claimtag")), &hooks)
+	if !reflect.DeepEqual(hooks, plugin["hooks"]) {
+		t.Errorf("the hooks differ from the plugin's:\n%v\n%v", hooks, plugin["hooks"])
+	}
+	if env := doc["env"].(map[string]any); env["CLAUDE_CODE_DISABLE_FILE_MENTIONS"] != "1" {
+		t.Errorf("env: %v", env)
+	}
+	if doc["respondToBashCommands"] != false {
+		t.Errorf("respondToBashCommands: %v", doc["respondToBashCommands"])
+	}
+	deny := doc["permissions"].(map[string]any)["deny"].([]any)
+	for _, want := range []string{"Read(~/.ssh/**)", "Edit(~/.aws/**)", "Read(~/.config/gcloud/**)"} {
+		found := false
+		for _, r := range deny {
+			found = found || r == want
+		}
+		if !found {
+			t.Errorf("no rule %s in %v", want, deny)
+		}
+	}
+
+	if again, err := systemChanges("claude-code", "/usr/bin/claimtag"); err != nil || len(again) != 0 {
+		t.Errorf("a second run would write again: %v %v", again, err)
+	}
+	if moved, err := systemChanges("claude-code", "/usr/local/bin/claimtag"); err != nil || len(moved) != 1 {
+		t.Errorf("a program in another place changes nothing: %v %v", moved, err)
+	}
+}
+
+// Codex has one file for everybody's hooks: what is in it stays.
+func TestSystemHooksOfCodex(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "hooks.json")
+	at(t, "codex", file)
+	os.WriteFile(file, []byte(`{"description":"theirs","hooks":{"Stop":[{"hooks":[{"type":"command","command":"/opt/audit"}]}],"PreToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"/opt/audit"}]}]}}`), 0o644)
+	changes, err := systemChanges("codex", "/opt/our tools/claimtag")
+	if err != nil || len(changes) != 1 {
+		t.Fatal(changes, err)
+	}
+	if err := applyChanges(changes, true); err != nil {
+		t.Fatal(err)
+	}
+	doc := readDoc(t, file)
+	hooks := doc["hooks"].(map[string]any)
+	var events []string
+	for e := range hooks {
+		events = append(events, e)
+	}
+	sort.Strings(events)
+	if !reflect.DeepEqual(events, []string{"PostToolUse", "PreCompact", "PreToolUse", "SessionStart", "Stop", "UserPromptSubmit"}) || doc["description"] != "theirs" || len(hooks["PreToolUse"].([]any)) != 2 {
+		t.Fatalf("%v", doc)
+	}
+	raw, _ := json.Marshal(hooks)
+	want := `'/opt/our tools/claimtag' hook --agent codex`
+	if runtime.GOOS == "windows" {
+		want = `\"/opt/our tools/claimtag\" hook --agent codex`
+	}
+	if strings.Count(string(raw), want) != 5 {
+		t.Errorf("the command: %s", raw)
+	}
+	if again, err := systemChanges("codex", "/opt/our tools/claimtag"); err != nil || len(again) != 0 {
+		t.Errorf("a second run would write again: %v %v", again, err)
+	}
+}
+
+// A program in one user's home folder is of no use to the others.
+func TestProgramForEverybody(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	inside := filepath.Join(home, "bin", "claimtag")
+	os.MkdirAll(filepath.Dir(inside), 0o755)
+	os.WriteFile(inside, nil, 0o755)
+	if _, err := forEverybody(inside); err == nil || !strings.Contains(err.Error(), "home folder of one user") {
+		t.Errorf("a program in the home folder: %v", err)
+	}
+	if err := installSystem("kiro", true); err == nil || !strings.Contains(err.Error(), "claude-code and codex") {
+		t.Errorf("a tool without such a file: %v", err)
+	}
+}
+
+// doctor says when the hooks for everybody start a program that is gone:
+// Claude Code stops every prompt then.
+func TestDoctorOnSystemHooks(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "50-claimtag.json")
+	at(t, "claude-code", file)
+	d := &doctor{home: dir, project: dir}
+	if d.systemHooks("claude-code", "Claude Code") || len(d.checks) != 0 {
+		t.Fatalf("nothing is there: %v", d.checks)
+	}
+	program := filepath.Join(dir, "claimtag")
+	changes, err := systemChanges("claude-code", program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applyChanges(changes, true)
+	if !d.systemHooks("claude-code", "Claude Code") || d.checks[0].Level != "fail" {
+		t.Errorf("the program is gone: %v", d.checks)
+	}
+	os.WriteFile(program, nil, 0o755)
+	d.checks = nil
+	if !d.systemHooks("claude-code", "Claude Code") || d.checks[0].Level != "ok" {
+		t.Errorf("all is there: %v", d.checks)
+	}
+}

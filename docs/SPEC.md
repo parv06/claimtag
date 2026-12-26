@@ -143,7 +143,7 @@ Known weakness, stated on purpose: `lock` needs nothing, and a locked vault cann
 | `claimtag run -- <cmd>` | Starts a command with the broker's addresses in its environment. Addresses are not secrets |
 | `claimtag log` | Shows the audit log. The log file is limited to 16 MiB: a full file is renamed to end in `.1`, in place of the one before it, and a new one is begun, so at least 16 MiB of history is kept and at most 32 MiB of disk is used |
 | `claimtag status` | Vault and broker state |
-| `claimtag agents install <tool>` | Proposes the plugin or hook setup for an AI tool and shows every change before writing |
+| `claimtag agents install <tool>` | Proposes the plugin or hook setup for an AI tool and shows every change before writing. `--system` does it for every user of the machine (Claude Code, Codex); without the rights for that it prints the command to run |
 | `claimtag ignore sync` | Writes the ignore files that AI tools read, after showing the change |
 | `claimtag hook --agent <name>` | Agent adapter, section 11 |
 | `claimtag mcp` | MCP server, section 12 |
@@ -247,6 +247,8 @@ Text that a caller supplies (what it says about itself, and a hook's note) is cu
 | Before a tool call | Deny a read, or a shell command, that would open a path on the protected list. Default list: `~/.aws`, `~/.ssh`, `~/.config/gcloud`, plus registered paths. A search that starts above a protected path, and a pattern that can name something inside one, are denied too. Shell commands are read as a shell reads them, which is best effort: a path built when the command runs is not seen. The rules are in `docs/INTEGRATIONS.md`, "How a tool call is checked against the protected list" |
 | Before a tool call | Deny a call that would write the note that stands for a hidden value (see below) into a file, over the real value |
 | Prompt submitted | If it holds a known secret, block it and name the mask to use. If it holds what looks like a secret and is not in the vault, block it and name the line and the kind |
+| Prompt submitted | Read the files that the tool puts into the conversation by itself: files named with `@`, instruction files, the text of a slash command or skill. Read the output in the session that no hook could mask: of a command typed with `!`, and of a call that failed. Block the prompt if one holds a secret. The list for each tool is in `docs/INTEGRATIONS.md`, "What reaches the model without a tool call" |
+| Before the session is summed up, and before each request where a tool shows it | The same, because the conversation is sent |
 | After a tool call | Where the tool allows it, replace known secrets in the output with masks, and what looks like a secret and is not in the vault with a note: `[hidden by claimtag: GitHub token (1)]` |
 | Session start | Add a short note: `ctag_` strings are masks, originals are not available, APIs are called through the broker |
 

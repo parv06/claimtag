@@ -78,11 +78,25 @@ check "refusals are in the log" sh -c "runuser -u dev -- claimtag log -n 50 | gr
 deny  "the original is nowhere in the vault folder" grep -rqF "$FAKE" /var/lib/claimtag
 deny  "the original is not in the daemon's output" grep -qF "$FAKE" /t/daemon.log
 
+echo "== hooks for every user"
+as dev 'claimtag agents install claude-code --system --yes' >/t/hooks.log 2>&1 || true
+check "a user without root's rights is told what to run" grep -q "^ *sudo .*/usr/bin/claimtag agents install claude-code --system" /t/hooks.log
+deny  "and nothing is written" test -e /etc/claude-code
+check "root: the hooks of Claude Code" claimtag agents install claude-code --system --yes
+check "root: the hooks of Codex" claimtag agents install codex --system --yes
+hooks=/etc/claude-code/managed-settings.d/50-claimtag.json
+check "every user can read them, and root alone can change them" sh -c "[ \"\$(stat -c '%U %a' $hooks /etc/codex/hooks.json | sort -u)\" = 'root 644' ]"
+check "they name the program with its full path" grep -q '"/usr/bin/claimtag"' $hooks
+echo '{}' > /etc/claude-code/managed-settings.d/60-other.json
+
 echo "== remove keeps the vault"
 stop_service
 dpkg -r claimtag >/t/remove.log 2>&1 && ok "dpkg -r" || { bad "dpkg -r"; cat /t/remove.log; }
 deny  "programs are gone" sh -c 'command -v claimtag || command -v claimtagd'
 check "vault is kept" test -f /var/lib/claimtag/vault.json
+deny  "the hooks of Claude Code are gone with the program they name" test -e $hooks
+check "a settings file of somebody else stays" test -f /etc/claude-code/managed-settings.d/60-other.json
+check "the entries for Codex are named" grep -q "/etc/codex/hooks.json still names" /t/remove.log
 check "owner setting is kept" grep -qx dev /etc/claimtag/owner
 
 echo "== install again finds the secret"

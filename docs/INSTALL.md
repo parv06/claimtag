@@ -60,6 +60,7 @@ To remove it: `claimtag service uninstall`, end `claimtagd` in Task Manager, the
     claimtag mask-file .env          # the file now holds masks
     claimtag agents                  # the AI tools claimtag can guard
     claimtag agents install claude-code
+    claimtag agents install claude-code --system     # instead, for every user of this machine
     claimtag status
 
 After you sign out or restart, the vault is locked. `claimtag unlock` opens it.
@@ -204,7 +205,7 @@ Neither package has been published yet. When they are, both will carry the same 
 
 | Part | How to install it |
 | --- | --- |
-| AI tools | `claimtag agents` lists them; `claimtag agents install NAME` shows what it would write and asks. The plugins for Claude Code and Codex are in `/usr/share/claimtag/plugins` (or `plugins/` in the source) |
+| AI tools | `claimtag agents` lists them; `claimtag agents install NAME` shows what it would write and asks. With `--system` the hooks of Claude Code or Codex hold for every user, in a file that belongs to root: claimtag shows it and prints the command to run. Take that file away before you remove claimtag by hand, or Claude Code stops every prompt; removing the `.deb` does it for you ([docs/INTEGRATIONS.md](INTEGRATIONS.md), "Hooks for every user of a machine"). The plugins for Claude Code and Codex are in `/usr/share/claimtag/plugins` (or `plugins/` in the source) |
 | Browser extension | Load the package for your browser, then run `claimtag browser install --extension-id ID` (Chrome, Edge, Brave) or `claimtag browser install --browser firefox` |
 | VS Code | `code --install-extension claimtag-vscode.vsix` |
 | JetBrains IDEs | Settings, Plugins, the gear menu, "Install Plugin from Disk", and pick `claimtag-jetbrains-<version>.zip` |

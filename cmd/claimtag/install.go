@@ -15,7 +15,7 @@ import (
 )
 
 func init() {
-	register("agents", "agents [install NAME]", "list the supported AI tools, or set one up (every change is shown first)", cmdAgents)
+	register("agents", "agents [install NAME] [--system]", "list the supported AI tools, or set one up (every change is shown first)", cmdAgents)
 }
 
 // change is one file an install step would write.
@@ -27,6 +27,8 @@ type change struct {
 	// within is set for a file inside a project folder, and names that
 	// folder. No link is followed below it: see writefile.go.
 	within string
+	// public is set for a file that every user of the machine has to read.
+	public bool
 }
 
 // installer describes how one AI tool is set up.
@@ -61,20 +63,24 @@ func cmdAgents(args []string) error {
 		return nil
 	}
 	if args[0] != "install" {
-		return errors.New("usage: claimtag agents [list | install NAME [--settings FILE] [--project DIR] [--yes]]")
+		return errors.New("usage: claimtag agents [list | install NAME [--settings FILE] [--project DIR] [--system] [--yes]]")
 	}
 	fs := flag.NewFlagSet("agents install", flag.ContinueOnError)
 	var opts installOpts
 	fs.StringVar(&opts.settings, "settings", "", "")
 	fs.StringVar(&opts.project, "project", ".", "")
 	yes := fs.Bool("yes", false, "")
+	system := fs.Bool("system", false, "")
 	names, err := parse(fs, args[1:])
 	if err != nil || len(names) != 1 {
-		return errors.New("usage: claimtag agents install NAME [--settings FILE] [--project DIR] [--yes]")
+		return errors.New("usage: claimtag agents install NAME [--settings FILE] [--project DIR] [--system] [--yes]")
 	}
 	inst, ok := installers[names[0]]
 	if !ok {
 		return fmt.Errorf("no adapter for %q; run 'claimtag agents' for the list", names[0])
+	}
+	if *system {
+		return installSystem(names[0], *yes)
 	}
 	if opts.project, err = filepath.Abs(opts.project); err != nil {
 		return err
@@ -108,10 +114,36 @@ func cmdAgents(args []string) error {
 // change that cannot be made safely is named with the reason, the others
 // are still made, and the command then ends with an error.
 func applyChanges(changes []change, yes bool) error {
-	// Where each change would really go is worked out first, so that the
-	// owner sees it before saying yes.
-	targets := make([]string, len(changes))
-	var refused []string
+	targets, refused := showChanges(changes)
+	if len(refused) == len(changes) {
+		return errNotWritten
+	}
+	if !yes {
+		if !stdinIsTerminal() {
+			fmt.Println("\nNothing was written. Run again with --yes to write it.")
+			return nil
+		}
+		fmt.Print("\nWrite this? [y/N] ")
+		answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
+			fmt.Println("Nothing was written.")
+			return nil
+		}
+	}
+	if _, err := writeChanges(changes, targets); err != nil {
+		return err
+	}
+	if len(refused) > 0 {
+		return errNotWritten
+	}
+	return nil
+}
+
+// showChanges prints what would be written. Where each change would really
+// go is worked out first, so that the owner sees it before saying yes. A
+// change that cannot be made has no target, and refused says why.
+func showChanges(changes []change) (targets, refused []string) {
+	targets = make([]string, len(changes))
 	fmt.Println("\nclaimtag can write this for you:")
 	for i, c := range changes {
 		fmt.Printf("\n  %s\n", c.path)
@@ -133,29 +165,8 @@ func applyChanges(changes []change, yes bool) error {
 		for _, r := range refused {
 			fmt.Println("  " + r)
 		}
-		if len(refused) == len(changes) {
-			return errNotWritten
-		}
 	}
-	if !yes {
-		if !stdinIsTerminal() {
-			fmt.Println("\nNothing was written. Run again with --yes to write it.")
-			return nil
-		}
-		fmt.Print("\nWrite this? [y/N] ")
-		answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-		if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
-			fmt.Println("Nothing was written.")
-			return nil
-		}
-	}
-	if _, err := writeChanges(changes, targets); err != nil {
-		return err
-	}
-	if len(refused) > 0 {
-		return errNotWritten
-	}
-	return nil
+	return targets, refused
 }
 
 // repoRoot guesses where the plugins folder is: next to the binary's parent.
@@ -271,7 +282,8 @@ func init() {
 		notes: []string{
 			"a plugin cannot carry permission rules, so the rules below go into a settings file.",
 			"the rules stop reads the hook never sees: a file brought in as editor context, or a path pasted into a prompt. (A prompt that names a protected path with @ is stopped by the hook as well.)",
-			"the plugin's hooks stop the prompt or the tool call when the claimtag command is missing, crashes or runs out of time. That needs Claude Code 2.1.295 or newer. If it ever locks you out: put the claimtag command back on PATH, or run 'claude plugin disable claimtag'.",
+			"the plugin's hooks stop the prompt or the tool call when the claimtag command is missing, crashes or runs out of time. That needs Claude Code 2.1.332 or newer. If it ever locks you out: put the claimtag command back on PATH, or run 'claude plugin disable claimtag'.",
+			"a plugin cannot mask the output of a command that failed; it ends the turn before such output is sent. Hooks for the whole machine can: 'claimtag agents install claude-code --system'.",
 		},
 		changes: func(opts installOpts) ([]change, error) {
 			target := opts.settings
@@ -283,17 +295,46 @@ func init() {
 				target = filepath.Join(home, ".claude", "settings.json")
 			}
 			var added []string
+			byPath, quiet := false, false
 			content, err := mergeJSON(target, func(doc map[string]any) (bool, error) {
 				var err error
-				added, err = addStrings(doc, "permissions", "deny", claudeDenyRules(policy()))
-				return len(added) > 0, err
+				if added, err = addStrings(doc, "permissions", "deny", claudeDenyRules(policy())); err != nil {
+					return false, err
+				}
+				env, ok := doc["env"].(map[string]any)
+				if !ok && doc["env"] != nil {
+					return false, errors.New("\"env\" is not an object")
+				}
+				if _, has := doc[hook.NoShellReply]; !has {
+					doc[hook.NoShellReply], quiet = false, true
+				}
+				if _, has := env[hook.NoFileMentions]; !has {
+					if env == nil {
+						env = map[string]any{}
+					}
+					env[hook.NoFileMentions], doc["env"], byPath = "1", env, true
+				}
+				return len(added) > 0 || byPath || quiet, nil
 			})
 			if err != nil || content == nil {
 				return nil, err
 			}
-			summary := []string{"add to permissions.deny:"}
+			var summary []string
+			if len(added) > 0 {
+				summary = append(summary, "add to permissions.deny:")
+			}
 			for _, r := range added {
 				summary = append(summary, "  + "+r)
+			}
+			if byPath {
+				summary = append(summary, "add to env:", "  + "+hook.NoFileMentions+"=1",
+					"    A file named with @ in a prompt goes into the conversation past every hook. With this setting Claude Code",
+					"    is given the path and reads the file with its own tool, so that claimtag can mask what is in it.")
+			}
+			if quiet {
+				summary = append(summary, "add:", "  + "+hook.NoShellReply+": false",
+					"    The output of a command that you type with ! goes to the model at once, and no hook is told. With this",
+					"    setting it waits for your next prompt, and claimtag stops that prompt when the output holds a secret.")
 			}
 			summary = append(summary, "everything else in the file is kept; keys are written in alphabetical order")
 			return []change{{path: target, summary: summary, content: content, mode: 0o600}}, nil

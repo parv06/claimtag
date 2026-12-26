@@ -195,7 +195,7 @@ esac
 	os.WriteFile(claude, []byte("#!/bin/sh\necho '2.1.200 (Claude Code)'\n"), 0o755)
 	r, res = w.doctor(t, proj)
 	if r.find("Claude Code", "plugin is not switched on") != "warn" || r.find("Claude Code", "deny rule(s)", "missing") != "warn" ||
-		r.find("Claude Code 2.1.200 is older than 2.1.295") != "warn" || res.code != 0 {
+		r.find("Claude Code 2.1.200 is older than 2.1.332") != "warn" || res.code != 0 {
 		t.Errorf("Claude Code with nothing set up: exit %d\n%s", res.code, res.stdout)
 	}
 	// The fixes doctor names: the installer writes the rules, the plugin is

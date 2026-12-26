@@ -56,9 +56,10 @@ func (d *doctor) add(level, what, fix string) {
 	d.checks = append(d.checks, check{Section: d.section, Level: level, What: what, Fix: fix})
 }
 
-// minClaudeCode is the first Claude Code that stops an action when a hook
-// fails ("onFailure": "block").
-var minClaudeCode = [3]int{2, 1, 295}
+// minClaudeCode is the first Claude Code that asks a hook about the commands
+// inside a skill. Since 2.1.295 it stops an action when a hook fails
+// ("onFailure": "block").
+var minClaudeCode = [3]int{2, 1, 332}
 
 var versionRE = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
 
@@ -316,9 +317,10 @@ func (d *doctor) agents() {
 				enabled = true
 			}
 		}
+		system := d.systemHooks("claude-code", "Claude Code")
 		if enabled {
 			d.add("ok", "Claude Code: the claimtag plugin or its hooks are switched on", "")
-		} else {
+		} else if !system {
 			d.add("warn", "Claude Code: the claimtag plugin is not switched on in your settings (a plugin loaded with --plugin-dir cannot be seen from here)",
 				"Run 'claimtag agents install claude-code' for the steps.")
 		}
@@ -344,10 +346,18 @@ func (d *doctor) agents() {
 		} else {
 			d.add("ok", "Claude Code: deny rules cover every protected path", "")
 		}
+		if !system && settings[hook.NoShellReply] != false {
+			d.add("warn", "Claude Code: the output of a command that you type with ! goes to the model at once, and no hook is told of it",
+				"Run 'claimtag agents install claude-code' and answer yes: such output then waits for your next prompt, and claimtag looks at it first.")
+		}
+		if env, _ := settings["env"].(map[string]any); !system && env[hook.NoFileMentions] != "1" {
+			d.add("info", "Claude Code: the content of a file named with @ goes into the conversation past every hook, so a prompt that names a file with a secret in it is stopped",
+				"Run 'claimtag agents install claude-code' and answer yes: Claude Code then reads such a file with its own tool, and the secret is masked.")
+		}
 		if d.onPath("claude") {
 			v := d.run("claude", "--version")
 			if parsed, older := olderThan(v, minClaudeCode); parsed && older {
-				d.add("warn", "Claude Code "+versionRE.FindString(v)+" is older than 2.1.295: when a hook fails it carries on with the action",
+				d.add("warn", "Claude Code "+versionRE.FindString(v)+" is older than 2.1.332: it asks no hook about the commands inside a skill, and before 2.1.295 it carries on with an action when a hook fails",
 					"Update Claude Code.")
 			} else if parsed {
 				d.add("ok", "Claude Code "+versionRE.FindString(v)+" stops the action when a hook fails", "")
@@ -364,9 +374,9 @@ func (d *doctor) agents() {
 			on = on || d.fileHas(filepath.Join(d.home, ".codex", f), "claimtag hook")
 		}
 		on = on || d.fileHas(filepath.Join(d.project, ".codex", "hooks.json"), "claimtag hook")
-		if on {
+		if system := d.systemHooks("codex", "Codex"); on {
 			d.add("ok", "Codex: the claimtag hooks are set up", "")
-		} else {
+		} else if !system {
 			d.add("info", "Codex: no claimtag hook found in ~/.codex (an installed plugin cannot be seen from here)", "Run 'claimtag agents install codex' for the steps.")
 		}
 		d.add("info", "Codex carries on when a hook fails or runs out of time; it has no setting for that", "")
@@ -402,6 +412,41 @@ func (d *doctor) agents() {
 	if found == 0 {
 		d.add("info", "no AI tool was found on PATH, in your home folder or in this project", "'claimtag agents' lists the tools that can be set up.")
 	}
+}
+
+// systemHooks says whether the hooks for every user of the machine are there,
+// and whether they start a program that is.
+func (d *doctor) systemHooks(name, title string) bool {
+	file := systemSetups[name].file()
+	if !d.fileHas(file, "hook") || !d.fileHas(file, "claimtag") {
+		return false
+	}
+	doc := d.readJSON(file)
+	program := ""
+	hooks, _ := doc["hooks"].(map[string]any)
+	for _, list := range hooks {
+		groups, _ := list.([]any)
+		for _, g := range groups {
+			group, _ := g.(map[string]any)
+			entries, _ := group["hooks"].([]any)
+			for _, e := range entries {
+				entry, _ := e.(map[string]any)
+				if command, _ := entry["command"].(string); strings.Contains(command, "claimtag") {
+					program = strings.Trim(strings.TrimSuffix(command, " hook --agent codex"), `"'`)
+				}
+			}
+		}
+	}
+	if program == "" {
+		return false
+	}
+	if _, err := os.Stat(program); err != nil {
+		d.add("fail", title+": "+file+" starts "+program+", which is not there. Claude Code stops every prompt and tool call then, and Codex runs with no guard",
+			"Install claimtag again, or delete the file.")
+		return true
+	}
+	d.add("ok", title+": hooks for every user of this machine are set up ("+file+")", "")
+	return true
 }
 
 func (d *doctor) projectChecks() {

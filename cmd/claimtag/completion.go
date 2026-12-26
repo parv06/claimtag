@@ -17,7 +17,7 @@ func init() {
 // options that the program really has, so it cannot fall behind them.
 var completions = map[string]struct{ subs, flags string }{
 	"add":        {"", "--shape"},
-	"agents":     {"install", "--settings --project --yes"},
+	"agents":     {"install", "--settings --project --system --yes"},
 	"bind":       {"", "--alias --host --scheme --path --header --header-scheme --allow-private --database --user --tls --methods --passphrase-fd --clear --help"},
 	"browser":    {"install", "--extension-id --browser --dir --yes"},
 	"clipboard":  {"watch copy install uninstall status", "--primary --seconds --yes --passphrase-fd"},

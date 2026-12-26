@@ -272,7 +272,8 @@ Also not stopped:
 
 - **Secrets the vault was never told about.** Only key formats of well-known providers are recognised, and those only as a warning.
 - **Shell commands an AI tool runs.** The hook reads the command's text. A path built at run time gets past it. On Linux the file-open guard closes this for the key files it is told about, when you have turned it on; a job the tool hands to `cron`, `systemd-run` or a container still gets through.
-- **Failed commands, and tools that do not let a hook change output.** Their output reaches the model unmasked. See the table in `docs/INTEGRATIONS.md`.
+- **Tools that do not let a hook change output** (Grok Build, Windsurf, Kiro). A file with a secret in it is not opened there, but a secret that a command prints in another way reaches the model.
+- **Routes that no hook is told of:** `/btw` in Claude Code, and what an editor adds to a prompt by itself. [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md) has the list for each tool.
 - **Images, PDFs and archives** in the browser, sites the extension has no permission for, and desktop apps.
 - **A program running as you**, wherever the vault runs as you too: the development setup on Linux, and every setup on macOS and Windows. It can stop the vault or replace its programs. The Linux `.deb` narrows this with a separate system user. That vault in turn sees less of your programs: it knows them by name and not by file, and cannot tell which of them holds a local port ([docs/INSTALL.md](docs/INSTALL.md), "What the service may do").
 - **A secret that already leaked.** If a key was in git history or an old chat before you installed this, change it at its provider.

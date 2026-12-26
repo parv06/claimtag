@@ -2,21 +2,23 @@
 
 One program answers every tool's hooks: `claimtag hook --agent NAME`. It reads one event as JSON on standard input, decides with the same rules for every tool (`internal/hook/hook.go`), and answers in that tool's own format (`internal/hook/adapters*.go`).
 
-Official pages were read on 25 December 2026. Where a page disagreed with the original design, the page won, and the difference is listed under each tool.
+Official pages were read between 25 and 27 December 2026. Where a page disagreed with the original design, the page won, and the difference is listed under each tool.
 
 ## The seven tools at a glance
 
 | Tool | Stop a prompt | Refuse a tool call | Mask tool output | When the hook cannot run | Set up with |
 | --- | --- | --- | --- | --- | --- |
-| Claude Code | Yes | Yes | Yes, for every tool | The action is stopped (needs 2.1.295 or newer; before that it carried on) | The plugin in `plugins/claude-code`, then `claimtag agents install claude-code` |
-| Codex | Yes | Yes | By replacing the result with a message that holds the masked text | Carries on | The plugin in `plugins/codex` |
+| Claude Code | Yes | Yes | Yes, for every tool. After a command that failed only with the hooks for the whole machine; with the plugin alone the turn ends before such output is sent | The action is stopped | The plugin in `plugins/claude-code`, then `claimtag agents install claude-code`. For every user of the machine: `claimtag agents install claude-code --system` |
+| Codex | Yes | Yes | By replacing the result with a message that holds the masked text | Carries on | The plugin in `plugins/codex`, or for every user of the machine `claimtag agents install codex --system` |
 | GitHub Copilot | No | Yes | Yes | The call is refused, except when the hook runs out of time | `claimtag agents install copilot` |
 | Grok Build | Yes | Yes | MCP tools only; a warning otherwise | Carries on | `claimtag agents install grok-build` |
-| Gemini CLI | Yes | Yes | By replacing the result with a message | Carries on | `claimtag agents install gemini-cli` |
+| Gemini CLI | Yes, and every request to the model | Yes | By replacing the result with a message | Carries on | `claimtag agents install gemini-cli` |
 | Windsurf | Yes | Yes | No; a warning | Carries on | `claimtag agents install windsurf` |
 | Kiro | Yes | Yes | No; a warning | The call is refused | `claimtag agents install kiro` |
 
-The only version this document can name is the one for Claude Code's `onFailure` setting. For the other six, the tool's own page gave no version for its hooks when it was read (25 and 26 December 2026), so use a current release. None of the seven was run against the hooks during the build: the adapters are tested against events written after each official page. The sections below give the details and the limits for each tool.
+The plugin for Claude Code needs version 2.1.332 or newer. For the other six, the tool's own page gave no version for its hooks when it was read, so use a current release.
+
+Three of the seven were run for real, with a stand-in for the model: Claude Code 2.1.358, Codex 0.164.0 and Gemini CLI 0.65.0. See "Tried with the real programs". The adapters for the other four are tested against events written after each official page. The sections below give the details and the limits for each tool.
 
 ## What the hook does
 
@@ -26,6 +28,9 @@ The only version this document can name is the one for Claude Code's `onFailure`
 | Prompt submitted | If the prompt holds a known original, the prompt is stopped and the answer names the mask to use |
 | Prompt submitted | If the prompt holds what looks like a secret and is not in the vault, the prompt is stopped. The answer names the line and the kind and never the value. `claimtag:allow` on that line lets it pass |
 | Prompt submitted | If the prompt names a protected path with `@` (`@~/.ssh/id_ed25519`), the prompt is stopped: several tools put such a file into the conversation with no tool call for a hook to see |
+| Prompt submitted | Reads the files that go with the prompt although nobody calls a tool for them, and stops the prompt when one holds a secret. The same look goes to output that stands in the session unmasked. See "What reaches the model without a tool call" |
+| Before the session is summed up (`/compact`) | The same look at the session, in Claude Code and Codex: the whole conversation is sent for the summary |
+| Before each request to the model | Gemini CLI alone shows a hook the texts it is about to send. A request that holds a secret is stopped |
 | Before a tool call | Refuses a file tool or shell command that names a protected path: `~/.aws`, `~/.ssh`, `~/.config/gcloud`, paths added with `claimtag protect`, and claimtag's own folders (the vault, the log, the list of protected paths, the socket) |
 | Before a tool call | Refuses a search that starts above a protected path, and a pattern that can name something inside one. See "How a tool call is checked against the protected list" |
 | Before a tool call | Refuses a call whose input holds a known original (a file about to be written, a command about to run, a message about to be sent) |
@@ -61,11 +66,71 @@ What this reading cannot see, and no reading of a command's text can:
 
 - A path that only exists when the command runs: built by a program (`python3 -c "..."`), read from a file, or taken from a variable that was set earlier in the session.
 - A program that goes through a tree and is not in the list above.
-- A file that reaches the model without a tool call. See "Limits that hold for every tool".
+- A file that reaches the model without a tool call. That is what the next section is about.
 
 On Linux the file-open guard (`claimtag-guard`) is the check that does not depend on reading text: it sees the file being opened, whoever asks. The hook is the layer in front of it.
 
 Limits of the work the hook does for one call: at most 16,384 words of a command are looked up on disk (the rest is still read and compared with the protected list as text), a word longer than 4,096 bytes is not read as a path, 128 folders may be listed to follow wildcards through links, and 512 texts of an unknown tool's input are read as paths.
+
+## What reaches the model without a tool call
+
+A tool call is the ordinary way for a file to reach the model, and there is a hook on each side of it. There are other ways, and this is what each tool does by itself. The files are read and judged like the output of a tool: what the vault knows, what looks like a secret, and `claimtag:allow` on a line to say that it is none. When one holds a secret, the prompt is stopped, nothing is sent, and the answer names the file, the line and the kind.
+
+| What goes along | In which tools | What claimtag does |
+| --- | --- | --- |
+| A file named with `@` in a prompt | Claude Code, Gemini CLI, Grok Build, Kiro's command line. Codex puts in the path alone | Stops the prompt. Better: `claimtag agents install claude-code` sets `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1`. Claude Code then hands over the path, the model reads the file with a tool, and gets it masked |
+| Instruction files: `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, rules and steering files, in the project, in the folders above it and in your home folder, with the files that they name with `@` | All but GitHub Copilot, which lets no hook stop a prompt | Stops the prompt. For the `CLAUDE.md` or `GEMINI.md` of a folder further down, which is loaded when a tool opens a file there, the call is refused |
+| The text behind `/name` | Claude Code, Codex (its old prompts) | Stops the prompt |
+| The text of a skill | Claude Code (`/name`, the `Skill` tool), Codex (`$name`) | Stops the prompt, or refuses the call |
+| What a command in the text of a skill prints (`` !`cat config.yaml` ``) | Claude Code | Refuses the command when a file that it prints holds a secret. No hook can change what such a command prints |
+| What a command prints that you type with `!` | Claude Code, Codex, Gemini CLI | No hook is told of it. The output stays in the session until your next prompt, and that prompt is stopped. In Claude Code this holds with the setting `respondToBashCommands: false`, which `claimtag agents install claude-code` writes. Without it the output is sent at once |
+| What a call that failed prints | Claude Code | With the hooks for the whole machine it is masked. With the plugin alone the turn is ended before the output is sent, and a later prompt in that session is stopped too |
+| A file that is read with a tool whose output no hook can change | Grok Build, Windsurf, Kiro | Refuses the call when the file holds a secret, for the tool's own file reader and for a shell command that names the file (`cat`, `grep`, `sed` and their like) |
+
+What stays open here:
+
+- **`/btw` in Claude Code.** A side question is sent with the whole conversation. No hook is told of it and no setting turns it off. A secret typed there goes out, and so does the output of a `!` command that is waiting.
+- **`/compress` in Gemini CLI.** Its hook can look on and not stop it.
+- **What an editor adds by itself**, such as the selected text or an open file. No hook of any of these tools is shown it before it is sent.
+- **The files with the session belong to the tool.** Neither Claude Code nor Codex promises that their form stays as it is. If it changes, the look at the session finds nothing. `packaging/test-agents.sh` shows it.
+- **At most 400 instruction files, 100 files named in one prompt, and 8 MiB in all** are searched for secrets the vault does not know. A prompt that names more is stopped.
+
+## Hooks for every user of a machine
+
+    claimtag agents install claude-code --system
+    claimtag agents install codex --system
+
+The command shows the file it would write. That place belongs to root (to the administrator on Windows), so without those rights it prints the line with `sudo` for you to run, and the line that takes it back. It never asks for a password.
+
+| Tool | File |
+| --- | --- |
+| Claude Code | `managed-settings.d/50-claimtag.json` in `/etc/claude-code` (Linux, WSL), `/Library/Application Support/ClaudeCode` (macOS) or `C:\Program Files\ClaudeCode` |
+| Codex | `/etc/codex/hooks.json`, or `%ProgramData%\OpenAI\Codex\hooks.json`. Hooks that are in it already are kept |
+
+What it adds over the plugin:
+
+- A user, or a program that runs as the user, cannot switch the hooks off in the settings of the tool.
+- Claude Code runs these hooks after some calls that failed, too, and takes a changed output from them. A plugin's hooks are only told.
+- Codex runs them without asking each user to look at them first.
+
+What to know:
+
+- The file names the program with its full path. It has to be one that every user may run and no user may change, so a program inside a home folder is refused.
+- **If that program is missing, Claude Code stops every prompt and every call**, for every user. Take the file away before you remove claimtag. Removing the `.deb` does it for you. Codex carries on without the hook.
+- Where an organisation sends its settings from a server, Claude Code ignores this file. `/status` in Claude Code shows which settings are in force.
+- With the plugin as well, each hook runs twice. That does no harm, and the plugin brings the MCP server.
+
+## Tried with the real programs
+
+    sh packaging/test-agents.sh claude
+    sh packaging/test-agents.sh codex
+    sh packaging/test-agents.sh gemini
+
+Each command puts the program that is installed on your machine into a container without a network, for reading only. A stand-in for the model's provider runs inside and keeps every request. The tool gets a home folder of its own, a made-up key and made-up secrets: no account is used and nothing is sent to anybody. Each scenario is played without claimtag first, which shows that the secret does leave then.
+
+Seen on 27 December 2026 with Claude Code 2.1.358, Codex 0.164.0 and Gemini CLI 0.65.0: no request held a secret, in clear or in base64, in any of these: output of commands, of file tools, of an MCP server, of a subagent, of a command in the background or still running, of a command that failed; a secret in the prompt; a file named with `@`; instruction files; slash commands and skills; a command typed with `!`; `/compact`. The two known gaps, `/btw` and the typed command with the plugin alone, are scenarios too and are shown as gaps.
+
+Not tried: the tools' desktop apps and editor extensions, Windows and macOS, and any version but these.
 
 ## Limits that hold for every tool
 
@@ -79,11 +144,11 @@ Limits of the work the hook does for one call: at most 16,384 words of a command
 
 ## When the hook itself fails
 
-A guard that disappears without a word is worse than none, so this is what each tool does when the `claimtag` command is missing, crashes or runs out of time. Read on each tool's own page on 26 December 2026; none of it was tried against a live tool.
+A guard that disappears without a word is worse than none, so this is what each tool does when the `claimtag` command is missing, crashes or runs out of time. Read on each tool's own page on 26 December 2026; it was not tried by making a hook fail.
 
 | Tool | Before a tool call | What claimtag sets | Time limit claimtag sets |
 | --- | --- | --- | --- |
-| Claude Code | Carries on, unless the hook says otherwise | `"onFailure": "block"` on the prompt, tool-call and output hooks: a failed hook stops the action. Needs Claude Code 2.1.295 or newer | 10 s; 20 s for output |
+| Claude Code | Carries on, unless the hook says otherwise | `"onFailure": "block"` on every hook that can stop something: a failed hook stops the action | 10 s; 20 s for output |
 | Codex | Carries on. No setting changes that | Nothing to set | 10 s; 20 s for output |
 | GitHub Copilot | Refuses the tool call when the hook cannot start or fails. Carries on when it runs out of time | Nothing to set | 10 s; 20 s for output |
 | Grok Build | Carries on. A per-hook `failClosed` setting exists | Not set: the hook prints nothing when it has no objection, and whether Grok Build counts no output as a failure was not tried | 10 s; 20 s for output |
@@ -104,7 +169,7 @@ Load it:
     claude --plugin-dir /path/to/claimtag/plugins/claude-code          # one session
     claude plugin marketplace add /path/to/claimtag                    # or install
     claude plugin install claimtag@claimtag
-    claimtag agents install claude-code                                # proposes the permission rules below
+    claimtag agents install claude-code                                # proposes the settings below
 
 Check: `claude plugin validate plugins/claude-code` passes (one warning: no icon, which matters only for the public directory).
 
@@ -114,17 +179,24 @@ Check: `claude plugin validate plugins/claude-code` passes (one warning: no icon
 | `UserPromptSubmit` | `decision: "block"` with `reason`, and `suppressOriginalPrompt: true` so the prompt is not shown again |
 | `PreToolUse` (all tools) | `hookSpecificOutput.permissionDecision: "deny"` with a reason |
 | `PostToolUse` (all tools) | `hookSpecificOutput.updatedToolOutput`: the tool's own result with only the text inside it changed |
+| `PreSkillShellCommand` | As `PreToolUse`: a command in the text of a skill is refused when it would print a secret |
+| `PostToolBatch` | `decision: "block"` with `reason` when the output of a call that failed holds a secret. The turn ends there and the output is not sent |
+| `PreCompact` | `decision: "block"` with `reason` when the session holds a secret that was not masked |
+
+`PreSkillShellCommand` came with version 2.1.332. That is why the plugin needs it.
+
+What `claimtag agents install claude-code` proposes for `~/.claude/settings.json`: `Read(...)` and `Edit(...)` rules that deny every protected path, `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1`, and `respondToBashCommands: false`. Claude Code then no longer answers by itself to the output of a command that you type with `!`; it reads it with your next prompt. A value that you have set yourself is left alone.
 
 Differences from the original design, and limits:
 
-- **Output can be replaced for every tool**, built-in and MCP, through `updatedToolOutput`. The design expected this for some tools only. The replacement must keep the tool's own structure, so the hook copies the structure and changes only strings. If Claude Code rejects a structure, it shows the model the original output: this fails open, and was not tested against a live session.
-- **A failed tool call cannot be masked.** A command that exits with an error fires `PostToolUseFailure`, which can only add context. Its output reaches the model unmasked.
+- **Output can be replaced for every tool**, built-in and MCP, through `updatedToolOutput`. The design expected this for some tools only. The replacement must keep the tool's own structure, so the hook copies the structure and changes only strings. If Claude Code rejects a structure, it shows the model the original output, so this fails open. The structures of `Bash`, `Read`, a subagent and an MCP tool were tried.
+- **What a plugin cannot do after a call that failed.** Such a call fires `PostToolUseFailure`, which can only add context. The plugin ends the turn with `PostToolBatch` before the output is sent, and stops later prompts while it stands in the session. The hooks for the whole machine mask it.
 - **A prompt cannot be rewritten**, only stopped.
-- **A file named with `@` in a prompt fires no tool hook.** The prompt hook stops a prompt that names a protected path that way. A file can also arrive as editor context or as a pasted path, which no hook sees: a `Read` deny rule covers those, which is why `claimtag agents install claude-code` proposes rules. `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` (Claude Code 2.1.299 or newer) switches `@` files off altogether.
+- **A file named with `@` in a prompt fires no tool hook.** The prompt hook stops a prompt that names a protected path that way, and one that names a file with a secret in it. A file can also arrive as editor context or as a pasted path, which no hook sees: a `Read` deny rule covers those for the protected paths.
 - **On Linux, macOS and WSL Claude Code has no `Grep` and `Glob` tools by default.** It searches with `grep` and `find` through `Bash` (tools reference, read 26 December 2026). The two tools come back with `--tools` or `--allowedTools`, in subagents that list them, and when `Bash` is taken away. So on those systems the search check rests on the reading of shell commands, and on Windows on the tools' own arguments: `Glob` takes `pattern` and `path`, `Grep` takes `pattern`, `path`, `glob`, `type` and `output_mode`. A `Grep` is judged by the folder it starts in, whatever its `glob` says about names.
-- **A plugin cannot carry permission rules.** `agents install` shows `Read(...)` and `Edit(...)` deny rules for every protected path and writes them to a settings file only after a yes. Default file: `~/.claude/settings.json`.
-- **Hooks fail closed.** The prompt, tool-call and output hooks carry `"onFailure": "block"`: when the `claimtag` command is missing, crashes or runs out of time (10 seconds; 20 for output), Claude Code stops the prompt or the tool call and says why. Earlier versions of this plugin failed open. Needs Claude Code 2.1.295 or newer; what an older version does with the field was not tried. The session-start hook only adds a note and cannot stop anything.
-- **Not verified:** the plugin was validated but not loaded into a live Claude Code session during the build.
+- **A plugin cannot carry permission rules or settings.** That is why there is a second step, `agents install`.
+- **Hooks fail closed.** Every hook but the one at the start of a session carries `"onFailure": "block"`: when the `claimtag` command is missing, crashes or runs out of time (10 seconds; 20 for output), Claude Code stops the prompt or the tool call and says why. What a version older than 2.1.332 does with this plugin was not tried.
+- **The session on disk is not masked.** Claude Code keeps each session as plain text under `~/.claude/projects`, with the output as the tool saw it before the hook in some places. The hooks are about what is sent.
 
 ## Codex
 
@@ -135,8 +207,9 @@ Files: `plugins/codex/` (`.codex-plugin/plugin.json`, `hooks/hooks.json`, `.mcp.
 Load it:
 
     codex plugin marketplace add /path/to/claimtag
+    codex plugin add claimtag@claimtag
 
-then install "claimtag" in the Codex app and approve its hooks with `/hooks`.
+then start Codex and approve the hooks with `/hooks`. Or set them up for every user of the machine, where no approval is asked for: `claimtag agents install codex --system`.
 
 | Event | What the hook answers |
 | --- | --- |
@@ -144,21 +217,24 @@ then install "claimtag" in the Codex app and approve its hooks with `/hooks`.
 | `UserPromptSubmit` | `decision: "block"` with `reason` |
 | `PreToolUse` | `hookSpecificOutput.permissionDecision: "deny"` with a reason |
 | `PostToolUse` | `decision: "block"` with a `reason` that carries the masked output |
+| `PreCompact` | `continue: false` with `stopReason` when the session holds a secret that was not masked |
 
 Differences from the original design, and limits:
 
 - **Codex cannot rewrite tool output.** A hook can only replace the whole result with a message. The hook does that when the output holds an original, and puts the masked output into the message, so the model keeps the content.
 - **Codex has no file-read tool.** Files are read and searched with shell commands, so the protected list is enforced only by the reading of commands described in "How a tool call is checked against the protected list". Patches (`apply_patch`) are checked by the files they name.
-- **Some tools fire no hook**: hosted tools such as web search, and further input to a running command.
+- **The output of a command that failed is masked**, and so is what a running command prints later, when Codex asks for more of it. Both were seen with version 0.164.0.
+- **Some tools fire no hook**: hosted tools such as web search.
+- **A session may be spread over several files.** Going back with Esc starts a new file that refers to the old one. The look at the session follows that.
 - **Codex runs no plugin hook until the user has approved it**, and asks again when the hook file changes.
 - **A plugin with hooks is not accepted in the public Codex directory.** It stays a local install.
-- **Not verified:** no validation command exists for Codex plugins. The wrapper key of `hooks/hooks.json`, the use of `.mcp.json` for a local command, and the manifest's `interface` block follow the page's description and were not loaded into Codex.
+- **Not verified:** the manifest's `interface` block, which only the app shows, and the plugin's MCP server.
 
 ## The five further tools
 
 These are set up per project with `claimtag agents install NAME --project DIR`. The command prints the file it would write, and writes it only after a yes (or with `--yes`). Where the file is shared with the user's own hooks, only claimtag's entries are added.
 
-None of the five was run against the tool itself during the build. The adapters are tested against events written after each official page.
+Gemini CLI was run with these hooks; the other four were not. Their adapters are tested against events written after each official page.
 
 | Tool | Name | File written | Stop a prompt | Refuse a tool call | Mask tool output |
 | --- | --- | --- | --- | --- | --- |
@@ -186,8 +262,8 @@ Source: [hooks reference](https://docs.github.com/en/copilot/reference/hooks-ref
 
 Source: [hooks](https://docs.grok.com/build/agents-window/hooks). This is the Agents Window format; the Terminal UI reads other files (`.grok/hooks/`) and is not covered.
 
-- Events used: `sessionStart`, `beforeSubmitPrompt`, `beforeShellExecution`, `beforeReadFile`, `beforeMCPExecution`, `preToolUse` (for `Write`), `postToolUse`.
-- `beforeReadFile` carries the file's content, so a file that still holds an original is refused before the model sees it. This is the only tool where that is possible.
+- Events used: `sessionStart`, `beforeSubmitPrompt`, `beforeShellExecution`, `beforeReadFile`, `beforeTabFileRead`, `beforeMCPExecution`, `preToolUse` (for `Write`), `postToolUse`.
+- `beforeReadFile` carries the file's content, so a file with a secret in it is refused before the model sees it. `beforeTabFileRead` is the same for the files that inline completion reads. `beforeSubmitPrompt` lists the files and rules that go with a prompt.
 - Refusal: `{"permission": "deny", "user_message": ..., "agent_message": ...}`; a prompt: `{"continue": false, "user_message": ...}`.
 - **Only MCP output can be replaced** (`updated_mcp_tool_output`). Shell output cannot.
 - Hooks fail open, and project hooks run without a trust step.
@@ -197,9 +273,10 @@ Source: [hooks](https://docs.grok.com/build/agents-window/hooks). This is the Ag
 Sources: [hooks](https://geminicli.com/docs/hooks/), [reference](https://geminicli.com/docs/hooks/reference/).
 
 - **The pages carry a notice that Gemini CLI was replaced by Antigravity CLI in June 2026.** The adapter follows the Gemini CLI format and was not tried with the newer tool.
-- Events used: `SessionStart`, `BeforeAgent` (the prompt), `BeforeTool`, `AfterTool`.
+- Events used: `SessionStart`, `BeforeAgent` (the prompt), `BeforeTool`, `AfterTool`, `BeforeModel` (each request).
+- `BeforeModel` is shown the texts of the conversation, without the tool calls and what they returned. A request that a hook writes back would lose those, so claimtag stops a request with a secret in it and does not change it. What the model wrote itself is compared with the vault alone: an example key that it made up must not block the session.
 - Refusal: `{"decision": "deny", "reason": ...}`. For `AfterTool` the same answer replaces the result with the reason, so the reason carries the masked output.
-- Not verified: the names of a tool's arguments.
+- The hooks of a project run in a folder that you have trusted.
 
 ### Windsurf
 
