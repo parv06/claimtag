@@ -4,6 +4,20 @@ One program answers every tool's hooks: `claimtag hook --agent NAME`. It reads o
 
 Official pages were read on 25 December 2026. Where a page disagreed with the original design, the page won, and the difference is listed under each tool.
 
+## The seven tools at a glance
+
+| Tool | Stop a prompt | Refuse a tool call | Mask tool output | When the hook cannot run | Set up with |
+| --- | --- | --- | --- | --- | --- |
+| Claude Code | Yes | Yes | Yes, for every tool | The action is stopped (needs 2.1.295 or newer; before that it carried on) | The plugin in `plugins/claude-code`, then `claimtag agents install claude-code` |
+| Codex | Yes | Yes | By replacing the result with a message that holds the masked text | Carries on | The plugin in `plugins/codex` |
+| GitHub Copilot | No | Yes | Yes | The call is refused, except when the hook runs out of time | `claimtag agents install copilot` |
+| Grok Build | Yes | Yes | MCP tools only; a warning otherwise | Carries on | `claimtag agents install grok-build` |
+| Gemini CLI | Yes | Yes | By replacing the result with a message | Carries on | `claimtag agents install gemini-cli` |
+| Windsurf | Yes | Yes | No; a warning | Carries on | `claimtag agents install windsurf` |
+| Kiro | Yes | Yes | No; a warning | The call is refused | `claimtag agents install kiro` |
+
+The only version this document can name is the one for Claude Code's `onFailure` setting. For the other six, the tool's own page gave no version for its hooks when it was read (25 and 26 December 2026), so use a current release. None of the seven was run against the hooks during the build: the adapters are tested against events written after each official page. The sections below give the details and the limits for each tool.
+
 ## What the hook does
 
 | Moment | Action |

@@ -49,6 +49,8 @@ Telling the tool "do not read `.env`" helps a little. It does not help when the 
 
 claimtag takes the other road: **the key is not there to be read.**
 
+What this protects is **the credential, not the access**. A tool that can run your app can still make your app's calls at the one destination you approved, and the log shows each of them. It cannot read the key, keep it, or take it anywhere else.
+
 ## How it works
 
     .env file            STRIPE_KEY=ctag_k3v9…            (a mask)
@@ -284,6 +286,18 @@ All of the above was run on Linux. Not checked yet: an outside review; macOS and
 
 **How is this different from other tools?** Several good tools work on the same problem, and some are stronger in places. [docs/COMPARISON.md](docs/COMPARISON.md) names them and says where.
 
+**"If the AI tool can run shell commands, it can get my secrets anyway."**
+It can read whatever a shell command can reach, so the answer depends on where the secret is. With claimtag an original is in none of the places a command reads without your passphrase: not in a project file, not in an environment variable, not in a command line, not in the log. It is in the vault file, encrypted, and in the memory of the vault service, which on Linux is closed to your other programs ([docs/PLATFORMS.md](docs/PLATFORMS.md) says where that is weaker). `claimtag reveal` asks for the passphrase, which the tool does not have. What a shell command can still reach is a secret the vault was never told about, and a key file that cannot hold a mask, such as `~/.aws/credentials`. The hook refuses a command that names such a file. A command that builds the path while it runs gets past the hook; the optional file-open guard on Linux is there for that case.
+
+**"The tool can still do everything it could do with the real key."**
+At the destination you bound, yes, and that is the limit of this design: claimtag protects the credential, not the access. A tool that can run your app, or `curl`, can send requests through the broker to the one host, the path prefix and the methods the binding allows, for as long as the vault is unlocked, and every one of them is in the log. What it cannot do is take the key along: send it to another host, write it into a commit, a file or a chat, or use it later from somewhere else. A session that went wrong leaves you a log to read, and no key to hunt for in every place it may have been copied to. To limit what the key itself may do, give it fewer rights at its provider, and bind the narrowest path your app needs. A path on which the provider hands out new keys would give the tool a key that claimtag has never seen.
+
+**My secrets are in 1Password, Doppler, Infisical, SOPS or pass already.**
+Keep them there. Each of these can hand a value to `claimtag add` or `claimtag import -` through a pipe, so that it is never in a file or a variable on the way. The lines are in [docs/RECIPES.md](docs/RECIPES.md).
+
+**How much of other people's code is in it?**
+The three programs are built from the Go standard library and three modules that the Go project itself maintains: `golang.org/x/crypto`, `golang.org/x/sys` and `golang.org/x/term`. No other code is compiled in. The browser extension, the VS Code plugin and the npm package list no dependency that is installed with them; their build tools are development dependencies with pinned versions. The JetBrains plugin uses what the IDE provides.
+
 **Does claimtag send my secrets or any data anywhere?**
 No. There is no telemetry and no account. The only network call the vault makes is the one your app asked for, to the host you bound the secret to.
 
@@ -307,7 +321,7 @@ Yes. It is random and opens nothing without your vault.
 
 ## Documents
 
-[SPEC](docs/SPEC.md) · [THREAT-MODEL](docs/THREAT-MODEL.md) · [COMPARISON](docs/COMPARISON.md) · [PLATFORMS](docs/PLATFORMS.md) · [INSTALL](docs/INSTALL.md) · [CRYPTO](docs/CRYPTO.md) · [PROTOCOL](docs/PROTOCOL.md) · [BROKER](docs/BROKER.md) · [CLIPBOARD](docs/CLIPBOARD.md) · [GUARD](docs/GUARD.md) · [INTEGRATIONS](docs/INTEGRATIONS.md) · [PERFORMANCE](docs/PERFORMANCE.md) · [RELEASE](docs/RELEASE.md)
+[SPEC](docs/SPEC.md) · [THREAT-MODEL](docs/THREAT-MODEL.md) · [COMPARISON](docs/COMPARISON.md) · [PLATFORMS](docs/PLATFORMS.md) · [INSTALL](docs/INSTALL.md) · [CRYPTO](docs/CRYPTO.md) · [PROTOCOL](docs/PROTOCOL.md) · [BROKER](docs/BROKER.md) · [CLIPBOARD](docs/CLIPBOARD.md) · [GUARD](docs/GUARD.md) · [INTEGRATIONS](docs/INTEGRATIONS.md) · [RECIPES](docs/RECIPES.md) · [PERFORMANCE](docs/PERFORMANCE.md) · [RELEASE](docs/RELEASE.md)
 
 ## Contributing
 
