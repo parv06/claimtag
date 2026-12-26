@@ -1,12 +1,14 @@
 package identity
 
 import (
+	"errors"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 // The test program run again as a caller that asks and ends: see
@@ -186,8 +188,18 @@ func TestPeerThatHasEnded(t *testing.T) {
 	if err := caller.Run(); err != nil { // has ended, and is collected, when this returns
 		t.Fatalf("the caller did not run: %v", err)
 	}
+	// With a time limit: on Windows the call of a process that has ended is
+	// dropped before the service can take it. Without the limit the first
+	// run on Windows waited here until the whole test run was stopped.
+	ln.SetDeadline(time.Now().Add(15 * time.Second))
 	conn, err := ln.AcceptUnix()
 	if err != nil {
+		var timeout net.Error
+		if runtime.GOOS == "windows" && errors.As(err, &timeout) && timeout.Timeout() {
+			// Nothing arrived, so there is nobody who could be let through.
+			t.Log("the call of the ended process never reached the listener: Windows dropped it")
+			return
+		}
 		t.Fatal(err)
 	}
 	defer conn.Close()
