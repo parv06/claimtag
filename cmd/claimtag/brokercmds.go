@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 
 	"claimtag/internal/ipc"
@@ -174,5 +175,32 @@ func cmdRun(args []string) error {
 	if err != nil {
 		return err
 	}
-	return execCommand(path, args, append(os.Environ(), extra...))
+	return execCommand(path, args, runEnv(os.Environ(), extra, runtime.GOOS == "windows"))
+}
+
+// runEnv is the environment 'run' starts a command with: the one it was
+// given, without the variables that 'run' sets itself, and then those. Left
+// in, an older CLAIMTAG_BROKER would come first, and the first is the one a
+// program reads: the command would talk to an address that somebody else put
+// there, or to a broker that is gone. CLAIMTAG_URL_ variables of bindings
+// that no longer exist go as well.
+func runEnv(given, extra []string, foldCase bool) []string {
+	name := func(entry string) string {
+		n, _, _ := strings.Cut(entry, "=")
+		if foldCase {
+			n = strings.ToUpper(n)
+		}
+		return n
+	}
+	sets := map[string]bool{"CLAIMTAG_BROKER": true, "CLAIMTAG_PGHOST": true, "CLAIMTAG_PGPORT": true}
+	for _, e := range extra {
+		sets[name(e)] = true
+	}
+	out := make([]string, 0, len(given)+len(extra))
+	for _, e := range given {
+		if n := name(e); !sets[n] && !strings.HasPrefix(n, "CLAIMTAG_URL_") {
+			out = append(out, e)
+		}
+	}
+	return append(out, extra...)
 }
