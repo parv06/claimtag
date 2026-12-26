@@ -3,6 +3,8 @@ package rules
 import (
 	"regexp/syntax"
 	"sort"
+	"strings"
+	"unicode/utf8"
 )
 
 // needed returns a small set of texts such that every match of pattern holds
@@ -24,6 +26,117 @@ func needed(pattern string) []string {
 	}
 	sort.Strings(best)
 	return best
+}
+
+// keyByte are the characters that keys and the addresses around them are
+// written with.
+var keyByte = func() (t [256]bool) {
+	for b := range t {
+		t[b] = wordByte(byte(b)) || strings.IndexByte("-.=+/:~", byte(b)) >= 0
+	}
+	return t
+}()
+
+// shortFormat is how long a format may be that has other characters in it as
+// well, such as the spaces of "-----BEGIN PRIVATE KEY".
+const shortFormat = 64
+
+// beginnings returns the few texts of which every match of pattern begins
+// with one, and whether a match also has to begin where a word begins. It
+// returns nil when there is no such small set, or when looking at those
+// places alone could miss a match: then the whole text has to be searched.
+func beginnings(pattern string) (starts []string, edge bool) {
+	re, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil {
+		return nil, false
+	}
+	if longest, plain := extent(re); !plain && (longest < 0 || longest > shortFormat) {
+		return nil, false
+	}
+	first := re
+	for first.Op == syntax.OpConcat || first.Op == syntax.OpCapture {
+		first = first.Sub[0]
+	}
+	edge = first.Op == syntax.OpWordBoundary
+	_, starts, _ = walk(re)
+	if len(starts) == 0 || shortest(starts) < minNeed {
+		return nil, false
+	}
+	for _, a := range starts {
+		if edge && !wordByte(a[0]) {
+			return nil, false
+		}
+		for _, b := range starts {
+			// A start inside another one would be met before it.
+			if strings.LastIndex(a, b) > 0 {
+				return nil, false
+			}
+		}
+	}
+	sort.Strings(starts)
+	return starts, edge
+}
+
+// extent returns the length of the longest text re can match, or -1 when
+// there is no such length, and whether it matches key characters only. Both
+// are on the safe side: what is not understood is endless and not plain.
+func extent(re *syntax.Regexp) (longest int, plain bool) {
+	switch re.Op {
+	case syntax.OpEmptyMatch, syntax.OpWordBoundary:
+		return 0, true
+	case syntax.OpLiteral, syntax.OpCharClass:
+		if re.Flags&syntax.FoldCase != 0 {
+			return -1, false
+		}
+		plain = true
+		length := len(re.Rune)
+		if re.Op == syntax.OpCharClass {
+			length = 1
+			for i := 0; i+1 < len(re.Rune); i += 2 {
+				if re.Rune[i+1] >= utf8.RuneSelf {
+					return -1, false
+				}
+				for r := re.Rune[i]; r <= re.Rune[i+1]; r++ {
+					plain = plain && keyByte[byte(r)]
+				}
+			}
+			return length, plain
+		}
+		for _, r := range re.Rune {
+			if r >= utf8.RuneSelf {
+				return -1, false
+			}
+			plain = plain && keyByte[byte(r)]
+		}
+		return length, plain
+	case syntax.OpCapture, syntax.OpQuest:
+		return extent(re.Sub[0])
+	case syntax.OpStar, syntax.OpPlus:
+		_, plain = extent(re.Sub[0])
+		return -1, plain
+	case syntax.OpRepeat:
+		longest, plain = extent(re.Sub[0])
+		if re.Max < 0 || longest < 0 {
+			return -1, plain
+		}
+		return longest * re.Max, plain
+	case syntax.OpConcat, syntax.OpAlternate:
+		plain = true
+		for _, sub := range re.Sub {
+			l, p := extent(sub)
+			plain = plain && p
+			switch {
+			case l < 0 || longest < 0:
+				longest = -1
+			case re.Op == syntax.OpConcat:
+				longest += l
+			default:
+				longest = max(longest, l)
+			}
+		}
+		return longest, plain
+	}
+	return -1, false
 }
 
 const (

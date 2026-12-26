@@ -1,9 +1,13 @@
 package rules
 
 import (
+	"math/rand"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestEveryFormatMatchesItsExample(t *testing.T) {
@@ -123,19 +127,26 @@ func TestNeededIsNeverWrong(t *testing.T) {
 // Every format: its own example holds one of its needed texts, most formats
 // have some, and all examples in one text are each found as what they are.
 func TestFormatsAndTheirNeeds(t *testing.T) {
-	with := 0
+	starts, needs := 0, 0
 	var all strings.Builder
 	for _, f := range Formats() {
+		m := f.re.FindString("key = " + f.Example)
+		if f.starts != nil {
+			starts++
+			if !slices.ContainsFunc(f.starts, func(s string) bool { return strings.HasPrefix(m, s) }) {
+				t.Errorf("%s: its own example begins with none of %q", f.ID, f.starts)
+			}
+		}
 		if f.needs != nil {
-			with++
-			if !holdsAny([]byte(f.re.FindString("key = "+f.Example)), f.needs) {
+			needs++
+			if !slices.ContainsFunc(f.needs, func(s string) bool { return strings.Contains(m, s) }) {
 				t.Errorf("%s: its own example holds none of %q", f.ID, f.needs)
 			}
 		}
 		all.WriteString("x = " + f.Example + "\n")
 	}
-	if with < len(Formats())*9/10 {
-		t.Errorf("only %d of %d formats can be skipped early", with, len(Formats()))
+	if n := len(Formats()); starts < n*9/10 || starts+needs < n {
+		t.Errorf("of %d formats, %d have a known beginning and %d more a text they need", n, starts, needs)
 	}
 	got := Detect([]byte(all.String()))
 	if len(got) != len(Formats()) {
@@ -153,5 +164,66 @@ func BenchmarkDetect(b *testing.B) {
 	b.SetBytes(int64(len(text)))
 	for i := 0; i < b.N; i++ {
 		Detect(text)
+	}
+}
+
+// everywhere is the plain way to do what Detect does: every format is
+// searched for in the whole text.
+func everywhere(text []byte) []Finding {
+	var out []Finding
+	for i, f := range formats {
+		for _, loc := range f.re.FindAllIndex(text, -1) {
+			out = append(out, Finding{ID: f.ID, Name: f.Name, Start: loc[0], End: loc[1], rank: i})
+		}
+	}
+	return onePerPlace(text, out)
+}
+
+// Detect looks only where a key can begin. It has to find what a search of
+// the whole text finds, in texts that are mixed from parts of keys.
+func TestDetectMissesNothing(t *testing.T) {
+	rng := rand.New(rand.NewSource(7))
+	between := []string{" ", "\n", "\"", "=", "-", "_", ".", "/", "a", "Z9", "sk-", "eyJ", "é", ":", "\\n", "", "", ","}
+	found := 0
+	for round := 0; round < 3000; round++ {
+		var b strings.Builder
+		for i := 0; i < 1+rng.Intn(14); i++ {
+			e := formats[rng.Intn(len(formats))].Example
+			switch rng.Intn(6) { // most stay whole
+			case 0: // the beginning of a key
+				e = e[:rng.Intn(len(e)+1)]
+			case 1: // the end of one
+				e = e[rng.Intn(len(e)+1):]
+			case 2: // one that goes on
+				e += strings.Repeat("aB3", rng.Intn(400))
+			}
+			b.WriteString(e + between[rng.Intn(len(between))])
+		}
+		text := []byte(b.String())
+		got, want := Detect(text), everywhere(text)
+		if !reflect.DeepEqual(got, want) && len(got)+len(want) > 0 {
+			t.Fatalf("round %d, a text of %d characters: %d findings, want %d", round, len(text), len(got), len(want))
+		}
+		found += len(got)
+	}
+	if found < 5000 {
+		t.Errorf("only %d findings in all rounds: the texts test too little", found)
+	}
+}
+
+// A text that begins a key over and over takes no longer than others.
+func TestDetectOnATextMadeToBeSlow(t *testing.T) {
+	for _, part := range []string{"-eyJaaaaaaaaaaa", "-sk-", "/xoxb-1", ".pat" + strings.Repeat("a", 14)} {
+		text := []byte(strings.Repeat(part, 1<<20/len(part)))
+		start := time.Now()
+		got := Detect(text)
+		took := time.Since(start)
+		if want := everywhere(text); !reflect.DeepEqual(got, want) && len(got)+len(want) > 0 {
+			t.Errorf("%q over and over: %d findings, want %d", part, len(got), len(want))
+		}
+		if took > 20*time.Second {
+			t.Errorf("%q over and over: 1 MiB took %v", part, took)
+		}
+		t.Logf("%q: %v, %d finding(s)", part, took, len(got))
 	}
 }

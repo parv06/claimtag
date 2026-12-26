@@ -7,8 +7,11 @@ import (
 	_ "embed"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
+
+	"claimtag/internal/literal"
 )
 
 //go:embed prefixes.json
@@ -41,15 +44,23 @@ var formatsJSON []byte
 
 // Format is the shape of one kind of well-known key.
 type Format struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Pattern string `json:"pattern"`
-	Example string `json:"example"`
-	re      *regexp.Regexp
-	// needs are texts of which every match holds at least one, or nil when
-	// none could be worked out. A file that holds none of them is not
-	// searched with the pattern, which is the slow part.
-	needs [][]byte
+	ID      string         `json:"id"`
+	Name    string         `json:"name"`
+	Pattern string         `json:"pattern"`
+	Example string         `json:"example"`
+	re      *regexp.Regexp // finds the key anywhere in a text
+
+	// The three below are set when every match begins with one of a few
+	// known texts, which is so for nearly all keys. Then only the places
+	// where such a text stands are looked at, with at.
+	starts []string
+	at     *regexp.Regexp // re, but only at the very beginning of a text
+	edge   bool           // the key begins where a word begins: \b
+
+	// needs is for the others. They are texts of which every match holds at
+	// least one, or nil when none could be worked out. A text that has none
+	// of them is not searched with re, which is the slow part.
+	needs []string
 }
 
 var formats = func() []Format {
@@ -60,12 +71,36 @@ var formats = func() []Format {
 		panic("rules/formats.json: " + err.Error())
 	}
 	for i := range d.Formats {
-		d.Formats[i].re = regexp.MustCompile(d.Formats[i].Pattern)
-		for _, n := range needed(d.Formats[i].Pattern) {
-			d.Formats[i].needs = append(d.Formats[i].needs, []byte(n))
+		f := &d.Formats[i]
+		f.re = regexp.MustCompile(f.Pattern)
+		if f.starts, f.edge = beginnings(f.Pattern); f.starts != nil {
+			f.at = regexp.MustCompile("^(?:" + f.Pattern + ")")
+		} else {
+			f.needs = needed(f.Pattern)
 		}
 	}
 	return d.Formats
+}()
+
+// places looks for the starts and the needs of all formats in one pass. uses
+// says for each of its texts which formats it belongs to.
+var places, uses = func() (*literal.Set, [][]int) {
+	var texts []string
+	var uses [][]int
+	at := map[string]int{}
+	for i, f := range formats {
+		for _, t := range append(append([]string(nil), f.starts...), f.needs...) {
+			n, ok := at[t]
+			if !ok {
+				n = len(texts)
+				at[t] = n
+				texts = append(texts, t)
+				uses = append(uses, nil)
+			}
+			uses[n] = append(uses[n], i)
+		}
+	}
+	return literal.New(texts, false), uses
 }()
 
 // Formats returns the known key formats.
@@ -77,27 +112,88 @@ type Finding struct {
 	ID, Name   string
 	Start, End int
 	Line       int // counted from 1
+	rank       int // the place of the format in the file
 }
 
 // Detect returns the places in text that look like a well-known key. It is a
 // guess from the shape alone, good for a warning and for nothing more.
 func Detect(text []byte) []Finding {
 	var out []Finding
-	for _, f := range formats {
-		if f.needs != nil && !holdsAny(text, f.needs) {
+	var seen []progress // for each format; made when it is first needed
+	run := 0            // the run of key characters around the last place ends here
+	places.Each(text, func(t, start int) bool {
+		if seen == nil {
+			seen = make([]progress, len(formats))
+		}
+		for _, i := range uses[t] {
+			f, p := &formats[i], &seen[i]
+			if f.starts == nil || p.whole {
+				p.whole = true
+				continue
+			}
+			if start < p.end || f.edge && start > 0 && wordByte(text[start-1]) {
+				continue
+			}
+			if run < start {
+				run = start
+			}
+			for run < len(text) && keyByte[text[run]] {
+				run++
+			}
+			// A key does not reach beyond the run it stands in, apart from
+			// the few short formats that beginnings lets through.
+			stop := min(max(run, start+shortFormat), len(text))
+			if m := f.at.FindIndex(text[start:stop]); m != nil {
+				p.end = start + m[1]
+				out = append(out, Finding{ID: f.ID, Name: f.Name, Start: start, End: p.end, rank: i})
+				continue
+			}
+			// A text made for the purpose can begin a key at every step
+			// and never complete one. The search of the whole text takes
+			// the same time whatever is in it.
+			if p.wasted += stop - start; p.wasted > 2*len(text)+1<<16 {
+				p.whole = true
+			}
+		}
+		return true
+	})
+	for i := range formats {
+		f := &formats[i]
+		if (f.starts != nil || f.needs != nil) && (seen == nil || !seen[i].whole) {
 			continue
 		}
+		if f.starts != nil { // searched in part already
+			out = slices.DeleteFunc(out, func(o Finding) bool { return o.rank == i })
+		}
 		for _, loc := range f.re.FindAllIndex(text, -1) {
-			out = append(out, Finding{ID: f.ID, Name: f.Name, Start: loc[0], End: loc[1]})
+			out = append(out, Finding{ID: f.ID, Name: f.Name, Start: loc[0], End: loc[1], rank: i})
 		}
 	}
+	return onePerPlace(text, out)
+}
+
+// progress is what Detect remembers about one format while it goes through a
+// text.
+type progress struct {
+	end    int  // where its last finding ends
+	wasted int  // how many characters were looked at for nothing
+	whole  bool // search the whole text for it at the end
+}
+
+// onePerPlace keeps one finding for each place: at the earliest start, the
+// longest match, and of two that are the same length the format that stands
+// first in the file. It also counts the lines.
+func onePerPlace(text []byte, out []Finding) []Finding {
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].Start != out[j].Start {
-			return out[i].Start < out[j].Start
+		a, b := out[i], out[j]
+		if a.Start != b.Start {
+			return a.Start < b.Start
 		}
-		return out[i].End > out[j].End
+		if a.End != b.End {
+			return a.End > b.End
+		}
+		return a.rank < b.rank
 	})
-	// One finding per place: the longest match at the earliest start wins.
 	kept := out[:0]
 	end, line, pos := 0, 1, 0
 	for _, f := range out {
@@ -113,11 +209,6 @@ func Detect(text []byte) []Finding {
 	return kept
 }
 
-func holdsAny(text []byte, needs [][]byte) bool {
-	for _, n := range needs {
-		if bytes.Contains(text, n) {
-			return true
-		}
-	}
-	return false
+func wordByte(b byte) bool {
+	return b >= '0' && b <= '9' || b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b == '_'
 }
