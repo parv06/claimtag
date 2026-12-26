@@ -11,7 +11,10 @@ does the parts that need no knowledge of a language, and checks the rest.
                                            edited: the language line, the link
                                            targets, the anchors of headings, the
                                            lines that are the same in every
-                                           language, and the stamp
+                                           language, and the stamp. It touches
+                                           only the files it is given
+    python3 scripts/i18n.py bars           after a language was added: the
+                                           language line of every file
     python3 scripts/i18n.py check          every translation against README.md
     python3 scripts/i18n.py check --strict also fail for one that is behind
 
@@ -373,7 +376,7 @@ def state(code, english):
 
 
 def main(args):
-    if not args or args[0] not in ("list", "fix", "check"):
+    if not args or args[0] not in ("list", "fix", "bars", "check"):
         print(__doc__)
         return 2
     english = ENGLISH.read_text()
@@ -396,14 +399,18 @@ def main(args):
             for w in wrong:
                 print(f"    {w}")
             failed = failed or bool(wrong)
+        return 1 if failed else 0
+
+    if command == "bars":
         # The language line of every file names the files that exist now.
         for code in present():
             p = path_of(code)
             p.write_text(set_bar(p.read_text(), code))
-        return 1 if failed else 0
+        print("language line written in: " + " ".join(present()))
+        return 0
 
-    if english.split("\n")[2] != bar("en") and bar("en") not in english.split("\n"):
-        print("README.md: the language line is not what the files in i18n/ give (run fix)")
+    if bar("en") not in english.split("\n"):
+        print("README.md: the language line does not name the files in i18n/ (run bars)")
         failed = True
     for target in set(LINK.findall(english)):
         if not target.startswith(("http://", "https://", "#", "mailto:")) and not (ROOT / target.split("#")[0]).exists():
@@ -412,7 +419,7 @@ def main(args):
     for code in codes:
         text = path_of(code).read_text()
         if bar(code) not in text.split("\n"):
-            print(f"{code} {NAMES[code]}: the language line is not current (run fix)")
+            print(f"{code} {NAMES[code]}: the language line is not current (run bars)")
             failed = True
         what, wrong = state(code, english)
         print(f"{code} {NAMES[code]}: {what}" + (f", {len(wrong)} thing(s) wrong" if wrong else ""))
