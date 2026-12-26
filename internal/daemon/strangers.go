@@ -65,6 +65,25 @@ func (s *Server) turnAway(conn *net.UnixConn, peer *identity.Peer, perr error) {
 	ipc.Write(conn, &ipc.Response{Code: ipc.CodeRefused, Error: msg})
 }
 
+// TurnedAway records that one of the brokers refused a caller that is not
+// the owner, and returns the sentence to answer with. The entry falls under
+// the same limit as the refusals at the service's own socket. op names the
+// broker in the log.
+func (s *Server) TurnedAway(op string, peer *identity.Peer, found bool) string {
+	msg := "this vault belongs to another user"
+	if !found {
+		msg = "the caller could not be identified"
+	}
+	if ok, skipped := s.strangers.take(s.now()); ok {
+		e := audit.Entry{Op: op, Result: audit.Refused, Reason: msg, Caller: peer, Received: audit.GotNothing}
+		if skipped > 0 {
+			e.Reason += fmt.Sprintf(" (%d more such requests since the last entry are not listed)", skipped)
+		}
+		s.log.Write(e)
+	}
+	return msg
+}
+
 // opName is what a request is called in the log. A name that the service
 // does not know is the caller's own text, and is not copied there.
 func opName(op string) string {

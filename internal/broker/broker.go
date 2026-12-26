@@ -37,6 +37,9 @@ type Config struct {
 	// RootCAs replaces the system's certificate store. Tests use it; the
 	// service leaves it nil.
 	RootCAs *x509.CertPool
+	// MaxConns is how many connections are held open at one time. Zero
+	// means the usual number.
+	MaxConns int
 }
 
 // Broker is the running broker.
@@ -81,17 +84,21 @@ func Start(srv *daemon.Server, cfg Config) (*Broker, error) {
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    64 << 10,
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
-			// Who is calling is looked up once per connection.
+			// Who is calling was looked up when the connection came in.
 			info := peerInfo{peer: identity.Peer{UID: -1, GID: -1}}
-			if remote, ok := c.RemoteAddr().(*net.TCPAddr); ok {
-				info.peer, info.found = identity.FromLoopbackTCP(remote, b.tcp)
+			if kc, ok := c.(*knownConn); ok {
+				info = kc.info
 			}
 			return context.WithValue(ctx, peerKey{}, info)
 		},
 	}
 	srv.SetBrokerAddr(b.addr)
 	srv.AddExtension(b)
-	go b.hs.Serve(ln)
+	kl := newKnownListener(ln, b.tcp, b.uid, cfg.MaxConns, func(peer identity.Peer, found bool) string {
+		return srv.TurnedAway("broker", &peer, found)
+	})
+	go kl.run()
+	go b.hs.Serve(kl)
 	return b, nil
 }
 

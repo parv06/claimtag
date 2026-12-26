@@ -46,8 +46,9 @@ import (
 
 // PGConfig says where the PostgreSQL broker listens.
 type PGConfig struct {
-	Addr    string         // a loopback address; port 0 lets the system choose
-	RootCAs *x509.CertPool // tests only; nil means the system's store
+	Addr     string         // a loopback address; port 0 lets the system choose
+	RootCAs  *x509.CertPool // tests only; nil means the system's store
+	MaxConns int            // connections held open at one time; zero means the usual number
 }
 
 // PGBroker is the running PostgreSQL broker.
@@ -62,9 +63,12 @@ type PGBroker struct {
 	// protects nothing that needs protecting: the hop is inside this machine
 	// and carries a mask. It exists so that a connection string that says
 	// sslmode=require keeps working.
-	local *tls.Config
-	mu    sync.Mutex
-	conns map[net.Conn]pgSession
+	local  *tls.Config
+	mu     sync.Mutex
+	conns  map[net.Conn]pgSession
+	slots  chan struct{} // one token for every open connection
+	looks  chan struct{} // one token for every lookup of a caller under way
+	lookup func(remote, local *net.TCPAddr) (identity.Peer, bool)
 }
 
 // pgSession remembers which permission a running connection rests on.
@@ -105,8 +109,12 @@ func StartPG(srv *daemon.Server, cfg PGConfig) (*PGBroker, error) {
 		ln.Close()
 		return nil, fmt.Errorf("postgres broker certificate: %w", err)
 	}
+	if cfg.MaxConns <= 0 {
+		cfg.MaxConns = maxConns
+	}
 	b := &PGBroker{srv: srv, ln: ln, tcp: ln.Addr().(*net.TCPAddr), uid: srv.OwnerUID(), roots: cfg.RootCAs,
-		local: local, conns: map[net.Conn]pgSession{}}
+		local: local, conns: map[net.Conn]pgSession{}, slots: make(chan struct{}, cfg.MaxConns),
+		looks: make(chan struct{}, lookups), lookup: lookupCaller}
 	srv.SetPGBrokerAddr(ln.Addr().String())
 	srv.AddExtension(b)
 	go b.accept()
@@ -347,13 +355,19 @@ func (b *PGBroker) serverToClient(client net.Conn, upstream io.Reader) {
 }
 
 func (b *PGBroker) accept() {
-	for {
-		c, err := b.ln.Accept()
-		if err != nil {
-			return
+	acceptLoop(b.ln, func(c net.Conn) {
+		select {
+		case b.slots <- struct{}{}:
+			go func() {
+				defer func() { <-b.slots }()
+				b.handle(c)
+			}()
+		default:
+			c.SetWriteDeadline(time.Now().Add(2 * time.Second))
+			writePGError(c, "too many connections are open")
+			c.Close()
 		}
-		go b.handle(c)
-	}
+	})
 }
 
 // stillAllowed reports whether the permission a connection rests on is
@@ -377,10 +391,18 @@ func (b *PGBroker) handle(raw net.Conn) {
 	entry := audit.Entry{Op: "pg-broker", Received: audit.GotNothing}
 	peer := identity.Peer{UID: -1, GID: -1}
 	found := false
+	b.looks <- struct{}{}
 	if remote, ok := client.RemoteAddr().(*net.TCPAddr); ok {
-		peer, found = identity.FromLoopbackTCP(remote, b.tcp)
+		peer, found = b.lookup(remote, b.tcp)
 	}
+	<-b.looks
 	entry.Caller = &peer
+	if !found || peer.UID != b.uid {
+		// Not the owner: answered and closed before a byte of it is read.
+		raw.SetWriteDeadline(time.Now().Add(2 * time.Second))
+		writePGError(raw, b.srv.TurnedAway("pg-broker", &peer, found))
+		return
+	}
 
 	raw.SetDeadline(time.Now().Add(30 * time.Second))
 	client, upstream, sess, ref := b.login(raw, &entry, peer, found)
