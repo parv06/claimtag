@@ -86,6 +86,7 @@ A program with root can read the vault's memory while it is unlocked, replace th
 - Opens of key files outside the project on macOS and Windows, beyond what the AI tool's own hook refuses, and on Linux while the file-open guard is off (it is off until the owner turns it on).
 - A secret that leaked before install: git history, old chats. It must be changed at its provider.
 - Servers, CI pipelines and containers.
+- Where a program may connect. The broker sends an original to its bound host and nowhere else, but nothing limits which hosts an AI tool, or a program it starts, may reach with what it already holds. A list of allowed hosts per program would be rules in the system's firewall, set by a root service and tied to the tool's processes, and a mistake in them cuts off the owner's own network. It is not built.
 - On macOS and Windows: a separate system user for the vault, and on Windows any protection of the vault's memory from your other programs. See "Other systems" below.
 - Human error at the prompt: `reveal` and `bind` ask for the passphrase and say what it is for (the secret, and for `bind` the host), but a tired person can still type it. A program cannot approve its own destination; it can ask you to.
 
