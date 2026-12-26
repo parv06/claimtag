@@ -14,11 +14,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
+	"claimtag/internal/audit"
 	"claimtag/internal/daemon"
 	"claimtag/internal/ipc"
 	"claimtag/internal/secmem"
+	"claimtag/internal/vault"
 	"claimtag/rules"
 )
 
@@ -53,7 +56,13 @@ A value is never printed: a finding names the file, the line and the kind.
 
 A line that holds the words claimtag:allow is not reported, unless it holds an
 original. A file named .claimtagignore at the top of the project lists paths
-to skip, one glob per line; a name that ends in / is a folder.
+to set aside, one glob per line; a name that ends in / is a folder. Shapes
+and names are not looked for in a file that is set aside. An original the
+vault knows is reported in it all the same, as it is in a file that is not
+text. Two things are left out by --project only: a folder that is set aside
+is not walked, and a file that is not text and over 8 MiB is listed as
+skipped. --staged leaves neither out, and fails when a staged file could
+not be read.
 
 With no vault running, or a locked one, only shapes and names are checked,
 and the report says so.`
@@ -96,8 +105,22 @@ type scanner struct {
 	findings []finding
 	files    int
 	scanned  []string // the names of the files looked at, in order
-	skipped  []string // "path: reason"
+	skipped  []string // "path: reason": files that were not checked at all
+	// ignored are the paths that .claimtagignore or --exclude names. A
+	// file among them is still checked for originals the vault knows.
+	ignored []string
 }
+
+// how says how much of a file's content is checked.
+type how int
+
+const (
+	// full: originals the vault knows, shapes of keys, names in a .env file.
+	full how = iota
+	// knownOnly: only originals the vault knows. For a file that is not
+	// text, and for one the ignore list names.
+	knownOnly
+)
 
 func newScanner() *scanner {
 	s := &scanner{vault: "absent", names: map[string]string{}}
@@ -262,12 +285,42 @@ func envSecret(name, value string) (what string, yes bool) {
 	return name, true
 }
 
-// one scans one file's content. show is the path as the report gives it, and
-// tool the AI tool the file belongs to, if any. data is wiped.
-func (s *scanner) one(show, tool string, data []byte) error {
+// one scans the content of a file that fits in one request. show is the
+// path as the report gives it, and tool the AI tool the file belongs to, if
+// any. data is wiped.
+func (s *scanner) one(show, tool string, data []byte, depth how) error {
 	defer secmem.Wipe(data)
-	s.files++
-	s.scanned = append(s.scanned, show)
+	if depth == knownOnly && s.vault != "unlocked" {
+		return nil // nothing to compare it with
+	}
+	if depth == full {
+		s.files++
+		s.scanned = append(s.scanned, show)
+	}
+	return s.part(show, tool, data, depth, nil)
+}
+
+// pieces is what a file that is read in pieces carries from one piece to
+// the next.
+type pieces struct {
+	lines   int             // line breaks in the file before this piece
+	seen    map[string]bool // what was reported: two pieces overlap, and each reads the overlap
+	allowed map[int]bool    // the lines that hold the allow word
+}
+
+// part scans a whole file, or with pc one piece of a file.
+func (s *scanner) part(show, tool string, data []byte, depth how, pc *pieces) error {
+	add := func(f finding) {
+		if pc != nil {
+			f.Line += pc.lines
+			key := f.Kind + "\x00" + f.What + "\x00" + strconv.Itoa(f.Line)
+			if pc.seen[key] {
+				return
+			}
+			pc.seen[key] = true
+		}
+		s.findings = append(s.findings, f)
+	}
 	text := data
 	if s.vault == "unlocked" {
 		resp, err := call(&ipc.Request{Op: ipc.OpMaskText, Text: data})
@@ -278,7 +331,7 @@ func (s *scanner) one(show, tool string, data []byte) error {
 		// known secret is reported once, as what it is.
 		text = resp.Text
 		defer secmem.Wipe(text) // it may still hold a secret the vault does not know
-		seen := map[string]int{}
+		at := map[string]int{}
 		for _, h := range resp.Hits {
 			name := s.names[h.ID]
 			if name == "" {
@@ -287,12 +340,27 @@ func (s *scanner) one(show, tool string, data []byte) error {
 			// The mask stands where the original stood, so its line in
 			// the masked text is the original's line, unless an encoded
 			// original before it ran over several lines.
-			line, from := 1, seen[h.Mask]
+			line, from := 1, at[h.Mask]
 			if i := bytes.Index(text[from:], []byte(h.Mask)); i >= 0 {
 				line = lineOf(text, from+i)
-				seen[h.Mask] = from + i + len(h.Mask)
+				at[h.Mask] = from + i + len(h.Mask)
 			}
-			s.findings = append(s.findings, finding{Path: show, Line: line, Kind: "original", What: name, Form: h.Form, Tool: tool})
+			add(finding{Path: show, Line: line, Kind: "original", What: name, Form: h.Form, Tool: tool})
+		}
+	}
+	if depth == knownOnly {
+		return nil
+	}
+	if pc != nil {
+		// A line may be cut where a piece ends, with the allow word in
+		// the other part: large collects the lines and decides at the end.
+		for i := 0; ; {
+			j := bytes.Index(text[i:], allowWord)
+			if j < 0 {
+				break
+			}
+			pc.allowed[pc.lines+lineOf(text, i+j)] = true
+			i += j + len(allowWord)
 		}
 	}
 	reported := map[int]bool{}
@@ -305,7 +373,10 @@ func (s *scanner) one(show, tool string, data []byte) error {
 			continue
 		}
 		reported[f.Line] = true
-		s.findings = append(s.findings, finding{Path: show, Line: f.Line, Kind: "key-shape", What: f.Name, Tool: tool})
+		add(finding{Path: show, Line: f.Line, Kind: "key-shape", What: f.Name, Tool: tool})
+	}
+	if pc != nil {
+		return nil // the names in a .env file are not read piece by piece: see large
 	}
 	if env, real := envFile(show); env && real {
 		for _, e := range parseEnv(text).Entries {
@@ -324,35 +395,42 @@ func (s *scanner) one(show, tool string, data []byte) error {
 			if !yes || isMask(v, s.vault != "absent") {
 				continue
 			}
-			s.findings = append(s.findings, finding{Path: show, Line: e.Line, Kind: "secret-name", What: what, Tool: tool})
+			add(finding{Path: show, Line: e.Line, Kind: "secret-name", What: what, Tool: tool})
 		}
 	}
 	return nil
 }
 
 // file reads and scans one file on disk, or records why it was skipped.
-func (s *scanner) file(path, show, tool string) error {
+func (s *scanner) file(path, show, tool string, depth how) error {
 	info, err := os.Stat(path)
 	if err != nil {
 		return err
 	}
 	if !info.Mode().IsRegular() {
-		s.skipped = append(s.skipped, show+": not a regular file")
+		if depth == full {
+			s.skipped = append(s.skipped, show+": not a regular file")
+		}
 		return nil
 	}
 	if info.Size() > maxFileSize {
-		// A large program or archive is passed over like any other file
-		// that is not text; only a large text file is worth a line.
-		head := make([]byte, 8000)
-		if f, err := os.Open(path); err == nil {
-			n, _ := io.ReadFull(f, head)
-			f.Close()
-			if binary(head[:n]) {
-				return nil
-			}
+		f, err := os.Open(path)
+		if err != nil {
+			s.skipped = append(s.skipped, show+": "+err.Error())
+			return nil
 		}
-		s.skipped = append(s.skipped, fmt.Sprintf("%s: larger than %d MiB", show, maxFileSize>>20))
-		return nil
+		defer f.Close()
+		// A film or an archive of gigabytes is not read when a folder is
+		// walked. It is listed, where smaller files of its kind are
+		// compared with the vault.
+		head := make([]byte, 8000)
+		if n, _ := f.ReadAt(head, 0); binary(head[:n]) {
+			if s.vault == "unlocked" {
+				s.skipped = append(s.skipped, fmt.Sprintf("%s: not text, and larger than %d MiB", show, maxFileSize>>20))
+			}
+			return nil
+		}
+		return s.large(show, tool, f, depth)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -360,14 +438,83 @@ func (s *scanner) file(path, show, tool string) error {
 		return nil
 	}
 	if binary(data) {
-		secmem.Wipe(data)
-		return nil
+		depth = knownOnly
 	}
-	return s.one(show, tool, data)
+	return s.one(show, tool, data, depth)
+}
+
+// pieceSize and pieceOverlap are how a file over maxFileSize is read: in
+// pieces, each of which begins with the end of the one before it, so that
+// whatever lies across a border is whole in one of the two. The longest
+// original has 64 KiB, and the ordinary encodings make it at most three
+// times as long.
+const (
+	pieceSize    = 4 << 20
+	pieceOverlap = 4 * vault.MaxValueLen
+)
+
+// large scans a file that is too long for one request, piece by piece:
+// for the originals the vault knows and for the shapes of keys, like any
+// other file. Three things differ. The names in a .env file of that size
+// are not checked, and the file is listed for it. An original is counted
+// once for each line it stands on. And a file that is not text is
+// compared with the vault only, as a smaller one is.
+func (s *scanner) large(show, tool string, r io.Reader, depth how) error {
+	buf := make([]byte, pieceOverlap+pieceSize)
+	defer secmem.Wipe(buf)
+	pc := &pieces{seen: map[string]bool{}, allowed: map[int]bool{}}
+	first := len(s.findings)
+	have := 0 // how much of the piece before stands at the start of buf
+	for n := 0; ; n++ {
+		got, err := io.ReadFull(r, buf[have:have+pieceSize])
+		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+			s.skipped = append(s.skipped, show+": "+err.Error())
+			return nil
+		}
+		piece := buf[:have+got]
+		if n == 0 {
+			if binary(piece) {
+				depth = knownOnly
+			}
+			if depth == knownOnly && s.vault != "unlocked" {
+				return nil // nothing to compare it with
+			}
+		}
+		if got > 0 {
+			if err := s.part(show, tool, piece, depth, pc); err != nil {
+				return err
+			}
+		}
+		if got < pieceSize {
+			break // the file ends here
+		}
+		keep := len(piece) - pieceOverlap
+		pc.lines += bytes.Count(piece[:keep], []byte{'\n'})
+		copy(buf, piece[keep:])
+		have = pieceOverlap
+	}
+	// The allow word speaks for its whole line, wherever a piece ended.
+	kept := s.findings[:first]
+	for _, f := range s.findings[first:] {
+		if f.Kind == "original" || !pc.allowed[f.Line] {
+			kept = append(kept, f)
+		}
+	}
+	s.findings = kept
+	if depth == full {
+		s.files++
+		s.scanned = append(s.scanned, show)
+		if env, real := envFile(show); env && real {
+			s.skipped = append(s.skipped, fmt.Sprintf("%s: a .env file of more than %d MiB: the names in it were not checked", show, maxFileSize>>20))
+		}
+	}
+	return nil
 }
 
 // binary says whether data is something other than text: a NUL byte early
-// on is the usual sign.
+// on is the usual sign. Such a file is compared with the originals the
+// vault knows and not searched for shapes, which would be found in it by
+// chance.
 func binary(data []byte) bool {
 	head := data
 	if len(head) > 8000 {
@@ -419,6 +566,10 @@ func (ig ignoreList) match(rel string) bool {
 
 // project walks a folder.
 func (s *scanner) project(root string, ig ignoreList) error {
+	// The folder may be named by a link: walk the folder it leads to.
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real
+	}
 	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		rel, _ := filepath.Rel(root, p)
 		rel = filepath.ToSlash(rel)
@@ -433,7 +584,12 @@ func (s *scanner) project(root string, ig ignoreList) error {
 			return nil
 		}
 		if d.IsDir() {
-			if skippedDirs[d.Name()] || ig.match(rel) {
+			if skippedDirs[d.Name()] {
+				return fs.SkipDir
+			}
+			if ig.match(rel) {
+				// A whole folder that the owner set aside is not walked.
+				s.ignored = append(s.ignored, rel+"/")
 				return fs.SkipDir
 			}
 			if _, err := os.Stat(filepath.Join(p, "CACHEDIR.TAG")); err == nil {
@@ -441,10 +597,14 @@ func (s *scanner) project(root string, ig ignoreList) error {
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() || ig.match(rel) {
+		if !d.Type().IsRegular() {
 			return nil
 		}
-		return s.file(p, rel, aiToolFiles[rel])
+		if ig.match(rel) {
+			s.ignored = append(s.ignored, rel)
+			return s.file(p, rel, aiToolFiles[rel], knownOnly)
+		}
+		return s.file(p, rel, aiToolFiles[rel], full)
 	})
 }
 
@@ -468,8 +628,33 @@ func git(dir string, limit int64, args ...string) ([]byte, error) {
 	return data, nil
 }
 
+// gitStream runs a git command in dir and hands what it prints to read.
+func gitStream(dir string, read func(io.Reader) error, args ...string) error {
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	var errb bytes.Buffer
+	cmd.Stderr = &errb
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return errors.New("git could not be run: " + err.Error())
+	}
+	rerr := read(out)
+	io.Copy(io.Discard, out)
+	if err := cmd.Wait(); err != nil {
+		return errors.New("git " + args[0] + ": " + strings.TrimSpace(errb.String()))
+	}
+	return rerr
+}
+
 // staged scans what the next commit would record: the staged content of
-// every added, copied, changed or renamed file, not the file on disk.
+// every file that was added or changed, not the file on disk.
+//
+// A commit waits for this scan, so nothing staged is passed over in
+// silence. A file the ignore list names, and one that is not text, are
+// still compared with the originals the vault knows. A file that could not
+// be read is listed as skipped, and that fails the scan.
 func (s *scanner) staged(dir string, ig ignoreList) error {
 	top, err := git(dir, 1<<16, "rev-parse", "--show-toplevel")
 	if err != nil {
@@ -477,30 +662,63 @@ func (s *scanner) staged(dir string, ig ignoreList) error {
 	}
 	root := strings.TrimRight(string(top), "\r\n")
 	ig = append(ig, readIgnore(root, nil)...)
-	list, err := git(root, 64<<20, "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z")
+	// T is a change of kind: a file that takes the place of a link, for
+	// one. With --no-renames a renamed file is listed as an added one.
+	list, err := git(root, 64<<20, "diff", "--cached", "--raw", "--no-renames", "--no-abbrev", "--diff-filter=ACMRT", "-z")
 	if err != nil {
 		return err
 	}
-	for _, rel := range strings.Split(strings.TrimRight(string(list), "\x00"), "\x00") {
-		if rel == "" || ig.match(rel) {
-			continue
+	// Each entry is ":oldmode newmode oldid newid status", then the path.
+	fields := strings.Split(strings.TrimRight(string(list), "\x00"), "\x00")
+	for i := 0; i+1 < len(fields); i += 2 {
+		meta, rel := strings.Fields(fields[i]), fields[i+1]
+		if len(meta) != 5 || rel == "" {
+			return fmt.Errorf("git listed a staged file in a form this version does not know: %q", fields[i])
 		}
-		data, err := git(root, maxFileSize+1, "show", ":"+rel)
-		if err != nil {
-			s.skipped = append(s.skipped, rel+": "+err.Error())
-			continue
+		if meta[1] == "160000" {
+			continue // another repository inside this one: the commit records its version, not its files
 		}
-		if len(data) > maxFileSize {
+		depth := full
+		if ig.match(rel) {
+			s.ignored = append(s.ignored, rel)
+			depth = knownOnly
+		}
+		// The content is read by its id in the index. It is scanned once
+		// git has said that it gave all of it; a large file is scanned
+		// while it comes, and is not counted when git fails at its end.
+		tool := aiToolFiles[rel]
+		var data []byte
+		var small bool
+		var scanErr error
+		files, scanned := s.files, len(s.scanned)
+		gitErr := gitStream(root, func(r io.Reader) error {
+			head, err := io.ReadAll(io.LimitReader(r, maxFileSize+1))
+			if err != nil {
+				return err
+			}
+			if len(head) <= maxFileSize {
+				data, small = head, true
+				return nil
+			}
+			defer secmem.Wipe(head)
+			scanErr = s.large(rel, tool, io.MultiReader(bytes.NewReader(head), r), depth)
+			return nil
+		}, "cat-file", "blob", meta[3])
+		switch {
+		case scanErr != nil:
 			secmem.Wipe(data)
-			s.skipped = append(s.skipped, fmt.Sprintf("%s: larger than %d MiB", rel, maxFileSize>>20))
-			continue
-		}
-		if binary(data) {
+			return scanErr
+		case gitErr != nil:
 			secmem.Wipe(data)
-			continue
-		}
-		if err := s.one(rel, aiToolFiles[rel], data); err != nil {
-			return err
+			s.files, s.scanned = files, s.scanned[:scanned]
+			s.skipped = append(s.skipped, rel+": "+gitErr.Error())
+		case small:
+			if binary(data) {
+				depth = knownOnly
+			}
+			if err := s.one(rel, tool, data, depth); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -522,7 +740,7 @@ func (s *scanner) aiTools(home, project string) error {
 		if _, err := os.Stat(t.path); err != nil {
 			continue
 		}
-		if err := s.file(t.path, t.show, t.tool); err != nil {
+		if err := s.file(t.path, t.show, t.tool, full); err != nil {
 			return err
 		}
 	}
@@ -698,7 +916,7 @@ func cmdScan(args []string) error {
 		if len(data) > maxFileSize {
 			return fmt.Errorf("the input is larger than %d MiB", maxFileSize>>20)
 		}
-		if err := s.one("(standard input)", "", data); err != nil {
+		if err := s.one("(standard input)", "", data, full); err != nil {
 			return err
 		}
 	default:
@@ -714,7 +932,7 @@ func cmdScan(args []string) error {
 			if err != nil {
 				return err
 			}
-			if err := s.one(p, "", data); err != nil {
+			if err := s.one(p, "", data, full); err != nil {
 				return err
 			}
 		}
@@ -723,12 +941,15 @@ func cmdScan(args []string) error {
 	originals, others := s.count("original"), len(s.findings)-s.count("original")
 	switch {
 	case *asJSON:
-		out := map[string]any{"vault": s.vault, "files": s.files, "skipped": s.skipped, "findings": s.sorted()}
+		out := map[string]any{"vault": s.vault, "files": s.files, "skipped": s.skipped, "ignored": s.ignored, "findings": s.sorted()}
 		if s.findings == nil {
 			out["findings"] = []finding{}
 		}
 		if s.skipped == nil {
 			out["skipped"] = []string{}
+		}
+		if s.ignored == nil {
+			out["ignored"] = []string{}
 		}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
@@ -758,6 +979,10 @@ func cmdScan(args []string) error {
 		return errors.New("originals found")
 	case others > 0 && *strict:
 		return errors.New("strings that look like secrets found")
+	case *staged && len(s.skipped) > 0:
+		// A commit waits for this scan: a file it could not check is not a
+		// file it found clean.
+		return fmt.Errorf("%d staged file(s) could not be checked, so this scan cannot say that the commit is clean. They are listed as skipped", len(s.skipped))
 	}
 	return nil
 }
@@ -782,7 +1007,7 @@ func (s *scanner) print(whole bool) {
 				count[f.What]++
 				continue
 			}
-			fmt.Fprintf(os.Stderr, "%s:%d: warning: %s\n", p, f.Line, f.sentence())
+			fmt.Fprintf(os.Stderr, "%s:%d: warning: %s\n", audit.Printable(p), f.Line, f.sentence())
 		}
 		if len(count) > 0 {
 			var parts []string
@@ -792,10 +1017,10 @@ func (s *scanner) print(whole bool) {
 				total += n
 			}
 			sort.Strings(parts)
-			fmt.Printf("%s: holds %d original(s): %s\n", p, total, strings.Join(parts, ", "))
+			fmt.Printf("%s: holds %d original(s): %s\n", audit.Printable(p), total, strings.Join(parts, ", "))
 		}
 		if tool != "" {
-			fmt.Fprintf(os.Stderr, "%s: note: %s writes this file, and it is easy to commit by accident.\n", p, tool)
+			fmt.Fprintf(os.Stderr, "%s: note: %s writes this file, and it is easy to commit by accident.\n", audit.Printable(p), tool)
 		}
 	}
 	if !whole {
@@ -806,13 +1031,28 @@ func (s *scanner) print(whole bool) {
 		}
 		for _, p := range s.scanned {
 			if !seen[p] {
-				fmt.Printf("%s: clean\n", p)
+				fmt.Printf("%s: clean\n", audit.Printable(p))
 			}
 		}
 		return
 	}
 	for _, sk := range s.skipped {
-		fmt.Fprintf(os.Stderr, "skipped %s\n", sk)
+		fmt.Fprintf(os.Stderr, "skipped %s\n", audit.Printable(sk))
+	}
+	if n := len(s.ignored); n > 0 {
+		// By name, so that a path nobody meant to set aside is seen.
+		shown, more := s.ignored, ""
+		if n > 5 {
+			shown, more = shown[:5], fmt.Sprintf(" and %d more", n-5)
+		}
+		for i, p := range shown {
+			shown[i] = audit.Printable(p)
+		}
+		known := "They were not compared with the vault, which is locked or not running."
+		if s.vault == "unlocked" {
+			known = "The files among them were still compared with the originals the vault knows."
+		}
+		fmt.Fprintf(os.Stderr, "note: set aside by .claimtagignore or --exclude: %s%s. %s\n", strings.Join(shown, ", "), more, known)
 	}
 	fmt.Printf("%d file(s) checked: %d original(s), %d string(s) that look like secrets.\n",
 		s.files, s.count("original"), len(s.findings)-s.count("original"))

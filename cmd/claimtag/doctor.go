@@ -364,12 +364,12 @@ func (d *doctor) projectChecks() {
 	entries, _ := os.ReadDir(d.project)
 	for _, e := range entries {
 		if e.Type().IsRegular() {
-			s.file(filepath.Join(d.project, e.Name()), e.Name(), aiToolFiles[e.Name()])
+			s.file(filepath.Join(d.project, e.Name()), e.Name(), aiToolFiles[e.Name()], full)
 		}
 	}
 	for rel, tool := range aiToolFiles {
 		if strings.Contains(rel, "/") && d.exists(d.project, filepath.FromSlash(rel)) {
-			s.file(filepath.Join(d.project, filepath.FromSlash(rel)), rel, tool)
+			s.file(filepath.Join(d.project, filepath.FromSlash(rel)), rel, tool, full)
 		}
 	}
 	originals, others := s.count("original"), len(s.findings)-s.count("original")
