@@ -90,6 +90,15 @@ func TestListenersOnOtherPortsAndAddresses(t *testing.T) {
 	if procs, _ := Listeners(net.ParseIP("127.0.0.2"), port); has(procs) {
 		t.Error("a socket bound to 127.0.0.1 was reported for 127.0.0.2")
 	}
+	// A connection that goes out from a port is not a listener on it.
+	conn, err := net.Dial("tcp4", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if procs, _ := Listeners(net.ParseIP("127.0.0.1"), conn.LocalAddr().(*net.TCPAddr).Port); has(procs) {
+		t.Error("the near end of a connection was taken for a listener")
+	}
 	if _, known := Listeners(net.ParseIP("127.0.0.1"), 0); known {
 		t.Error("port 0 has no listener to look for")
 	}
