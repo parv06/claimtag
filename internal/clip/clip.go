@@ -24,6 +24,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 	"unicode/utf8"
 
@@ -33,6 +34,10 @@ import (
 
 // DefaultLimit is the largest copy that is checked.
 const DefaultLimit = 8 << 20
+
+// DefaultPatience is how long the reading of one copy may take, from the
+// question to the last piece.
+const DefaultPatience = 30 * time.Second
 
 const (
 	answerWait = 2 * time.Second // how long the clipboard's owner has to answer
@@ -57,6 +62,47 @@ type session struct {
 	// programs that each wait for the other's answer would both stand
 	// still until one gives up.
 	serve func(x11.Event)
+	// transfers are the properties on our window that an owner writes its
+	// answer to: a.transfer is the one in use, and after a transfer that did
+	// not come to its end the next of them is.
+	transfers []uint32
+	turn      int
+}
+
+// transferNames is how many properties take turns. An owner that was given
+// up on may still write to the one it was asked to use.
+const transferNames = 4
+
+// abandon leaves a transfer that did not come to its end. The next one uses
+// another property, so that a late piece of this one is not taken for a
+// piece of that one.
+func (s *session) abandon() {
+	if len(s.transfers) == 0 {
+		s.transfers = []uint32{s.a.transfer}
+	}
+	s.turn = (s.turn + 1) % transferNames
+	if s.turn == len(s.transfers) {
+		a, err := s.x.Atom("_CLAIMTAG_TRANSFER_" + strconv.Itoa(s.turn))
+		if err != nil {
+			s.turn = 0
+		} else {
+			s.transfers = append(s.transfers, a)
+		}
+	}
+	s.a.transfer = s.transfers[s.turn]
+}
+
+// isTransfer reports whether property is one that answers are written to.
+func (s *session) isTransfer(property uint32) bool {
+	if property == s.a.transfer {
+		return true
+	}
+	for _, p := range s.transfers {
+		if p == property {
+			return true
+		}
+	}
+	return false
 }
 
 // wait returns the first event that match accepts, and serves requests
@@ -111,21 +157,29 @@ func open(display, authFile string) (*session, error) {
 var errRefused = errors.New("the owner of the clipboard gave no answer for this form")
 
 // convert asks the owner of selection for it in the form target and returns
-// what came, with its type. The caller wipes data.
-func (s *session) convert(selection, target uint32, limit int) (typ uint32, data []byte, err error) {
-	if err := s.x.ConvertSelection(s.win, selection, target, s.a.transfer); err != nil {
+// what came, with its type. The whole of it has to arrive within the time
+// given. The caller wipes data.
+func (s *session) convert(selection, target uint32, limit int, within time.Duration) (typ uint32, data []byte, err error) {
+	end := time.Now().Add(within)
+	// left is the time for one answer: its own limit, and no more than is
+	// left of the whole.
+	left := func(one time.Duration) time.Duration { return min(one, time.Until(end)) }
+	into := s.a.transfer
+	if err := s.x.ConvertSelection(s.win, selection, target, into); err != nil {
 		return 0, nil, err
 	}
 	ev, err := s.wait(func(e x11.Event) bool {
-		return e.Kind == x11.SelectionNotify && e.Requestor == s.win && e.Selection == selection && e.Target == target
-	}, answerWait)
+		return e.Kind == x11.SelectionNotify && e.Requestor == s.win && e.Selection == selection && e.Target == target &&
+			(e.Property == x11.None || e.Property == into)
+	}, left(answerWait))
 	if err != nil {
+		s.abandon() // the answer may still come, and is then not this one's
 		return 0, nil, err
 	}
 	if ev.Property == x11.None {
 		return 0, nil, errRefused
 	}
-	typ, _, data, err = s.x.GetProperty(s.win, s.a.transfer, true, limit)
+	typ, _, data, err = s.x.GetProperty(s.win, into, true, limit)
 	if err != nil || typ != s.a.incr {
 		return typ, data, err
 	}
@@ -136,19 +190,21 @@ func (s *session) convert(selection, target uint32, limit int) (typ uint32, data
 	tooLarge := false
 	for {
 		_, err := s.wait(func(e x11.Event) bool {
-			return e.Kind == x11.PropertyNotify && e.Window == s.win && e.Property == s.a.transfer && !e.Deleted
-		}, pieceWait)
+			return e.Kind == x11.PropertyNotify && e.Window == s.win && e.Property == into && !e.Deleted
+		}, left(pieceWait))
 		if err != nil {
 			secmem.Wipe(all)
+			s.abandon()
 			return 0, nil, err
 		}
-		pieceType, _, piece, err := s.x.GetProperty(s.win, s.a.transfer, true, limit)
+		pieceType, _, piece, err := s.x.GetProperty(s.win, into, true, limit)
 		if errors.Is(err, x11.ErrTooLarge) {
 			tooLarge = true
 			continue
 		}
 		if err != nil {
 			secmem.Wipe(all)
+			s.abandon()
 			return 0, nil, err
 		}
 		if pieceType == x11.None {
@@ -189,11 +245,19 @@ func (s *session) own(selection uint32) (at uint32, ok bool, err error) {
 	if at, err = s.x.Timestamp(s.win, s.a.clock); err != nil {
 		return 0, false, err
 	}
+	ok, err = s.ownAt(selection, at)
+	return at, ok, err
+}
+
+// ownAt takes selection as of the server's time at. The server passes the
+// request over when the selection changed hands after that time: whoever
+// took it then keeps it, and ok is false.
+func (s *session) ownAt(selection, at uint32) (ok bool, err error) {
 	if err = s.x.SetSelectionOwner(s.win, selection, at); err != nil {
-		return 0, false, err
+		return false, err
 	}
 	owner, err := s.x.SelectionOwner(selection)
-	return at, owner == s.win, err
+	return owner == s.win, err
 }
 
 // offer is what this client, as owner, gives to those who ask.
@@ -314,6 +378,11 @@ type Guard struct {
 	Logf func(format string, args ...any)
 	// Limit is the largest copy that is checked; DefaultLimit when zero.
 	Limit int
+	// Patience is how long the reading of one copy may take, the pieces of
+	// a large one included; DefaultPatience when zero. A program that sends
+	// its copy slower than that is given up on, and the log says so: while
+	// one copy is read, no other is checked.
+	Patience time.Duration
 	// onlyPrimary leaves the clipboard itself alone. It is for the check on
 	// a person's own desktop (live_test.go), which must not touch what they
 	// have copied.
@@ -382,6 +451,9 @@ func (g *Guard) Run() error {
 	if g.Limit <= 0 {
 		g.Limit = DefaultLimit
 	}
+	if g.Patience <= 0 {
+		g.Patience = DefaultPatience
+	}
 	if g.Logf == nil {
 		g.Logf = func(string, ...any) {}
 	}
@@ -427,7 +499,24 @@ func (g *Guard) Run() error {
 			delete(g.held, ev.Selection)
 		case x11.SelectionRequest:
 			s.answer(ev, g.held[ev.Selection])
+		case x11.PropertyNotify:
+			// Something was written to a property that answers arrive in,
+			// and no answer is being read now: a late piece from a program
+			// that was given up on. It may be a copy's text. It is not
+			// left on the window for others to read.
+			if ev.Window == s.win && !ev.Deleted && s.isTransfer(ev.Property) {
+				s.x.DeleteProperty(s.win, ev.Property)
+			}
 		}
+	}
+}
+
+// unread says that a copy was not checked because its owner did not send it
+// in time. A refusal is not worth a line: a program may offer a picture and
+// no text, or have gone.
+func (g *Guard) unread(err error) {
+	if errors.Is(err, x11.ErrTimeout) {
+		g.Logf("a copy was not checked: the program that holds it did not send it in time")
 	}
 }
 
@@ -441,9 +530,19 @@ func (g *Guard) check(selection uint32) {
 		}
 		delete(g.paused, selection)
 	}
-	_, list, err := s.convert(selection, s.a.targets, 64<<10)
+	// The server's time, before the copy is read. The clipboard is taken as
+	// of this time: if somebody copies while this copy is read and checked,
+	// the server passes the request over, and the newer copy is not
+	// replaced by the older text.
+	at, err := s.x.Timestamp(s.win, s.a.clock)
 	if err != nil {
-		return // no owner, or one that does not answer: nothing can be done
+		return
+	}
+	_, list, err := s.convert(selection, s.a.targets, 64<<10, g.Patience)
+	if err != nil {
+		// No owner any more, or one that does not say what it has.
+		g.unread(err)
+		return
 	}
 	forms := x11.Numbers(list)
 	has := func(form uint32) bool {
@@ -467,12 +566,13 @@ func (g *Guard) check(selection uint32) {
 	if target == x11.None {
 		return // a picture, a file, anything but text
 	}
-	_, text, err := s.convert(selection, target, g.Limit)
+	_, text, err := s.convert(selection, target, g.Limit, g.Patience)
 	if errors.Is(err, x11.ErrTooLarge) {
 		g.Logf("a copy of more than %d MiB was not checked", g.Limit>>20)
 		return
 	}
 	if err != nil {
+		g.unread(err)
 		return
 	}
 	defer func() { secmem.Wipe(text) }()
@@ -506,9 +606,9 @@ func (g *Guard) check(selection uint32) {
 		g.Logf("another program puts the original back each time it is swapped; the clipboard is left alone for %d seconds", int(pauseFor.Seconds()))
 		return
 	}
-	at, ok, err := s.own(selection)
+	ok, err := s.ownAt(selection, at)
 	if err != nil || !ok {
-		return // somebody copied again in the same moment; that copy is checked next
+		return // somebody copied again meanwhile; that copy is checked next
 	}
 	g.held[selection] = &offer{text: masked, at: at}
 	// The time says how long the original was there for others to read,
