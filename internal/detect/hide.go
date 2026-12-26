@@ -130,6 +130,8 @@ type Hider struct {
 	// Keep, when set, says that a value stays although it looks like a
 	// secret: a mask that was made in the shape of a key.
 	Keep func(value string) bool
+	// Memory, when set, is asked first what is in a text.
+	Memory *Memory
 	// Hidden is what was found, each value once.
 	Hidden []Hidden
 	// Places is how many places were changed.
@@ -166,13 +168,13 @@ const maxHidden = 10000
 
 // Look notes what looks like a secret in text.
 func (h *Hider) Look(text string, opt Options) {
-	finds, more := searchAll([]byte(text), opt)
+	finds, more := h.Memory.search("", text, opt)
 	h.look(text, finds, more)
 }
 
 // LookUnder is Look for a value that stands under a name: see SearchUnder.
 func (h *Hider) LookUnder(name, value string, opt Options) {
-	finds, more := searchUnder(name, value, opt)
+	finds, more := h.Memory.search(name, value, opt)
 	h.look(value, finds, more)
 }
 

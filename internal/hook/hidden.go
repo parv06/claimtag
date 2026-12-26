@@ -113,6 +113,21 @@ func pairName(o map[string]any) string {
 	return ""
 }
 
+// Source says what the output of a tool's call is, by the command or the paths
+// it was called with: the file it comes from, as far as that can be told, and
+// whether the command prints a secret when it is asked to.
+func Source(command string, paths []string) (file string, is detect.Extent) {
+	is = detect.Whole
+	if detect.PrintsSecret(command) {
+		is = detect.Secret
+	}
+	return outputFile(Event{Command: command, Paths: paths}), is
+}
+
+// Listed returns the first file made for logins that the lines of a text begin
+// with, or "".
+func Listed(text string) string { return listedFile(text) }
+
 // outputFile returns the file that the output of a tool call comes from, as
 // far as the call says so. A file that is made for logins is judged more
 // strictly, so it is named when it is one of several.
