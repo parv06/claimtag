@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"claimtag/internal/audit"
 	"claimtag/internal/daemon"
@@ -31,6 +32,9 @@ func init() {
 type vaultClient struct {
 	agent, event string
 	names        map[string]string
+	// later holds the notes for the audit log until the answer is out:
+	// see cmdHook. It is nil where notes are sent at once.
+	later *[]*ipc.Note
 }
 
 func (c *vaultClient) claim() *audit.Claimed {
@@ -82,7 +86,32 @@ func (c *vaultClient) Summary() (int, string, error) {
 }
 
 func (c *vaultClient) Note(op, result, reason string) {
-	ipc.Call(socketPath(), &ipc.Request{Op: ipc.OpNote, Note: &ipc.Note{Op: op, Result: result, Reason: reason}, Claimed: c.claim()})
+	note := &ipc.Note{Op: op, Result: result, Reason: reason}
+	if c.later != nil {
+		*c.later = append(*c.later, note)
+		return
+	}
+	ipc.Call(socketPath(), &ipc.Request{Op: ipc.OpNote, Note: note, Claimed: c.claim()})
+}
+
+// noteTime is how long the hook waits for the vault to take its notes,
+// all of them together. The AI tool has its answer by then, and gives a
+// hook ten seconds in all.
+const noteTime = 2 * time.Second
+
+// sendNotes writes the notes a hook gathered to the audit log. A vault
+// that does not take them in time loses them: the refusal itself stands.
+func (c *vaultClient) sendNotes(notes []*ipc.Note) {
+	end := time.Now().Add(noteTime)
+	for _, note := range notes {
+		left := time.Until(end)
+		if left <= 0 {
+			return
+		}
+		if _, err := ipc.CallWithin(socketPath(), &ipc.Request{Op: ipc.OpNote, Note: note, Claimed: c.claim()}, left); err != nil {
+			return
+		}
+	}
 }
 
 func (c *vaultClient) List() ([]vault.Meta, error) {
@@ -160,13 +189,19 @@ func cmdHook(args []string) error {
 		}
 	}
 	cwd, _ := os.Getwd()
-	out := hook.Run(*agent, raw, hook.Hint{Event: *eventName, Getenv: os.Getenv, Cwd: cwd}, &vaultClient{agent: *agent, event: event}, policy())
+	// The answer goes out before anything is written to the audit log. A
+	// refusal must not wait for the vault: a tool that gives up on a slow
+	// hook lets the call through.
+	var notes []*ipc.Note
+	client := &vaultClient{agent: *agent, event: event, later: &notes}
+	out := hook.Run(*agent, raw, hook.Hint{Event: *eventName, Getenv: os.Getenv, Cwd: cwd}, client, policy())
 	if len(out.Stdout) > 0 {
 		os.Stdout.Write(append(out.Stdout, '\n'))
 	}
 	if out.Stderr != "" {
 		fmt.Fprintln(os.Stderr, out.Stderr)
 	}
+	client.sendNotes(notes)
 	if out.Exit != 0 {
 		// Some tools read a refusal from the exit status.
 		os.Exit(out.Exit)

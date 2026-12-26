@@ -18,7 +18,7 @@ Official pages were read on 25 December 2026. Where a page disagreed with the or
 
 If the vault is locked or not running, the protected paths are still refused, the session note says that masking is off, and nothing else is touched. A broken event gives no output and exit status 0: the hook command never fails on purpose. What happens when the command cannot run at all is each tool's own decision; see "When the hook itself fails".
 
-Every refusal and every masked output is written to the audit log as `hook:<what>`, with the tool's name as a claim.
+Every refusal and every masked output is written to the audit log as `hook:<what>`, with the tool's name as a claim. The answer to the AI tool goes out first. The hook then gives the vault two seconds to take its notes; a vault that hangs loses the note, and the refusal stands.
 
 ## How a tool call is checked against the protected list
 
