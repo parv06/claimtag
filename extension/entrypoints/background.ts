@@ -1,7 +1,7 @@
 import { Bridge } from '../lib/bridge';
-import { apply, before, type Edit } from '../lib/edits';
-import { look } from '../lib/engine';
-import type { Checked, CheckRequest, How, Message, Recent, Status } from '../lib/messages';
+import { apply, before, names, type Edit } from '../lib/edits';
+import { look, open, type Opened } from '../lib/engine';
+import type { Checked, CheckedFile, CheckFile, CheckRequest, How, Message, Recent, Status } from '../lib/messages';
 import { applyRules } from '../lib/rules';
 import { EVERY_SITE } from '../lib/sites';
 
@@ -50,36 +50,95 @@ export default defineBackground(() => {
     return !open;
   }
 
-  async function check(req: CheckRequest, site: string): Promise<Checked> {
-    if ((await allowList()).includes(site)) return { allowed: true, known: [], guesses: [] };
+  interface FromVault {
+    known: Edit[];
+    open: boolean; // the vault has looked through the text
+    unsure?: string;
+    tell?: string;
+  }
 
-    const answer = await bridge.ask({ op: 'mask', text: req.text, site, how: req.how });
-    const out: Checked = { allowed: false, known: [], guesses: [] };
+  // askVault looks for the secrets that are in the vault.
+  async function askVault(text: string, site: string, how: How): Promise<FromVault> {
+    const answer = await bridge.ask({ op: 'mask', text, site, how });
+    const out: FromVault = { known: [], open: false };
     if (typeof answer === 'string') {
       if (answer === 'failed') out.unsure = 'The vault did not answer, so its secrets were not looked for.';
     } else if (answer.ok) {
       out.known = answer.edits ?? [];
+      out.open = true;
       await vaultState(true);
     } else if (answer.code === 'locked' || answer.code === 'not-running') {
-      const how = answer.code === 'locked' ? 'locked. Run "claimtag unlock"' : 'not running. Start claimtagd';
-      if (await vaultState(false)) out.tell = `The vault is ${how}, or your own secrets are not recognised in this browser. What looks like a secret is still found.`;
+      const state = answer.code === 'locked' ? 'locked. Run "claimtag unlock"' : 'not running. Start claimtagd';
+      if (await vaultState(false)) out.tell = `The vault is ${state}, or your own secrets are not recognised in this browser. What looks like a secret is still found.`;
     } else {
       out.unsure = answer.code === 'too-large' ? 'It is too large for the vault to look through.' : 'The vault could not look through it.';
     }
+    return out;
+  }
 
+  // noMasks takes out what is a mask: one can have the shape of a key. The
+  // vault knows its own.
+  async function noMasks<T extends { value: string }>(list: T[], site: string, how: How): Promise<T[]> {
+    if (list.length === 0) return list;
+    const answer = await bridge.ask({ op: 'masks', values: list.slice(0, 1000).map((e) => e.value), site, how });
+    return typeof answer !== 'string' && answer.masks ? list.filter((_, i) => !answer.masks![i]) : list;
+  }
+
+  async function check(req: CheckRequest, site: string): Promise<Checked> {
+    if ((await allowList()).includes(site)) return { allowed: true, known: [], guesses: [] };
+    const vault = await askVault(req.text, site, req.how);
+    const out: Checked = { allowed: false, known: vault.known, guesses: [], unsure: vault.unsure, tell: vault.tell };
     const masked = apply(req.text, out.known);
     let { edits } = await search(masked, req.name);
-    if (edits.length > 0 && typeof answer !== 'string' && answer.ok) {
-      // A mask can have the shape of a key. The vault knows its own.
-      const values = edits.slice(0, 1000).map((e) => masked.slice(e.start, e.end));
-      const masks = await bridge.ask({ op: 'masks', values, site, how: req.how });
-      if (typeof masks !== 'string' && masks.masks) edits = edits.filter((_, i) => !masks.masks![i]);
-    }
+    if (vault.open) edits = await noMasks(edits.map((e) => ({ ...e, value: masked.slice(e.start, e.end) })), site, req.how);
     // In a file the lines behind a secret keep their numbers. In a message
     // the empty lines would only be in the way.
-    if (!req.name) edits = edits.map((e) => ({ ...e, with: e.with.trimEnd() }));
-    out.guesses = before(edits, out.known);
+    out.guesses = before(edits, out.known).map(({ start, end, name, ...e }) => ({ start, end, name, with: req.name ? e.with : e.with.trimEnd() }));
     await remember(site, req.how, [...out.known, ...out.guesses]);
+    return out;
+  }
+
+  // checkFile looks into a file that is not plain text.
+  async function checkFile(req: CheckFile, site: string): Promise<CheckedFile> {
+    const out: CheckedFile = { allowed: false, found: [], left: [] };
+    if ((await allowList()).includes(site)) return { ...out, allowed: true };
+    let opened: Opened;
+    try {
+      const letters = atob(req.data);
+      opened = await open(Uint8Array.from(letters, (c) => c.charCodeAt(0)), req.name);
+      searchWorks = true;
+    } catch {
+      searchWorks = false;
+      return { ...out, unsure: 'This browser does not run the search that looks into such a file.' };
+    }
+    out.left = opened.left;
+
+    // The vault gets the texts of many small files at once.
+    const batches: Opened['files'][] = [];
+    let size = Infinity;
+    for (const f of opened.files) {
+      if (size + f.text.length > 2 << 20) {
+        batches.push([]);
+        size = 0;
+      }
+      batches.at(-1)!.push(f);
+      size += f.text.length + 1;
+    }
+    for (const batch of batches) {
+      const vault = await askVault(batch.map((f) => f.text).join('\n'), site, req.how);
+      out.unsure ??= vault.unsure;
+      out.tell ??= vault.tell;
+      let from = 0;
+      for (const f of batch) {
+        const known = vault.known.filter((e) => e.start < from + f.text.length && e.end > from).map((e) => ({ ...e, start: e.start - from, end: e.end - from }));
+        from += f.text.length + 1;
+        let guesses = f.finds.filter((g) => !known.some((k) => k.start < g.end && g.start < k.end)).map((g) => ({ ...g, value: f.text.slice(g.start, g.end) }));
+        if (vault.open) guesses = await noMasks(guesses, site, req.how);
+        if (known.length + guesses.length === 0) continue;
+        out.found.push((f.path === req.name ? '' : `in ${f.path}: `) + names([...known, ...guesses]));
+        await remember(site, req.how, [...known, ...guesses]);
+      }
+    }
     return out;
   }
 
@@ -135,6 +194,8 @@ export default defineBackground(() => {
       switch (msg.kind) {
         case 'check':
           return check(msg, site);
+        case 'check-file':
+          return checkFile(msg, site);
         case 'status':
           return status(msg.site);
         case 'set-allowed': {

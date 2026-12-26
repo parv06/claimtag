@@ -4,23 +4,22 @@
 // The browser extension carries it, so that a page is guarded by the same
 // rules as a tool or a commit, with or without a vault on the machine.
 //
-// It is given a text and answers with what to put where. It opens no file,
-// no connection and no vault: the extension gives it a clock and random
-// numbers, and nothing else.
+// It is given a text or a file and answers with what it found in it. It opens
+// no file of the machine, no connection and no vault: the extension gives it a
+// clock and random numbers, and nothing else.
 package main
 
 import (
 	"encoding/json"
 	"unsafe"
 
-	"claimtag/internal/detect"
-	"claimtag/internal/edits"
+	"claimtag/internal/engine"
 )
 
 var in, out []byte
 
 // room returns where the caller writes its n bytes: a file name, or nothing,
-// and the text right behind it.
+// and the text or the file right behind it.
 //
 //go:wasmexport room
 func room(n int32) unsafe.Pointer {
@@ -28,21 +27,26 @@ func room(n int32) unsafe.Pointer {
 	return unsafe.Pointer(&in[0])
 }
 
-// look searches what was written, whose first name bytes are the name, and
-// returns how long the answer is.
+// look searches the text that was written, whose first name bytes are the
+// name, and returns how long the answer is.
 //
 //go:wasmexport look
 func look(name, n int32) int32 {
-	text := string(in[name:n])
-	found := detect.Edits(text, detect.Options{Name: string(in[:name]), Depth: detect.DefaultDepth}, nil)
+	return give(engine.Look(string(in[name:n]), string(in[:name])))
+}
+
+// open looks into the file that was written, in the same way.
+//
+//go:wasmexport open
+func open(name, n int32) int32 {
+	return give(engine.Open(in[name:n], string(in[:name])))
+}
+
+func give(answer any) int32 {
 	clear(in)
 	in = nil
-	if len(found) == 0 {
-		found = []edits.Edit{} // an empty list, and not null
-	}
-	edits.ToUTF16(text, found)
 	var err error
-	if out, err = json.Marshal(found); err != nil {
+	if out, err = json.Marshal(answer); err != nil {
 		return -1
 	}
 	return int32(len(out))

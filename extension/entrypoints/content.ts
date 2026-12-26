@@ -1,7 +1,7 @@
 import { apply, names, type Edit } from '../lib/edits';
 import { change, cursorAt, editable, insert, plain, textOf, type Field } from '../lib/fields';
 import { contentOf, hasNoText, transferOf } from '../lib/files';
-import type { Checked, CheckRequest, How } from '../lib/messages';
+import type { Checked, CheckedFile, CheckFile, CheckRequest, How } from '../lib/messages';
 import { Notices } from '../lib/notice';
 import { AI_SITES } from '../lib/sites';
 
@@ -76,6 +76,34 @@ export default defineContentScript({
       return { ...res, guesses: res.guesses.filter((g) => !left.has(text.slice(g.start, g.end))) };
     }
 
+    // askAbout looks into a file that is not plain text. It returns what the
+    // user has to know before the file may go.
+    const told = new Set<string>(); // files that were said not to be looked through
+    async function askAbout(f: File, data: Uint8Array, how: How): Promise<string> {
+      let res: CheckedFile | null = null;
+      try {
+        let letters = '';
+        for (let i = 0; i < data.length; i += 0x8000) letters += String.fromCharCode(...data.subarray(i, i + 0x8000));
+        const req: CheckFile = { kind: 'check-file', name: f.name, data: btoa(letters), how };
+        res = (await chrome.runtime.sendMessage(req)) as CheckedFile | null;
+      } catch {
+        /* the extension was updated, switched off or removed */
+      }
+      if (!res) return 'claimtag was updated or switched off. Reload this page.';
+      if (res.tell) notices.tell(res.tell);
+      if (res.found.length > 0) {
+        const more = res.found.length > 4 ? `; and ${res.found.length - 4} more files in it` : '';
+        return `${f.name} holds ${res.found.slice(0, 4).join('; ')}${more}. Nothing can be masked inside such a file.`;
+      }
+      if (res.unsure) return `${f.name}: ${res.unsure}`;
+      if (res.left.length > 0 && !told.has(f.name)) {
+        told.add(f.name);
+        const more = res.left.length > 3 ? ` and ${res.left.length - 3} more` : '';
+        notices.tell(`claimtag could not look through: ${res.left.slice(0, 3).join('; ')}${more}.`);
+      }
+      return '';
+    }
+
     // ---- what comes in as a whole: paste, drop, files ----------------------
 
     function stringsOf(data: DataTransfer): Load['strings'] {
@@ -117,10 +145,16 @@ export default defineContentScript({
       const asIs: File[] = [];
       const safe: File[] = [];
       for (const f of load.files) {
-        const content = hasNoText(f) ? { binary: true as const } : await contentOf(f);
+        if (hasNoText(f)) {
+          asIs.push(f);
+          safe.push(f);
+          continue;
+        }
+        const content = await contentOf(f);
         if (!('text' in content)) {
           asIs.push(f);
-          if ('tooLarge' in content) out.unsure.push(`${f.name} is over 8 MB and was not looked through.`);
+          const why = 'packed' in content ? await askAbout(f, content.packed, how) : `${f.name} is over ${content.tooLarge} and was not looked through.`;
+          if (why) out.unsure.push(why);
           else safe.push(f);
           continue;
         }

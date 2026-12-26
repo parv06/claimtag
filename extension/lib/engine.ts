@@ -9,6 +9,7 @@ interface Exports {
   _initialize(): void;
   room(n: number): number;
   look(name: number, n: number): number;
+  open(name: number, n: number): number;
   answer(): number;
 }
 
@@ -68,27 +69,43 @@ async function compile(): Promise<WebAssembly.Module> {
   return WebAssembly.compile(await new Response(stream).arrayBuffer());
 }
 
-// look says what to put in the place of everything in text that looks like a
-// secret. name is the file's name when the text is a file. It fails when the
-// module cannot run: a browser can be set up to refuse WebAssembly.
-export async function look(text: string, name = ''): Promise<Edit[]> {
+// What open found in a file that is not plain text.
+export interface Opened {
+  files: { path: string; text: string; finds: Edit[] }[];
+  left: string[]; // "path: reason", for what was not looked through
+}
+
+// ask gives the module a name and a text or a file, and returns its answer.
+// It fails when the module cannot run: a browser can be set up to refuse
+// WebAssembly.
+async function ask(what: 'look' | 'open', body: Uint8Array, name: string): Promise<unknown> {
   compiled ??= compile();
   const module = await compiled;
   running ??= start(module);
   const engine = running;
   try {
-    const encoder = new TextEncoder();
-    const head = encoder.encode(name);
-    const body = encoder.encode(text);
+    const head = new TextEncoder().encode(name);
     const at = engine.room(head.length + body.length);
     const memory = new Uint8Array(engine.memory.buffer, at, head.length + body.length);
     memory.set(head);
     memory.set(body, head.length);
-    const n = engine.look(head.length, head.length + body.length);
+    const n = engine[what](head.length, head.length + body.length);
     if (n < 0) throw new Error('the search gave no answer');
-    return JSON.parse(new TextDecoder().decode(new Uint8Array(engine.memory.buffer, engine.answer(), n))) as Edit[];
+    return JSON.parse(new TextDecoder().decode(new Uint8Array(engine.memory.buffer, engine.answer(), n)));
   } catch (err) {
     running = null; // it is in no state to go on: the next text gets a new one
     throw err;
   }
+}
+
+// look says what to put in the place of everything in text that looks like a
+// secret. name is the file's name when the text is a file.
+export async function look(text: string, name = ''): Promise<Edit[]> {
+  return (await ask('look', new TextEncoder().encode(text), name)) as Edit[];
+}
+
+// open looks into an archive, an Office document or any other file that is
+// not plain text.
+export async function open(file: Uint8Array, name: string): Promise<Opened> {
+  return (await ask('open', file, name)) as Opened;
 }

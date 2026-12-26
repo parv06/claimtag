@@ -8,7 +8,8 @@ Keeps secrets out of web pages: it masks them as you paste, type, drop or attach
 | --- | --- | --- |
 | Paste or drop text | The mask goes in, in its place | It is held back, and you are asked: masked, as it is, or not at all |
 | Type | It is replaced when you stop typing | You are asked whether to mask it |
-| Paste, drop or attach a file with text in it (up to 8 MB) | The page gets a masked copy | You are asked: a masked copy, the file as it is, or neither |
+| Paste, drop or attach a file of plain text (up to 8 MB) | The page gets a masked copy | You are asked: a masked copy, the file as it is, or neither |
+| The same with a zip or tar archive, a Word, Excel, PowerPoint or OpenDocument file, a database, a program (up to 32 MB) | You are asked: the file as it is, or not at all. Nothing can be masked inside such a file | The same |
 
 Enter, and a click anywhere outside the field, wait while a changed text is checked. While a question is open, neither sends the text.
 
@@ -31,7 +32,8 @@ On the AI chat sites listed in `lib/sites.ts`, and nowhere else. "Protect every 
 
 ## What it does not do
 
-- It does not look into pictures, PDFs, zip files or Office documents. They go in as they are.
+- It does not read pictures and sound, and says nothing about them.
+- It does not look through PDFs, 7z and rar archives, files with a password, or Office files of the kind before 2007. They go in as they are, and it says once for each that it could not look.
 - It holds back a dropped folder, and does not look into it.
 - It does not see a desktop app, or a page it has no permission for.
 - It does not see a file that a site opens in another way than with a file button, a paste or a drop.

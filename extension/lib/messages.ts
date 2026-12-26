@@ -22,6 +22,23 @@ export interface Checked {
   tell?: string; // something the user should know once, such as a locked vault
 }
 
+// A file that is not plain text. Nothing in it can be replaced, so it goes
+// as it is or not at all.
+export interface CheckFile {
+  kind: 'check-file';
+  name: string;
+  data: string; // in base64: a message between the parts of an extension is JSON
+  how: How;
+}
+
+export interface CheckedFile {
+  allowed: boolean;
+  found: string[]; // one line for each file in it that holds something
+  left: string[]; // what in it was not looked through, and why
+  unsure?: string;
+  tell?: string;
+}
+
 export interface StatusRequest {
   kind: 'status';
   site?: string;
@@ -53,4 +70,4 @@ export interface SyncEverySite {
   kind: 'sync-every-site';
 }
 
-export type Message = CheckRequest | StatusRequest | SetAllowed | SyncEverySite;
+export type Message = CheckRequest | CheckFile | StatusRequest | SetAllowed | SyncEverySite;

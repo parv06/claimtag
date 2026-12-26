@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { zip } from '../zip';
 import { dropFile, dropText, extensionDir, fixtures, got, paste, pasteAll, start, textOf, type World } from './harness';
 
 const stripe = fixtures.secrets[0]!; // a fake key in a provider's format
@@ -402,6 +403,41 @@ test.describe('ways into a page', () => {
     expect((await got(w.page)).files).toHaveLength(1);
     await answer(w, 'Use the file as it is');
     await expect.poll(async () => (await got(w.page)).files.length).toBe(2);
+  });
+
+  test('an archive, a document and a database are looked into', async () => {
+    const env = `NAME=shop\nSTRIPE=${stripe.value}\nDB_PASSWORD=Xk29dLmQ81zPqR7v\n`;
+    const files = {
+      'backup.zip': zip({ 'readme.txt': 'nothing in it', 'app/.env': env }),
+      'plan.docx': zip({ 'word/document.xml': `<w:document><w:p><w:r><w:t>it is ${unknown.slice(0, 9)}</w:t></w:r><w:r><w:t>${unknown.slice(9)}</w:t></w:r></w:p></w:document>` }),
+      'app.db': Buffer.from(`SQLite format 3\0\0\0alice${unknown}\0\0`),
+    };
+    const says = {
+      'backup.zip': `backup.zip holds in app/.env: ${stripe.name}, a value under a name that says secret`,
+      'plan.docx': 'plan.docx holds in word/document.txt: GitHub token',
+      'app.db': 'app.db holds GitHub token',
+    };
+    for (const [name, buffer] of Object.entries(files)) {
+      await w.page.setInputFiles('#file', { name, mimeType: '', buffer });
+      await expect(notice(w)).toContainText(says[name as keyof typeof says]);
+      await expect(notice(w)).toContainText('Nothing can be masked inside such a file.');
+      expect((await got(w.page)).files).toEqual([]);
+      await notice(w).getByRole('button', { name: 'Cancel' }).click();
+    }
+    expect((await got(w.page)).files).toEqual([]);
+    await w.page.setInputFiles('#file', { name: 'app.db', mimeType: '', buffer: files['app.db'] });
+    await notice(w).getByRole('button', { name: 'Use the file as it is' }).click();
+    await expect.poll(async () => (await got(w.page)).files.map((f) => f.name)).toEqual(['app.db']);
+  });
+
+  test('a document with nothing in it goes through, and a PDF with a word about it', async () => {
+    const clean = zip({ 'word/document.xml': '<w:document><w:p><w:r><w:t>Minutes of the meeting</w:t></w:r></w:p></w:document>' });
+    await w.page.setInputFiles('#file', { name: 'minutes.docx', mimeType: '', buffer: clean });
+    await expect.poll(async () => (await got(w.page)).files.map((f) => f.name)).toEqual(['minutes.docx']);
+    await expect(notice(w)).toHaveCount(0);
+    await w.page.setInputFiles('#file', { name: 'letter.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7\n\0\0') });
+    await expect.poll(async () => (await got(w.page)).files.map((f) => f.name)).toEqual(['minutes.docx', 'letter.pdf']);
+    await expect(notice(w)).toContainText('could not look through: letter.pdf: a PDF.');
   });
 
   test('a file and a folder that are really dropped', async () => {

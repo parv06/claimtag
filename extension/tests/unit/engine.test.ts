@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { apply } from '../../lib/edits';
-import { look } from '../../lib/engine';
+import { look, open } from '../../lib/engine';
+import { zip } from '../zip';
 
 // Made up. The halves are put together here, so that no scanner takes this
 // file for a leak.
@@ -41,5 +42,27 @@ describe('the search, as the browser runs it', () => {
     expect(await hide(`${long}\n${stripe}`)).toBe(`${long}\n[hidden by claimtag: Stripe secret key (1)]`);
     expect(performance.now() - started).toBeLessThan(10_000);
     expect(await hide(stripe)).toBe('[hidden by claimtag: Stripe secret key (1)]');
+  });
+});
+
+describe('a file that is not plain text', () => {
+  const what = async (data: Buffer, name: string) => {
+    const got = await open(data, name);
+    return { found: got.files.filter((f) => f.finds.length > 0).map((f) => `${f.path}: ${f.text.slice(f.finds[0]!.start, f.finds[0]!.end)}`), left: got.left };
+  };
+
+  it('is opened: an archive, a document, a database', async () => {
+    const files = { 'a.txt': 'nothing in it', 'app/.env': 'DB_PASSWORD=Xk29dLmQ81zPqR7v\n' };
+    expect(await what(zip(files), 'backup.zip')).toEqual({ found: ['app/.env: Xk29dLmQ81zPqR7v'], left: [] });
+    expect(await what(zip({ 'in/b.zip': zip(files) }), 'c.zip')).toEqual({ found: ['in/b.zip!/app/.env: Xk29dLmQ81zPqR7v'], left: [] });
+    const word = `<w:document><w:p><w:r><w:t>key ${stripe.slice(0, 12)}</w:t></w:r><w:r><w:t>${stripe.slice(12)}</w:t></w:r></w:p></w:document>`;
+    expect(await what(zip({ 'word/document.xml': word }), 'plan.docx')).toEqual({ found: [`word/document.txt: ${stripe}`], left: [] });
+    expect(await what(Buffer.from(`SQLite format 3\0\0\0alice ${stripe}\0\0`), 'app.db')).toEqual({ found: [`app.db: ${stripe}`], left: [] });
+  });
+
+  it('says what it could not look through', async () => {
+    expect(await what(zip({ 'x.7z': '7z\xbc' }), 'a.zip')).toEqual({ found: [], left: [] });
+    expect(await what(Buffer.from('%PDF-1.7\n'), 'letter.pdf')).toEqual({ found: [], left: ['letter.pdf: a PDF'] });
+    expect(await what(Buffer.from('PK\x03\x04 not really'), 'b.zip')).toEqual({ found: [], left: ['b.zip: damaged'] });
   });
 });

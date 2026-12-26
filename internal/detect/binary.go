@@ -3,16 +3,12 @@ package detect
 import (
 	"bytes"
 	"sort"
-	"strings"
 )
 
 // SearchBinary searches data that is not text: a compiled program, a
 // database, the notes that a camera or a program left in a picture. It looks
-// at the runs of readable characters in it.
-//
-// Only what has a form of its own counts there: the shape of a well-known
-// key, a private key, an address with a login. A name next to a value says
-// little among the scraps of a program.
+// at the runs of readable characters in it, and says where in the data a find
+// stands. See Options.Scraps for what counts.
 func SearchBinary(data []byte, opt Options) []Find {
 	text, runs := readable(data)
 	if len(text) == 0 {
@@ -22,18 +18,21 @@ func SearchBinary(data []byte, opt Options) []Find {
 		i := sort.Search(len(runs), func(i int) bool { return runs[i].text > pos }) - 1
 		return min(runs[i].data+(pos-runs[i].text)*runs[i].step, len(data))
 	}
-	var out []Find
-	left := room
-	in := place{practice: placeOf(opt.Name).practice, joined: true}
-	for _, f := range resolve(look(text, in, false, opt.Depth, &left)) {
-		if !strings.HasPrefix(f.Rule, "format/") && f.Rule != "url-password" {
-			continue
-		}
+	opt.Scraps = true
+	out := Search(text, opt)
+	for i := range out {
+		f := &out[i]
 		f.Start, f.End = back(f.Start), back(f.End-1)+1
 		f.Line = 1 + bytes.Count(data[:f.Start], []byte{'\n'})
-		out = append(out, f)
 	}
 	return out
+}
+
+// Readable returns the runs of readable characters in data, each on lines of
+// its own.
+func Readable(data []byte) []byte {
+	text, _ := readable(data)
+	return text
 }
 
 // minRun is the shortest run of readable characters that is looked at. Eight

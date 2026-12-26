@@ -17,6 +17,7 @@ package detect
 
 import (
 	"bytes"
+	"slices"
 	"sort"
 	"strings"
 
@@ -83,6 +84,11 @@ type Options struct {
 	// Depth is how many encodings inside each other are opened. 0 opens
 	// none.
 	Depth int
+	// Scraps says that the text is what Readable made of a file that is not
+	// text. Only what has a form of its own counts there: the shape of a
+	// well-known key, a private key, an address with a login. A name next to
+	// a value says little among the scraps of a program.
+	Scraps bool
 }
 
 // DefaultDepth is how deep encodings are opened by the callers that have no
@@ -110,8 +116,15 @@ func Search(text []byte, opt Options) []Find {
 // searchAll is Search, and says whether there is more than it returns.
 func searchAll(text []byte, opt Options) (out []Find, more bool) {
 	left := room
-	out = look(text, placeOf(opt.Name), false, opt.Depth, &left)
+	in := placeOf(opt.Name)
+	if opt.Scraps {
+		in = place{practice: in.practice, joined: true}
+	}
+	out = look(text, in, false, opt.Depth, &left)
 	more = len(out) >= maxFinds
+	if opt.Scraps {
+		out = slices.DeleteFunc(out, func(f Find) bool { return !strings.HasPrefix(f.Rule, "format/") && f.Rule != "url-password" })
+	}
 	out = resolve(out)
 	line, pos := 1, 0
 	for i := range out {
