@@ -92,6 +92,9 @@ type Options struct {
 	// Is says what the text is: with no name beside a value, that decides
 	// how the value is judged.
 	Is Extent
+	// Personal asks for the numbers of people as well: payment cards, bank
+	// accounts, identity numbers.
+	Personal bool
 }
 
 // Extent says of a text whether it is all there is.
@@ -142,6 +145,7 @@ func searchAll(text []byte, opt Options) (out []Find, more bool) {
 	} else if in.is = opt.Is; in.is != Piece && secretFile(opt.Name) {
 		in.is = Secret
 	}
+	in.personal = opt.Personal && !opt.Scraps && in.kind != kindLock
 	out = look(text, in, false, opt.Depth, &left)
 	more = len(out) >= maxFinds
 	if opt.Scraps {
@@ -247,6 +251,9 @@ func look(text []byte, p place, decoded bool, depth int, left *int) []Find {
 		s.structure()
 		if s.is != Piece && s.kind != kindLock {
 			s.alone()
+		}
+		if s.personal {
+			s.numbers()
 		}
 	}
 	if depth <= 0 {

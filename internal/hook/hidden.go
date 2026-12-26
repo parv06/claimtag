@@ -23,7 +23,7 @@ func newMasking(ev Event, v Vault, p Policy) *masking {
 	m := &masking{vault: v, hider: &detect.Hider{Keep: v.IsMask}, left: maxGuess}
 	file := outputFile(ev)
 	m.off = p.KnownOnly || setAside(ev, file)
-	m.opt = detect.Options{Name: file, Depth: detect.DefaultDepth}
+	m.opt = detect.Options{Name: file, Depth: detect.DefaultDepth, Personal: p.Personal}
 	if m.is = detect.Whole; detect.PrintsSecret(ev.Command) {
 		m.is = detect.Secret
 	}
@@ -232,7 +232,7 @@ func promptGuess(prompt string, v Vault, p Policy) Decision {
 	allowed := detect.Allowed(text)
 	var places, seen []string
 	n := 0
-	for _, f := range detect.Search(text, detect.Options{Depth: detect.DefaultDepth, Is: detect.Message}) {
+	for _, f := range detect.Search(text, detect.Options{Depth: detect.DefaultDepth, Is: detect.Message, Personal: p.Personal}) {
 		if f.Sure < detect.Likely || allowed(f) || v.IsMask(prompt[f.Start:f.End]) {
 			continue
 		}

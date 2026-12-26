@@ -47,7 +47,7 @@ func TestOpen(t *testing.T) {
 		"latin.txt", "caf\xe9 token "+token+"\n",
 		"old.rar", "Rar!\x1a\x07\x00 closed",
 	)
-	got := Open(data, "backup.zip")
+	got := Open(data, "backup.zip", false)
 	want := map[string][]string{"config/.env": {"qR7vT2nM9kLp4xWz"}, "notes.txt": nil, "app.db": {token}, "latin.txt": {token}}
 	for _, f := range got.Files {
 		w, ok := want[f.Path]
@@ -65,16 +65,16 @@ func TestOpen(t *testing.T) {
 }
 
 func TestOpenWhatIsNoArchive(t *testing.T) {
-	got := Open([]byte("\x7fELF\x00\x00\x00"+token+"\x00\x00"), "tool")
+	got := Open([]byte("\x7fELF\x00\x00\x00"+token+"\x00\x00"), "tool", false)
 	if len(got.Files) != 1 || got.Files[0].Path != "tool" || !slices.Equal(at(got.Files[0]), []string{token}) || len(got.Left) != 0 {
 		t.Errorf("a program: %+v", got)
 	}
-	got = Open([]byte("%PDF-1.7\n%\x00\xe2\xe3\n"), "letter.pdf")
+	got = Open([]byte("%PDF-1.7\n%\x00\xe2\xe3\n"), "letter.pdf", false)
 	if !slices.Equal(got.Left, []string{"letter.pdf: a PDF"}) {
 		t.Errorf("a PDF: %+v", got)
 	}
 	// Nothing at all is an answer with two empty lists.
-	raw, _ := json.Marshal(Open([]byte{0, 1, 2}, "x"))
+	raw, _ := json.Marshal(Open([]byte{0, 1, 2}, "x", false))
 	if string(raw) != `{"files":[],"left":[]}` {
 		t.Errorf("nothing in it: %s", raw)
 	}
@@ -83,7 +83,7 @@ func TestOpenWhatIsNoArchive(t *testing.T) {
 func TestOpenStopsAtItsLimit(t *testing.T) {
 	defer func(n int) { maxText = n }(maxText)
 	maxText = 1000
-	got := Open(zipped(t, "a.txt", strings.Repeat("a text ", 100), "b.txt", strings.Repeat("b text ", 100), "c.txt", "a short one"), "x.zip")
+	got := Open(zipped(t, "a.txt", strings.Repeat("a text ", 100), "b.txt", strings.Repeat("b text ", 100), "c.txt", "a short one"), "x.zip", false)
 	if len(got.Files) != 2 || !slices.Equal(got.Left, []string{"b.txt: more text than is looked at in one file"}) {
 		t.Errorf("%d files, left %q", len(got.Files), got.Left)
 	}

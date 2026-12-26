@@ -69,6 +69,8 @@ make a scan fail.
                  too (an original always is one; every scan of something that
                  is about to be recorded or sent implies --strict)
   --possible     list the places that may hold a secret as well
+  --personal     look for payment cards, bank accounts (IBAN) and identity
+                 numbers, too; CLAIMTAG_PERSONAL=on does the same everywhere
   --json         print the findings as JSON
   --sarif        print the findings as SARIF 2.1.0, for code scanning
   --exclude GLOB skip paths that match; may be repeated
@@ -160,6 +162,11 @@ func (f finding) sentence() string {
 	return may + "the value of " + f.What + " looks like a secret by its name. If it is real, " + store
 }
 
+// personal asks for the numbers of people as well: payment cards, bank
+// accounts, identity numbers. A setting of the environment reaches the hooks
+// of git and of the AI tools, which nobody types the options of.
+var personal = os.Getenv("CLAIMTAG_PERSONAL") == "on"
+
 // unknown is a place in a text that looks like a secret the vault does not
 // know, in the words of a report.
 type unknown struct {
@@ -173,7 +180,7 @@ type unknown struct {
 //
 // whole says that text is a whole file and not a piece of one.
 func unknowns(name string, text []byte, askVault, whole bool) []unknown {
-	opt := detect.Options{Name: name, Depth: detect.DefaultDepth}
+	opt := detect.Options{Name: name, Depth: detect.DefaultDepth, Personal: personal}
 	if whole {
 		opt.Is = detect.Whole
 	}
@@ -1080,6 +1087,7 @@ func cmdScan(args []string) error {
 	strict := fset.Bool("strict", false, "")
 	needVault := fset.Bool("require-vault", false, "")
 	possible := fset.Bool("possible", false, "")
+	fset.BoolVar(&personal, "personal", personal, "")
 	asJSON := fset.Bool("json", false, "")
 	asSARIF := fset.Bool("sarif", false, "")
 	help := fset.Bool("help", false, "")

@@ -631,6 +631,24 @@ test.describe('without the vault (rules mode)', () => {
     await expect(w.page.locator('#box')).toHaveValue(`pw ${password.value}`);
   });
 
+  test('a card number is asked about once the user has turned that on', async () => {
+    const text = 'my card is 4532 0198 7654 3215'; // made up; its check digit is right
+    await paste(w.page, '#box', text);
+    await expect(w.page.locator('#box')).toHaveValue(text);
+    const popup = await w.popup();
+    await expect(popup.locator('#personal')).not.toBeChecked();
+    await popup.locator('#personal').check();
+    await expect.poll(() => popup.evaluate(async () => (await chrome.storage.local.get('personal')).personal)).toBe(true);
+    await w.page.goto(w.url);
+    await paste(w.page, '#box', text);
+    await expect(notice(w)).toContainText('a payment card number');
+    await answer(w, 'Insert masked');
+    await expect(w.page.locator('#box')).toHaveValue('my card is [hidden by claimtag: a payment card number (1)]');
+    await popup.locator('#personal').uncheck();
+    await expect.poll(() => popup.evaluate(async () => (await chrome.storage.local.get('personal')).personal)).toBe(false);
+    await popup.close();
+  });
+
   test('the popup says that there is no vault, and that the search runs', async () => {
     const popup = await w.popup();
     await expect(popup.locator('#vault')).toContainText('No link to a vault');

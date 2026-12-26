@@ -50,6 +50,7 @@ export interface Status {
   search: boolean; // the search for unknown secrets runs in this browser
   everySite: boolean;
   allowed: boolean; // the asked site is on the allow list
+  personal: boolean; // card, account and identity numbers are looked for, too
   recent: Recent[];
 }
 
@@ -66,8 +67,14 @@ export interface SetAllowed {
   allowed: boolean;
 }
 
+export interface SetPersonal {
+  kind: 'set-personal';
+  on: boolean;
+  site?: string; // the page the popup is open on, for the answer
+}
+
 export interface SyncEverySite {
   kind: 'sync-every-site';
 }
 
-export type Message = CheckRequest | CheckFile | StatusRequest | SetAllowed | SyncEverySite;
+export type Message = CheckRequest | CheckFile | StatusRequest | SetAllowed | SetPersonal | SyncEverySite;

@@ -41,6 +41,7 @@ func main() {
 	ext := flag.String("ext", "", "only files with this ending, such as .md")
 	depth := flag.Int("depth", detect.DefaultDepth, "how many encodings inside each other are opened")
 	rule := flag.String("rule", "", "with -show: only this rule")
+	personal := flag.Bool("personal", false, "look for the numbers of people, too")
 	packed := flag.Bool("packed", false, "search what is not text, and the files in archives, in place of text files")
 	pairs := flag.Bool("pairs", false, "work out the table of letter pairs from the comments of Go files below DIR")
 	flag.Parse()
@@ -70,7 +71,7 @@ func main() {
 			return
 		}
 		start := time.Now()
-		opt := detect.Options{Name: path, Depth: *depth, Is: detect.Whole}
+		opt := detect.Options{Name: path, Depth: *depth, Is: detect.Whole, Personal: *personal}
 		var finds []detect.Find
 		if notText(data) {
 			finds = detect.SearchBinary(data, opt)

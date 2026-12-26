@@ -57,6 +57,11 @@ func searchUnder(name, value string, opt Options) (out []Find, more bool) {
 	if name == "" || len(name) > maxName || p.kind == kindLock {
 		return out, more
 	}
+	for i := range out {
+		if ofPerson(out[i], name) {
+			out[i].Sure = Likely
+		}
+	}
 	from := len(value) - len(strings.TrimLeft(value, " \t\r\n"))
 	to := len(strings.TrimRight(value, " \t\r\n"))
 	if from >= to {

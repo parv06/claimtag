@@ -16,13 +16,14 @@ import (
 )
 
 // Look says what to put in the place of everything in text that looks like a
-// secret. The places are counted as JavaScript counts them.
-func Look(text, name string) []edits.Edit {
+// secret, and of the numbers of people when personal is set. The places are
+// counted as JavaScript counts them.
+func Look(text, name string, personal bool) []edits.Edit {
 	is := detect.Message
 	if name != "" {
 		is = detect.Whole // a file
 	}
-	return look(text, detect.Options{Name: name, Depth: detect.DefaultDepth, Is: is})
+	return look(text, detect.Options{Name: name, Depth: detect.DefaultDepth, Is: is, Personal: personal})
 }
 
 func look(text string, opt detect.Options) []edits.Edit {
@@ -57,11 +58,11 @@ var maxText = 16 << 20
 // document it gives the files in it, by the names they have there; of anything
 // else, the readable characters. The text comes along because the vault has to
 // look through it, too.
-func Open(data []byte, name string) Opened {
+func Open(data []byte, name string, personal bool) Opened {
 	out := Opened{Files: []File{}, Left: []string{}}
 	room := maxText
 	add := func(path string, body []byte) {
-		opt := detect.Options{Name: path, Depth: detect.DefaultDepth, Is: detect.Whole}
+		opt := detect.Options{Name: path, Depth: detect.DefaultDepth, Is: detect.Whole, Personal: personal}
 		text, ok := plain(body)
 		if !ok {
 			opt.Scraps = true

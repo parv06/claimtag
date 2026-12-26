@@ -16,6 +16,13 @@ export default defineBackground(() => {
     return Array.isArray(got.allow) ? (got.allow as string[]) : [];
   }
 
+  // personal says whether the numbers of people are looked for, too: cards,
+  // bank accounts, identity numbers. It is off until the user turns it on.
+  async function personal(): Promise<boolean> {
+    const got = await chrome.storage.local.get('personal');
+    return got.personal === true;
+  }
+
   // remember keeps the last items for the popup: a name and a mask, never
   // the text that was checked. It lives in session storage and is gone when
   // the browser closes.
@@ -31,7 +38,7 @@ export default defineBackground(() => {
   // search looks for what nobody has told the vault about.
   async function search(text: string, name = ''): Promise<{ edits: Edit[]; full: boolean }> {
     try {
-      const edits = await look(text, name);
+      const edits = await look(text, name, await personal());
       searchWorks = true;
       return { edits, full: true };
     } catch {
@@ -105,7 +112,7 @@ export default defineBackground(() => {
     let opened: Opened;
     try {
       const letters = atob(req.data);
-      opened = await open(Uint8Array.from(letters, (c) => c.charCodeAt(0)), req.name);
+      opened = await open(Uint8Array.from(letters, (c) => c.charCodeAt(0)), req.name, await personal());
       searchWorks = true;
     } catch {
       searchWorks = false;
@@ -155,6 +162,7 @@ export default defineBackground(() => {
       search: searchWorks,
       everySite: await chrome.permissions.contains({ origins: EVERY_SITE }),
       allowed: site ? (await allowList()).includes(site) : false,
+      personal: await personal(),
       recent: Array.isArray(got.recent) ? (got.recent as Recent[]) : [],
     };
   }
@@ -207,6 +215,10 @@ export default defineBackground(() => {
           await chrome.storage.local.set({ allow: list });
           return status(msg.site);
         }
+        case 'set-personal':
+          if (!sender.url?.startsWith(chrome.runtime.getURL(''))) return null;
+          await chrome.storage.local.set({ personal: msg.on });
+          return status(msg.site);
         case 'sync-every-site':
           await syncEverySite();
           return status();

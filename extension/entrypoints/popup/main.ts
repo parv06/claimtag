@@ -53,6 +53,7 @@ async function main() {
     $<HTMLInputElement>('allow').checked = s.allowed;
     $<HTMLInputElement>('allow').disabled = !site;
     $<HTMLInputElement>('every').checked = s.everySite;
+    $<HTMLInputElement>('personal').checked = s.personal;
     $('every-hint').textContent = s.everySite
       ? 'On: pages opened from now on are protected. Reload pages that are already open.'
       : 'Off: only the AI chat sites in the built-in list are protected.';
@@ -75,6 +76,10 @@ async function main() {
 
   $<HTMLInputElement>('allow').addEventListener('change', async (e) => {
     show(await send({ kind: 'set-allowed', site, allowed: (e.target as HTMLInputElement).checked }));
+  });
+
+  $<HTMLInputElement>('personal').addEventListener('change', async (e) => {
+    show(await send({ kind: 'set-personal', on: (e.target as HTMLInputElement).checked, site }));
   });
 
   // The browser shows its own permission question. It must be asked here,

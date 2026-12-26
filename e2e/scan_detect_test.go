@@ -85,3 +85,29 @@ func TestScanStopsUnknownSecretsAtTheCommit(t *testing.T) {
 		t.Errorf("the allow word: exit %d\n%s%s", res.code, res.stdout, res.stderr)
 	}
 }
+
+// Payment cards, bank accounts and identity numbers are looked for when that
+// is asked for: with the option, or with the variable that reaches the hooks.
+func TestScanForNumbersOfPeople(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	w := start(t)
+	w.setup()
+	repo, git := newRepo(t, w)
+	const card, account = "4532 0198 7654 3215", "DE10 1234 5678 0987 6543 21" // made up; the check digits are right
+	tree(t, repo, map[string]string{"orders.txt": "card " + card + "\nIBAN " + account + "\n"})
+	git("add", "orders.txt")
+	if res := w.run("", "", "scan", "--staged", repo); res.code != 0 {
+		t.Errorf("not asked for: exit %d\n%s%s", res.code, res.stdout, res.stderr)
+	}
+	res := w.run("", "", "scan", "--staged", repo, "--personal")
+	if all := res.stdout + res.stderr; res.code == 0 || !strings.Contains(all, "orders.txt:1") || !strings.Contains(all, "a payment card number") ||
+		!strings.Contains(all, "orders.txt:2") || !strings.Contains(all, "(IBAN)") || strings.Contains(all, "7654") || strings.Contains(all, "0987") {
+		t.Errorf("--personal: exit %d\n%s", res.code, all)
+	}
+	w.extraEnv = append(w.extraEnv, "CLAIMTAG_PERSONAL=on")
+	if res := w.run("", "", "scan", "--staged", repo); res.code == 0 {
+		t.Errorf("CLAIMTAG_PERSONAL=on: exit 0\n%s%s", res.stdout, res.stderr)
+	}
+}

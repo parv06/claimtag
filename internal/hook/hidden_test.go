@@ -166,6 +166,28 @@ func TestUnknownSecretsInPrompts(t *testing.T) {
 	}
 }
 
+// The number of a payment card is no secret of a program. It is left alone
+// until the owner asks for it.
+func TestNumbersOfPeople(t *testing.T) {
+	_, project, policy := testHome(t)
+	const card = "4532 0198 7654 3215" // made up; its check digit is right
+	prompt := obj{"hook_event_name": "UserPromptSubmit", "cwd": project, "prompt": "pay with my card " + card}
+	output := obj{"hook_event_name": "PostToolUse", "cwd": project, "tool_name": "Bash", "tool_input": obj{"command": "cat order.txt"},
+		"tool_response": obj{"stdout": "card: " + card + "\n", "stderr": "", "interrupted": false, "isImage": false}}
+	for _, ev := range []obj{prompt, output} {
+		if out, _ := ask(t, "claude-code", &fakeVault{}, policy, ev); out != "" {
+			t.Errorf("not asked for, and still: %s", out)
+		}
+	}
+	policy.Personal = true
+	if out, m := ask(t, "claude-code", &fakeVault{}, policy, prompt); m["decision"] != "block" || !strings.Contains(out, "a payment card number") || strings.Contains(out, "7654") {
+		t.Errorf("a prompt with a card number: %s", out)
+	}
+	if out, _ := ask(t, "claude-code", &fakeVault{}, policy, output); !strings.Contains(out, "card: [hidden by claimtag: a payment card number (1)]") || strings.Contains(out, "7654") {
+		t.Errorf("tool output with a card number: %s", out)
+	}
+}
+
 // A note that stands for a hidden value must not take the value's place in a
 // file.
 func TestStandInsAreNotWritten(t *testing.T) {

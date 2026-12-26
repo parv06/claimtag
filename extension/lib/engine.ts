@@ -8,8 +8,8 @@ interface Exports {
   memory: WebAssembly.Memory;
   _initialize(): void;
   room(n: number): number;
-  look(name: number, n: number): number;
-  open(name: number, n: number): number;
+  look(name: number, n: number, personal: number): number;
+  open(name: number, n: number, personal: number): number;
   answer(): number;
 }
 
@@ -78,7 +78,7 @@ export interface Opened {
 // ask gives the module a name and a text or a file, and returns its answer.
 // It fails when the module cannot run: a browser can be set up to refuse
 // WebAssembly.
-async function ask(what: 'look' | 'open', body: Uint8Array, name: string): Promise<unknown> {
+async function ask(what: 'look' | 'open', body: Uint8Array, name: string, personal: boolean): Promise<unknown> {
   compiled ??= compile();
   const module = await compiled;
   running ??= start(module);
@@ -89,7 +89,7 @@ async function ask(what: 'look' | 'open', body: Uint8Array, name: string): Promi
     const memory = new Uint8Array(engine.memory.buffer, at, head.length + body.length);
     memory.set(head);
     memory.set(body, head.length);
-    const n = engine[what](head.length, head.length + body.length);
+    const n = engine[what](head.length, head.length + body.length, personal ? 1 : 0);
     if (n < 0) throw new Error('the search gave no answer');
     return JSON.parse(new TextDecoder().decode(new Uint8Array(engine.memory.buffer, engine.answer(), n)));
   } catch (err) {
@@ -99,13 +99,14 @@ async function ask(what: 'look' | 'open', body: Uint8Array, name: string): Promi
 }
 
 // look says what to put in the place of everything in text that looks like a
-// secret. name is the file's name when the text is a file.
-export async function look(text: string, name = ''): Promise<Edit[]> {
-  return (await ask('look', new TextEncoder().encode(text), name)) as Edit[];
+// secret, and of the numbers of people when personal is set. name is the
+// file's name when the text is a file.
+export async function look(text: string, name = '', personal = false): Promise<Edit[]> {
+  return (await ask('look', new TextEncoder().encode(text), name, personal)) as Edit[];
 }
 
 // open looks into an archive, an Office document or any other file that is
 // not plain text.
-export async function open(file: Uint8Array, name: string): Promise<Opened> {
-  return (await ask('open', file, name)) as Opened;
+export async function open(file: Uint8Array, name: string, personal = false): Promise<Opened> {
+  return (await ask('open', file, name, personal)) as Opened;
 }

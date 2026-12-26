@@ -27,6 +27,7 @@ type place struct {
 	exported bool // a table that a program wrote: .csv
 	joined   bool // not text, but the readable parts of something else
 	is       Extent
+	personal bool // the numbers of people are looked for, too
 }
 
 var (

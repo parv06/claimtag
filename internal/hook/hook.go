@@ -115,6 +115,9 @@ type Policy struct {
 	// KnownOnly leaves alone what looks like a secret and is not in the
 	// vault: see hidden.go.
 	KnownOnly bool
+	// Personal treats the numbers of people like secrets: payment cards,
+	// bank accounts, identity numbers.
+	Personal bool
 
 	// disk counts down the folders one event may still list to follow
 	// wildcards through links; nil means a fresh count for each pattern.

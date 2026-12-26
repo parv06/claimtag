@@ -36,6 +36,18 @@ Names are read word by word, so `awsSecretAccessKey`, `AWS_SECRET_ACCESS_KEY` an
 
 Everything is looked for in the text as it is and inside base64, hexadecimal, base32, percent-encoding, backslash escapes, HTML entities, UTF-16, gzip and zlib, two layers deep.
 
+## Numbers of people
+
+Payment cards, bank accounts and identity numbers are not secrets of a program, and many projects are full of them. They are looked for only when you ask for it: with `claimtag scan --personal`, with `CLAIMTAG_PERSONAL=on` in the environment (which reaches the hooks of git and of the AI tools), or with the switch in the popup of the browser extension.
+
+| Rule | What it finds | How it is told from another number |
+| --- | --- | --- |
+| `card-number` | The number of a payment card, 13 to 19 digits | It begins like the numbers of a card company, has the right length, and its last digit is the right check digit (Luhn). Written in the groups of a card, or after a word such as "card", it is likely; else possible. The numbers that payment services give out for tests are passed over |
+| `iban` | An international bank account number | The country, the length that this country uses, and the two check digits |
+| `identity-number` | Aadhaar and PAN (India), Social Security number (US) | The form, for Aadhaar also the check digit, and the word for it in front. Without the word it is possible at most |
+
+Other identity numbers, names, addresses and telephone numbers are not looked for. In 81,286 public source files (1.4 GiB) no number was called likely, and 98 were called possible.
+
 ## Files that are not plain text
 
 `claimtag scan`, and with it every hook of a version control system, looks at what is in them. Nothing is unpacked to the disk.

@@ -28,18 +28,19 @@ func room(n int32) unsafe.Pointer {
 }
 
 // look searches the text that was written, whose first name bytes are the
-// name, and returns how long the answer is.
+// name, and returns how long the answer is. With personal at 1 it looks for
+// the numbers of people, too.
 //
 //go:wasmexport look
-func look(name, n int32) int32 {
-	return give(engine.Look(string(in[name:n]), string(in[:name])))
+func look(name, n, personal int32) int32 {
+	return give(engine.Look(string(in[name:n]), string(in[:name]), personal == 1))
 }
 
 // open looks into the file that was written, in the same way.
 //
 //go:wasmexport open
-func open(name, n int32) int32 {
-	return give(engine.Open(in[name:n], string(in[:name])))
+func open(name, n, personal int32) int32 {
+	return give(engine.Open(in[name:n], string(in[:name]), personal == 1))
 }
 
 func give(answer any) int32 {

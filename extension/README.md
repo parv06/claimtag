@@ -28,7 +28,7 @@ The bridge (`claimtag-host`) can ask the vault what to mask in a text, which val
 
 ## Where it runs
 
-On the AI chat sites listed in `lib/sites.ts`, and nowhere else. "Protect every site" in the popup asks the browser for the wider permission. A site you put on the allow list in the popup is left alone.
+On the AI chat sites listed in `lib/sites.ts`, and nowhere else. "Protect every site" in the popup asks the browser for the wider permission. A site you put on the allow list in the popup is left alone. "Also ask about card, bank account and identity numbers" is off until you turn it on.
 
 ## What it does not do
 
