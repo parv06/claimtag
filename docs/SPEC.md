@@ -147,6 +147,17 @@ Known weakness, stated on purpose: `lock` needs nothing, and a locked vault cann
 | `claimtag ignore sync` | Writes the ignore files that AI tools read, after showing the change |
 | `claimtag hook --agent <name>` | Agent adapter, section 11 |
 | `claimtag mcp` | MCP server, section 12 |
+| `claimtag filter` | Copies standard input to standard output with known originals masked |
+| `claimtag bind <name> …` | Says where the broker may send a secret: an alias, a host, and either a path prefix, a header and methods, or a PostgreSQL database with `--scheme postgres`. Asks for the passphrase again and says what it is for. Section 9 |
+| `claimtag lock`, `claimtag unlock` | Closes the vault now; opens it with the passphrase |
+| `claimtag passphrase` | Changes the passphrase. The vault gets a new key and every record is encrypted again. [CRYPTO.md](CRYPTO.md) says what an old copy of the file still holds |
+| `claimtag tpm status`, `bind`, `unbind` | Linux. Ties the vault's key to this machine's security chip, or takes that away. Section 5 |
+| `claimtag recover` | Opens a vault whose security chip is gone, reset or replaced, with the recovery key |
+| `claimtag protect [path…]`, `claimtag unprotect <path…>` | Shows the paths that no AI tool may open, adds to them, takes registered ones off. Section 11 |
+| `claimtag service install` | Shows, then writes after a yes, what starts the vault service at sign-in: a systemd user unit on Linux, a launchd agent on macOS, a value under the user's `Run` key on Windows. `uninstall` and `status` belong to it |
+| `claimtag browser install` | Shows, then writes after a yes, the file that lets the browser extension reach `claimtag-host` (on Windows also a registry key). Section 13 |
+| `claimtag completion bash`, `zsh` | Prints a script that completes commands and options in the shell. It asks the vault for nothing, so names of secrets are not completed |
+| `claimtag version` | The version, and the commit the program was built from |
 
 Passphrases are read from the controlling terminal, not from standard input, so that a pipe cannot supply one by accident.
 

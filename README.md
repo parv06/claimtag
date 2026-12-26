@@ -206,7 +206,7 @@ It also stops your AI tool from running `aws`, `gcloud` or `gh` with your stored
 | `claimtag filter` | Copy standard input to standard output with originals masked |
 | `claimtag bind NAME …` | Say where the broker may send a secret |
 | `claimtag run -- COMMAND` | Start a command with the broker's addresses in its environment |
-| `claimtag protect PATH…` | Add folders no AI tool may open |
+| `claimtag protect PATH…` / `unprotect PATH…` | Add folders no AI tool may open, or take them off the list |
 | `claimtag lock` / `unlock` | Close and open the vault |
 | `claimtag passphrase` | Change the passphrase. The vault gets a new key and every secret is encrypted again |
 | `claimtag tpm status` / `bind` / `unbind` | Linux: tie the vault to this machine's security chip, so that a copy of the vault file opens nowhere else. `claimtag recover` opens it with the recovery key when the chip is gone |
