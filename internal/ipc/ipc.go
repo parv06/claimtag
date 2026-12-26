@@ -76,12 +76,23 @@ type Request struct {
 	// gone, so is the vault.
 	NoRecovery bool `json:"no_recovery,omitempty"`
 	// Recovery, for recover, is the recovery key as the owner typed it.
-	Recovery []byte         `json:"recovery,omitempty"`
-	Shape    bool           `json:"shape,omitempty"`   // add: also make a same-shape mask
-	Text     []byte         `json:"text,omitempty"`    // mask-text
-	Mask     string         `json:"mask,omitempty"`    // lookup-mask
-	Limit    int            `json:"limit,omitempty"`   // log
-	Binding  *vault.Binding `json:"binding,omitempty"` // bind; absent clears it
+	Recovery []byte `json:"recovery,omitempty"`
+	// Check, for init, seal and recover, asks whether the request would be
+	// accepted, and changes nothing: the passphrase and the recovery key are
+	// looked at, and the chip is asked whether it can be used. The command
+	// line asks this before it shows a new recovery key, so that a command
+	// that fails shows none.
+	Check bool `json:"check,omitempty"`
+	// NewRecovery is a recovery key that the client made and has shown to
+	// the owner, as it was shown. With SealChip the vault is sealed with it,
+	// and the answer carries no key. A key that the service makes and sends
+	// back is lost when the answer does not arrive.
+	NewRecovery []byte         `json:"new_recovery,omitempty"`
+	Shape       bool           `json:"shape,omitempty"`   // add: also make a same-shape mask
+	Text        []byte         `json:"text,omitempty"`    // mask-text
+	Mask        string         `json:"mask,omitempty"`    // lookup-mask
+	Limit       int            `json:"limit,omitempty"`   // log
+	Binding     *vault.Binding `json:"binding,omitempty"` // bind; absent clears it
 	// Claimed is what the caller says about itself. It is logged as a claim
 	// and never used for a decision.
 	Claimed *audit.Claimed `json:"claimed,omitempty"`
@@ -185,6 +196,10 @@ func Read(r io.Reader, v any) error {
 // ErrNotRunning means nothing is listening on the socket.
 var ErrNotRunning = errors.New("claimtagd is not running")
 
+// ErrNoAnswer means the request was sent and no answer came: whether the
+// service acted on it is not known.
+var ErrNoAnswer = errors.New("no answer from claimtagd")
+
 // Call sends one request to the service at socket and returns its response.
 func Call(socket string, req *Request) (*Response, error) {
 	conn, err := net.DialTimeout("unix", socket, 3*time.Second)
@@ -193,12 +208,23 @@ func Call(socket string, req *Request) (*Response, error) {
 	}
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(60 * time.Second))
-	if err := Write(conn, req); err != nil {
-		return nil, err
+	werr := Write(conn, req)
+	if werr != nil {
+		// The service turns some callers away without reading what they
+		// send, and then the request cannot be written. Its answer is
+		// there all the same, and says why.
+		var sent *net.OpError
+		if !errors.As(werr, &sent) {
+			return nil, werr // nothing was sent: the request itself is at fault
+		}
+		conn.SetReadDeadline(time.Now().Add(2 * time.Second))
 	}
 	var resp Response
 	if err := Read(conn, &resp); err != nil {
-		return nil, fmt.Errorf("no answer from claimtagd: %w", err)
+		if werr != nil {
+			return nil, werr
+		}
+		return nil, fmt.Errorf("%w: %v", ErrNoAnswer, err)
 	}
 	return &resp, nil
 }
