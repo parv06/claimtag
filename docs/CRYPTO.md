@@ -119,7 +119,7 @@ A standard mask is `ctag_` and 26 characters of lower-case base32: the first 130
 
 Known gaps, stated plainly:
 
-- Go's AES and HMAC objects keep expanded key material on the ordinary heap for as long as the vault is unlocked.
+- Go's AES and HMAC objects keep expanded key material on the ordinary heap for as long as the vault is unlocked. When the vault locks they are let go but cannot be overwritten: the standard library gives no way to, so that memory holds the expanded key until the garbage collector reuses it. A program that can read the service's memory after a lock can therefore still find it. The service's memory is closed to other programs of the same user on Linux, mostly on macOS, and not on Windows (see `PLATFORMS.md`).
 - The passphrase and a value being added pass through ordinary byte slices at the edges: the terminal read, and the JSON decoding of the request. They are overwritten after use, but the garbage collector may have copied them before that.
 - The broker copies an original into an ordinary string for the outgoing request header, because Go's HTTP client takes headers as strings. The copy cannot be overwritten and lives until the garbage collector reuses the memory.
 - If the process is over its `RLIMIT_MEMLOCK`, a buffer is used unlocked. `claimtag status` reports how often that happened.
