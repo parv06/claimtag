@@ -132,7 +132,7 @@ Known weakness, stated on purpose: `lock` needs nothing, and a locked vault cann
 | `claimtag add <name>` | Reads the value from a hidden prompt or standard input, never from an argument. Prints the mask |
 | `claimtag list` | Names, masks, bindings. Never values |
 | `claimtag remove <name>` | Deletes a record |
-| `claimtag import <file>` | Reads `NAME=value` lines, offers those that look like secrets (by name or key format), stores them after a yes and masks the file. Values travel over the socket only |
+| `claimtag import <file>` | Reads a `.env` file, offers the values that look like secrets (by name, by key format, or a password inside an address), stores them after a yes and puts a mask where each one stood. Values travel over the socket only. `-` reads the lines from standard input and changes no file. How the file is read: below this table |
 | `claimtag mask-file <path>` | Replaces known originals in the file with masks, in place and atomically. No backup that contains an original |
 | `claimtag scan [file…]` | Reports, and changes nothing: originals the vault knows (in clear and encoded), strings with the shape of a well-known key (`rules/formats.json`), and in a `.env` file a value under a secret-sounding name or a password inside an address. Never prints what it found. `--project` walks a folder, `--staged` reads what `git commit` would record from the index, `--ai-tools` reads the settings files AI tools keep in the home folder and the project. `--json`, `--sarif` (SARIF 2.1.0). Exit status 1 for an original, and with `--strict` or `--staged` for the other two kinds. With no unlocked vault, a scan of named files fails; a scan of a tree checks shapes and names only and says so, unless `--require-vault` |
 | `claimtag precommit install` | Shows, then writes after a yes, a git pre-commit hook that runs `claimtag scan --staged`. An existing shell hook keeps its lines; a hook in another language is left alone. `uninstall` takes the lines out again |
@@ -149,6 +149,24 @@ Known weakness, stated on purpose: `lock` needs nothing, and a locked vault cann
 | `claimtag mcp` | MCP server, section 12 |
 
 Passphrases are read from the controlling terminal, not from standard input, so that a pipe cannot supply one by accident.
+
+### How `import` reads a `.env` file
+
+Many programs read `.env` files, and they do not agree on all of it. `import` takes a value only where Node's `dotenv`, `python-dotenv` and `godotenv` (which Docker Compose builds on) read the same thing:
+
+- A value in single or double quotes may run over several lines. All of it is one value, and all of it is replaced by one mask: no line of a private key stays behind.
+- What follows a quoted value, or white space and a `#` after an unquoted one, is a comment and stays in the file as it is.
+- Inside double quotes `\n` and `\r` are a line feed and a carriage return. Inside single quotes every character stands for itself.
+- A value is **not imported**, with the reason printed, when those programs would read it differently: a `#` with no white space before it, a `$` outside single quotes, `${` anywhere, a backslash escape other than `\n` and `\r` in double quotes, a quote that is not closed on its line, text after a closing quote. The original then stays in the file, the command says so and ends with exit status 1. A quote that is left open does not hide the lines after it: they are read as lines.
+- Of an address such as `postgres://user:PASSWORD@host/db` the password is the secret. It is stored as `NAME_PASSWORD`, read the way the server reads it (`%40` is `@`), and the address stays in the file with the mask where the password stood. That is the form the broker works with.
+- Left alone, and named in the output: a value that is a stand-in (`changeme`, `<your key>`, `${OTHER}`), a word that every example uses (`postgres`, `password`), and a value shorter than 8 characters. `--name` stores one anyway where the vault accepts it.
+- A name that is set twice with two values: programs use the last one. Both are stored, the earlier one as `NAME_line<N>`, so that no original stays in the file.
+- A name the vault already has for another value is not overwritten. `--prefix shop_` gives this file's values names of their own.
+- A line that is no assignment is named by its number.
+
+A shell that sources the file and `docker run --env-file` read by rules of their own (a shell replaces every `$NAME` and drops backslashes; `docker run` keeps the quotes as part of the value). For a file that only those read, store the values with `claimtag add` and put the masks in by hand.
+
+The command can be run again after it was stopped: a value the vault already has is not stored twice, and the file still gets its mask. The file is replaced in one step, keeps its mode, and is not written at all if something else changed it in the meantime.
 
 ## 8. Matcher
 

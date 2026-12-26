@@ -195,7 +195,7 @@ It also stops your AI tool from running `aws`, `gcloud` or `gh` with your stored
 | --- | --- |
 | `claimtag status` | Is the vault running, is it unlocked |
 | `claimtag add NAME` / `remove NAME` / `list` | Manage secrets. `list` shows names and masks, never values |
-| `claimtag import .env` | Store every secret of a `.env` file and put masks in the file, in one step |
+| `claimtag import .env` | Store every secret of a `.env` file and put masks in the file, in one step. A value that programs would read in different ways is refused with the reason; `--prefix shop_` keeps two projects' names apart |
 | `claimtag mask-file FILE…` | Replace known originals in files with masks |
 | `claimtag scan [FILE…]` | Report originals and strings that look like keys. Changes nothing |
 | `claimtag scan --project` | The same for every text file of the project. `--staged` checks what `git commit` would record, `--ai-tools` the settings files AI tools keep. `--json` and `--sarif` for other programs |

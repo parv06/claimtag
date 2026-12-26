@@ -16,6 +16,7 @@ First public version of the source. No release has been tagged and no package ha
 - Text that a caller supplies, and the names of callers' programs, could carry escape sequences into the terminal of whoever ran `claimtag log`. Such characters are replaced when the log is written and again when it is shown.
 - A new recovery key is made by the command line and shown before the vault is changed. Until now the service made it and sent it back afterwards: when the answer did not arrive, the vault was sealed with a key nobody had seen. The command line also asks the service first whether the request would be accepted, so a command that fails shows no key.
 - A new chip seal is opened once, through the chip and with the recovery key, before it replaces the old one.
+- **`claimtag import` left parts of a secret in the file.** It read a `.env` file line by line: of a quoted value over several lines, such as a private key, only the first line was stored and masked, and the other lines stayed where they were. A comment after a quoted value was stored as part of the value. The file is now read the way Node's `dotenv`, `python-dotenv` and `godotenv` all read it, each value is replaced exactly where it stands, and a value those programs would read differently is refused with the reason and exit status 1. `docs/SPEC.md` has the rules.
 - No original is given out when its log entry cannot be written.
 - The Claude Code plugin's hooks fail closed: when the `claimtag` command is missing, crashes or runs out of time, the prompt or the tool call is stopped (`"onFailure": "block"`, Claude Code 2.1.295 or newer). `docs/INTEGRATIONS.md` has a table of what every other tool does.
 - A prompt that names a protected path with `@` is stopped. Several tools put such a file into the conversation with no tool call for a hook to see.
@@ -36,8 +37,15 @@ First public version of the source. No release has been tagged and no package ha
 - The matcher refused nothing when given an empty value, which would have matched everywhere.
 - Same-shape masks are drawn with `crypto/rand.Int`; the hand-written draw it replaces was correct but was the only home-made piece near the cryptography.
 
+### Changed
+
+- `claimtag import` stores the password of an address (`postgres://user:PASSWORD@host/db`) as `NAME_PASSWORD` and leaves the address in the file with the mask in it. It stored the whole address before, which no program could use.
+- `claimtag import` leaves stand-ins and words that every example uses (`changeme`, `postgres`) alone, as `claimtag scan` does, and says which. Stored as secrets they would be replaced by masks in every text.
+- `claimtag import` ends with exit status 1 when a value was not imported, and can be run again after it was stopped half way.
+
 ### Added
 
+- `claimtag import --prefix P`: puts `P` in front of every name, so that two projects can both have a `DB_PASSWORD`.
 - `claimtagd`, the vault service: Argon2id and AES-256-GCM, locked memory, caller check over a Unix socket, audit log.
 - `claimtag`, the command line: add, list, remove, mask files, scan, filter, bind, run, log, reveal.
 - The broker: your app sends a mask, the vault puts the original in on the way to one bound host.
