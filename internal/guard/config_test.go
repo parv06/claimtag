@@ -315,3 +315,31 @@ func TestRecorderNeverWaits(t *testing.T) {
 		t.Errorf("%d lines written and %d counted as lost, of 20000", written, lost)
 	}
 }
+
+// With no owner line, ~ stands for the home of the owner in the vault's
+// owner file. A file that names two owners is refused, not guessed from.
+func TestResolveReadsTheOwnerFile(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "owner")
+	home := func(user string) (string, error) { return "/home/" + user, nil }
+	parse := func() *Config {
+		t.Helper()
+		c, err := Parse("~/.aws/credentials\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	os.WriteFile(file, []byte("# the owner\nada\n"), 0o644)
+	c := parse()
+	if err := c.Resolve(home, file); err != nil || strings.Join(c.Owners, ",") != "ada" {
+		t.Fatalf("one name: %v, owners %v", err, c.Owners)
+	}
+	os.WriteFile(file, []byte("ada\ngrace\n"), 0o644)
+	if err := parse().Resolve(home, file); err == nil || !strings.Contains(err.Error(), "names 2 owners") {
+		t.Errorf("two names: %v; want a refusal", err)
+	}
+	if err := parse().Resolve(home, filepath.Join(dir, "missing")); err == nil || !strings.Contains(err.Error(), "no owner is named") {
+		t.Errorf("no file: %v", err)
+	}
+}

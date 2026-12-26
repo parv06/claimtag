@@ -97,10 +97,12 @@ Then, as yourself:
 
 After a restart of the machine the vault is locked. `claimtag unlock` opens it.
 
-If the install was not run with `sudo` by the person who will use the vault, set the owner by hand:
+If the install was not run with `sudo` by the person who will use the vault, or the owner is to be another user, set the owner by hand. The file holds one name:
 
-    echo yourname | sudo tee -a /etc/claimtag/owner
+    echo yourname | sudo tee /etc/claimtag/owner
     sudo systemctl restart claimtagd
+
+A file that names two users is refused when the service starts, with a message that says so. The vault never picks between them.
 
 ### What the service may do
 

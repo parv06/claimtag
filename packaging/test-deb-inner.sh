@@ -45,6 +45,14 @@ deny  "the guard refuses to run without root" runuser -u dev -- claimtag-guard r
 check "the guard says it is not running" sh -c 'claimtag-guard status | grep -q "not running"'
 
 deny  "claimtagd refuses to run as root" /usr/bin/claimtagd --socket /t/root.sock --vault /t/v.json --audit /t/a.jsonl --owner-file /etc/claimtag/owner
+# A second name in the owner file is refused, not passed over.
+cp /etc/claimtag/owner /t/owner.keep && printf 'other\n' >> /etc/claimtag/owner
+runuser -u claimtag -- /usr/bin/claimtagd --socket /t/two.sock --vault /t/two.json --audit /t/two.jsonl --owner-file /etc/claimtag/owner >/t/two.log 2>&1 &
+two=$!; sleep 1
+if kill -0 $two 2>/dev/null; then bad "claimtagd refuses an owner file with two names"; kill $two; else ok "claimtagd refuses an owner file with two names"; fi
+check "and says what to do" grep -q "names 2 owners" /t/two.log
+deny  "the guard's settings are refused with it too" claimtag-guard check
+cp /t/owner.keep /etc/claimtag/owner
 
 echo "== service, used by the owner"
 start_service

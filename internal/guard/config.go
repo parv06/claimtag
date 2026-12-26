@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"claimtag/internal/paths"
 )
 
 // Config is the guard's settings file, read once at start.
@@ -133,13 +135,11 @@ func (c *Config) Resolve(home func(user string) (string, error), ownerFile strin
 		needsHome = needsHome || strings.HasPrefix(p, "~")
 	}
 	if len(c.Owners) == 0 && ownerFile != "" {
-		if raw, err := os.ReadFile(ownerFile); err == nil {
-			for _, line := range strings.Split(string(raw), "\n") {
-				if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
-					c.Owners = []string{line}
-					break
-				}
-			}
+		switch name, err := paths.OwnerInFile(ownerFile); {
+		case err != nil && !errors.Is(err, os.ErrNotExist):
+			return err // unreadable, or it names two owners
+		case name != "":
+			c.Owners = []string{name}
 		}
 	}
 	if needsHome && len(c.Owners) == 0 {

@@ -36,6 +36,7 @@ First public version of the source. No release has been tagged and no package ha
 
 ### Fixed
 
+- The packaged service took the first name in `/etc/claimtag/owner` and passed over any other without a word, and the install guide said to add a line to change the owner: the change had no effect. A file with two names is now refused at start, by the service and by the guard, and the guide says to replace the file's content.
 - `claimtag clipboard copy` on GNOME. GNOME's window manager asks for the text of every clipboard the moment it is filled, and offers it again when the program that filled it has gone. Its question was taken for the one paste: the command ended at once and your own paste gave nothing. And had the command been killed while it offered the original, GNOME would have put the original back on the clipboard. The command now refuses the text for its first quarter second, so the keeper has nothing to keep; it gives the clipboard up when it is stopped with Ctrl-C or its terminal closes; and it counts two questions from one program as one paste also when they come from two windows, as GNOME's do. Found and checked against a second GNOME Shell 46 without a screen: `packaging/test-clipboard-gnome.sh`.
 - `claimtag scan --project` with a folder named by a link checked nothing and said the project was clean. It walks the folder the link leads to.
 - `claimtag scan --project` compares files that are not text with the vault. A database file or a picture that holds an original was passed over until now.

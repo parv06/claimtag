@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -10,7 +11,6 @@ import (
 	"os/user"
 	"runtime"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
@@ -87,19 +87,14 @@ func main() {
 // the user the service runs as.
 func resolveOwner(owner, file string) (*int, error) {
 	if owner == "" && file != "" {
-		raw, err := os.ReadFile(file)
-		if err != nil {
+		name, err := paths.OwnerInFile(file)
+		switch {
+		case errors.Is(err, os.ErrNotExist) || err == nil && name == "":
 			return nil, fmt.Errorf("no owner is set: write the owner's user name into %s", file)
+		case err != nil:
+			return nil, err
 		}
-		for _, line := range strings.Split(string(raw), "\n") {
-			if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
-				owner = line
-				break
-			}
-		}
-		if owner == "" {
-			return nil, fmt.Errorf("no owner is set: write the owner's user name into %s", file)
-		}
+		owner = name
 	}
 	if owner == "" {
 		return nil, nil
