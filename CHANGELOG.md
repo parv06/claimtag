@@ -36,6 +36,7 @@ First public version of the source. No release has been tagged and no package ha
 
 ### Fixed
 
+- `claimtag clipboard copy` on GNOME. GNOME's window manager asks for the text of every clipboard the moment it is filled, and offers it again when the program that filled it has gone. Its question was taken for the one paste: the command ended at once and your own paste gave nothing. And had the command been killed while it offered the original, GNOME would have put the original back on the clipboard. The command now refuses the text for its first quarter second, so the keeper has nothing to keep; it gives the clipboard up when it is stopped with Ctrl-C or its terminal closes; and it counts two questions from one program as one paste also when they come from two windows, as GNOME's do. Found and checked against a second GNOME Shell 46 without a screen: `packaging/test-clipboard-gnome.sh`.
 - `claimtag scan --project` with a folder named by a link checked nothing and said the project was clean. It walks the folder the link leads to.
 - `claimtag scan --project` compares files that are not text with the vault. A database file or a picture that holds an original was passed over until now.
 - A streamed answer through the broker arrived only in steps of 64 KiB or at its end, while the documentation said "a few kilobytes". A stream of lines, such as server-sent events, now passes line by line; `docs/PERFORMANCE.md` says exactly what is held back and why.
