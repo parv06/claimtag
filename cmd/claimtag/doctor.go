@@ -433,12 +433,46 @@ func (d *doctor) projectChecks() {
 	if note := s.vaultNote(); note != "" {
 		d.add("info", note, "")
 	}
-	if file, err := hookFile(d.project); err == nil {
-		if d.fileHas(file, hookBegin) {
-			d.add("ok", "commits are checked by a git hook", "")
+	d.commits()
+}
+
+// commits says whether what goes into version control is checked.
+func (d *doctor) commits() {
+	const install = "Run 'claimtag precommit install' in this repository."
+	switch kind, root := findVCS(d.project); kind {
+	case "hg":
+		if d.fileHas(filepath.Join(root, ".hg", "hgrc"), hgBegin) {
+			d.add("ok", "commits are checked by a Mercurial hook", "")
 		} else {
-			d.add("info", "commits are not checked for secrets", "Run 'claimtag precommit install' in this repository.")
+			d.add("info", "commits are not checked for secrets", install)
 		}
+		return
+	case "svn":
+		d.add("info", "commits are not checked for secrets: Subversion has no hook on your side", "Run 'claimtag scan --changed' before a commit. A server can check every commit: docs/VCS.md.")
+		return
+	}
+	hooks, err := hooksDir(d.project)
+	if err != nil {
+		return // no repository here
+	}
+	var missing []string
+	for _, h := range gitHooks {
+		file := filepath.Join(hooks, h.name)
+		switch {
+		case !d.fileHas(file, h.begin):
+			missing = append(missing, h.name)
+		case notRun(file) != "":
+			d.add("warn", "the "+h.name+" hook is there, and git passes over it", "The file is not marked as a program: chmod +x "+file)
+		}
+	}
+	switch {
+	case len(missing) == 0:
+		d.add("ok", "commits are checked by a git hook, and so are messages and pushes", "")
+	case missing[0] == gitHooks[0].name:
+		d.add("info", "commits are not checked for secrets", install)
+	default:
+		d.add("ok", "commits are checked by a git hook", "")
+		d.add("info", "not checked: "+strings.Join(missing, ", ")+" (a commit's message, and what a push sends)", "Run 'claimtag precommit install' again.")
 	}
 }
 

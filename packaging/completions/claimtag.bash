@@ -23,7 +23,7 @@ _claimtag() {
         log) subs="" flags="-n --json" ;;
         mask-file) subs="" flags="--shape --check --whole-blocks" ;;
         passphrase) subs="" flags="--passphrase-fd --new-passphrase-fd --allow-pipe" ;;
-        precommit) subs="install uninstall status" flags="--project --require-vault --yes" ;;
+        precommit) subs="install uninstall status" flags="--project --hooks --require-vault --yes" ;;
         recover) subs="" flags="--passphrase-fd --recovery-key-fd --passphrase-only --no-recovery-key --allow-pipe" ;;
         reveal) subs="" flags="--passphrase-fd --allow-pipe" ;;
         scan) subs="" flags="--project --staged --changed --commits --ai-tools --message --pushed --received --hg-commit --svn-commit --tortoise-svn --strict --json --sarif --exclude --require-vault --help" ;;

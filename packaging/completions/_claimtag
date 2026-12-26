@@ -21,7 +21,7 @@ _claimtag() {
     'mask-file:replace known originals in files with masks'
     'mcp:run the MCP server on standard input and output'
     'passphrase:change the vault'\''s passphrase'
-    'precommit:check every commit for secrets with a git hook (the change is shown first)'
+    'precommit:check every commit and push for secrets with hooks of git or Mercurial (each change is shown first)'
     'protect:show the protected paths, or add to them'
     'recover:open a vault whose security chip is gone, with the recovery key'
     'remove:delete a secret from the vault'
@@ -56,7 +56,7 @@ _claimtag() {
     log) subs=(); flags=(-n --json) ;;
     mask-file) subs=(); flags=(--shape --check --whole-blocks) ;;
     passphrase) subs=(); flags=(--passphrase-fd --new-passphrase-fd --allow-pipe) ;;
-    precommit) subs=(install uninstall status); flags=(--project --require-vault --yes) ;;
+    precommit) subs=(install uninstall status); flags=(--project --hooks --require-vault --yes) ;;
     recover) subs=(); flags=(--passphrase-fd --recovery-key-fd --passphrase-only --no-recovery-key --allow-pipe) ;;
     reveal) subs=(); flags=(--passphrase-fd --allow-pipe) ;;
     scan) subs=(); flags=(--project --staged --changed --commits --ai-tools --message --pushed --received --hg-commit --svn-commit --tortoise-svn --strict --json --sarif --exclude --require-vault --help) ;;

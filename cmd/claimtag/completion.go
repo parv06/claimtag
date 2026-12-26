@@ -34,7 +34,7 @@ var completions = map[string]struct{ subs, flags string }{
 	"mask-file":  {"", "--shape --check --whole-blocks"},
 	"mcp":        {"", ""},
 	"passphrase": {"", "--passphrase-fd --new-passphrase-fd --allow-pipe"},
-	"precommit":  {"install uninstall status", "--project --require-vault --yes"},
+	"precommit":  {"install uninstall status", "--project --hooks --require-vault --yes"},
 	"protect":    {"", ""},
 	"recover":    {"", "--passphrase-fd --recovery-key-fd --passphrase-only --no-recovery-key --allow-pipe"},
 	"remove":     {"", ""},

@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
+const precommitUsage = "precommit install | uninstall | status [--project DIR] [--hooks LIST] [--require-vault] [--yes]"
+
 func init() {
-	register("precommit", "precommit install | uninstall | status [--project DIR] [--require-vault] [--yes]",
-		"check every commit for secrets with a git hook (the change is shown first)", cmdPrecommit)
+	register("precommit", precommitUsage,
+		"check every commit and push for secrets with hooks of git or Mercurial (each change is shown first)", cmdPrecommit)
 }
 
 const (
@@ -19,25 +22,8 @@ const (
 	hookEnd   = "# <<< claimtag pre-commit <<<"
 )
 
-// hookBlock is what goes into .git/hooks/pre-commit. It runs in whatever
-// shell the hook file names, so it keeps to plain POSIX sh.
-func hookBlock(requireVault bool) string {
-	scan := "claimtag scan --staged"
-	if requireVault {
-		scan += " --require-vault"
-	}
-	return hookBegin + `
-# Added by 'claimtag precommit install'. It stops a commit that holds a secret.
-# To commit anyway: git commit --no-verify. To take this out: claimtag precommit uninstall.
-if command -v claimtag >/dev/null 2>&1; then
-  ` + scan + ` || exit 1
-else
-  echo "claimtag: the claimtag command was not found, so this commit was not checked." >&2
-  echo "claimtag: install it, or commit with --no-verify." >&2
-  exit 1
-fi
-` + hookEnd + "\n"
-}
+// hookBlock is what goes into .git/hooks/pre-commit: see gitHook.block.
+func hookBlock(requireVault bool) string { return gitHooks[0].block(requireVault) }
 
 // shellScript says whether a hook file is a shell script that a block of sh
 // can be put into.
@@ -54,43 +40,15 @@ func shellScript(content string) bool {
 	return false
 }
 
-// hookWithBlock returns the hook file's new content: the block right after the
-// first line of an existing shell script, or a new script. Putting it first
-// matters, because a hook often ends by handing over to another program.
-func hookWithBlock(old, block string) (string, error) {
-	if strings.TrimSpace(old) == "" {
-		return "#!/bin/sh\n" + block, nil
-	}
-	if strings.Contains(old, hookBegin) {
-		old = hookWithoutBlock(old)
-		if strings.TrimSpace(old) == "#!/bin/sh" || strings.TrimSpace(old) == "" {
-			return "#!/bin/sh\n" + block, nil
-		}
-	}
-	if !shellScript(old) {
-		return "", errors.New("the existing pre-commit hook is not a shell script, so claimtag will not change it. Add this line to it by hand:\n\n    claimtag scan --staged || exit 1\n")
-	}
-	first, rest, _ := strings.Cut(old, "\n")
-	return first + "\n" + block + rest, nil
-}
+// hookWithBlock returns the pre-commit hook's new content: see gitHook.with.
+func hookWithBlock(old, block string) (string, error) { return gitHooks[0].with(old, block) }
 
 // hookWithoutBlock takes the block out again.
-func hookWithoutBlock(content string) string {
-	i := strings.Index(content, hookBegin)
-	j := strings.Index(content, hookEnd)
-	if i < 0 || j < i {
-		return content
-	}
-	j += len(hookEnd)
-	if j < len(content) && content[j] == '\n' {
-		j++
-	}
-	return content[:i] + content[j:]
-}
+func hookWithoutBlock(content string) string { return gitHooks[0].without(content) }
 
-// hookFile finds the pre-commit hook of the repository that holds dir. It
+// hooksDir finds the hooks folder of the git repository that holds dir. It
 // follows core.hooksPath, which tools like husky set.
-func hookFile(dir string) (string, error) {
+func hooksDir(dir string) (string, error) {
 	out, err := git(dir, 1<<16, "rev-parse", "--git-path", "hooks")
 	if err != nil {
 		return "", err
@@ -99,77 +57,241 @@ func hookFile(dir string) (string, error) {
 	if !filepath.IsAbs(hooks) {
 		hooks = filepath.Join(dir, hooks)
 	}
-	return filepath.Join(hooks, "pre-commit"), nil
+	return hooks, nil
+}
+
+// chosenHooks are the hooks that --hooks names; all of them when it is not
+// given.
+func chosenHooks(list string) ([]gitHook, error) {
+	if strings.TrimSpace(list) == "" {
+		return gitHooks, nil
+	}
+	var out []gitHook
+	want := map[string]bool{}
+	for _, name := range strings.Split(list, ",") {
+		want[strings.TrimSpace(name)] = true
+	}
+	var names []string
+	for _, h := range gitHooks {
+		names = append(names, h.name)
+		if want[h.name] {
+			out = append(out, h)
+			delete(want, h.name)
+		}
+	}
+	for name := range want {
+		return nil, fmt.Errorf("--hooks: %q is not one of %s", name, strings.Join(names, ", "))
+	}
+	return out, nil
+}
+
+// notRun says why git passes over a hook file that is there, or "". On
+// Windows there is no such mark on a file, and git runs it.
+func notRun(file string) string {
+	info, err := os.Stat(file)
+	if err != nil || runtime.GOOS == "windows" || info.Mode().Perm()&0o111 != 0 {
+		return ""
+	}
+	return "git does not run it: the file is not marked as a program. chmod +x " + file
 }
 
 func cmdPrecommit(args []string) error {
 	fs := flag.NewFlagSet("precommit", flag.ContinueOnError)
 	project := fs.String("project", ".", "the repository")
+	list := fs.String("hooks", "", "git: which of pre-commit, commit-msg and pre-push, separated by commas (default: all three)")
 	requireVault := fs.Bool("require-vault", false, "stop the commit when the vault is locked or not running")
 	yes := fs.Bool("yes", false, "write without asking")
 	rest, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
-	if len(rest) != 1 {
-		return errors.New("usage: claimtag precommit install | uninstall | status [--project DIR] [--require-vault] [--yes]")
+	if len(rest) != 1 || rest[0] != "install" && rest[0] != "uninstall" && rest[0] != "status" {
+		return errors.New("usage: claimtag " + precommitUsage)
 	}
-	file, err := hookFile(*project)
+	chosen, err := chosenHooks(*list)
 	if err != nil {
 		return err
 	}
-	raw, _ := os.ReadFile(file)
-	old := string(raw)
-	installed := strings.Contains(old, hookBegin)
+	switch kind, root := findVCS(*project); kind {
+	case "hg":
+		if *list != "" {
+			return errors.New("--hooks is for git. A Mercurial repository gets one hook, which sees the files and the message of a commit")
+		}
+		return precommitHg(rest[0], root, *requireVault, *yes)
+	case "svn":
+		return errors.New("this is a working copy of Subversion, whose command has no hooks on your side.\n" +
+			"  Before a commit:   claimtag scan --changed && svn commit\n" +
+			"  On the server:     a pre-commit hook checks every commit of everybody: docs/VCS.md, \"Subversion\"")
+	}
+	hooks, err := hooksDir(*project)
+	if err != nil {
+		return err
+	}
 	switch rest[0] {
 	case "status":
-		if installed {
-			fmt.Println("installed: " + file)
-			return nil
-		}
-		fmt.Println("not installed. 'claimtag precommit install' adds a check to " + file)
-		return nil
-
+		return precommitStatus(hooks, chosen)
 	case "install":
-		next, err := hookWithBlock(old, hookBlock(*requireVault))
-		if err != nil {
+		return precommitInstall(hooks, chosen, *requireVault, *yes)
+	}
+	return precommitUninstall(hooks, chosen, *yes)
+}
+
+func precommitStatus(hooks string, chosen []gitHook) error {
+	missing := false
+	for _, h := range chosen {
+		file := filepath.Join(hooks, h.name)
+		raw, _ := os.ReadFile(file)
+		if !strings.Contains(string(raw), h.begin) {
+			fmt.Printf("not installed: %s (%s)\n", file, h.checks)
+			missing = true
+			continue
+		}
+		fmt.Printf("installed: %s (%s)\n", file, h.checks)
+		if why := notRun(file); why != "" {
+			fmt.Println("    " + why)
+		}
+	}
+	if missing {
+		fmt.Println("'claimtag precommit install' adds what is missing.")
+	}
+	return nil
+}
+
+func precommitInstall(hooks string, chosen []gitHook, requireVault, yes bool) error {
+	var changes []change
+	var byHand []error
+	for _, h := range chosen {
+		file := filepath.Join(hooks, h.name)
+		raw, err := os.ReadFile(file)
+		if err != nil && !os.IsNotExist(err) {
 			return err
+		}
+		old, block := string(raw), h.block(requireVault)
+		next, err := h.with(old, block)
+		if err != nil {
+			byHand = append(byHand, err)
+			continue
 		}
 		if next == old {
 			fmt.Println("already installed: " + file)
-			return nil
+			if why := notRun(file); why != "" {
+				fmt.Println("    " + why)
+			}
+			continue
 		}
-		summary := []string{"a new hook that runs 'claimtag scan --staged' before every commit"}
-		if strings.TrimSpace(hookWithoutBlock(old)) != "" && strings.TrimSpace(hookWithoutBlock(old)) != "#!/bin/sh" {
-			summary = []string{"the hook that is there is kept; these lines go in after its first line:"}
+		summary := []string{"a new hook that checks " + h.checks + ":"}
+		if !emptyHook(h.without(old)) {
+			summary = []string{"the hook that is there is kept; these lines go in after its first line and check " + h.checks + ":"}
+			if why := notRun(file); why != "" {
+				summary = append(summary, "Note: "+why)
+			}
 		}
-		for _, line := range strings.Split(strings.TrimRight(hookBlock(*requireVault), "\n"), "\n") {
+		for _, line := range strings.Split(strings.TrimRight(block, "\n"), "\n") {
 			summary = append(summary, "  "+line)
 		}
-		summary = append(summary, "", "A commit is stopped when a staged file holds a secret the vault knows,",
-			"a string with the shape of a well-known key, or a secret-looking value in a .env file.",
-			"The hook lives in this copy of the repository only: git does not share hooks.")
-		return applyChanges([]change{{path: file, summary: summary, content: []byte(next), mode: 0o755, within: filepath.Dir(file)}}, *yes)
+		changes = append(changes, change{path: file, summary: summary, content: []byte(next), mode: 0o755, within: hooks})
+	}
+	for _, err := range byHand {
+		fmt.Println("\nNOT changed by claimtag: " + err.Error())
+	}
+	if len(changes) == 0 {
+		if len(byHand) > 0 {
+			return errNotWritten
+		}
+		return nil
+	}
+	last := &changes[len(changes)-1]
+	last.summary = append(last.summary, "", "A commit or a push is stopped when it holds a secret the vault knows,",
+		"a string with the shape of a well-known key, or a secret-looking value in a .env file.",
+		"The hooks live in this copy of the repository only: git does not share hooks.")
+	if err := applyChanges(changes, yes); err != nil {
+		return err
+	}
+	if len(byHand) > 0 {
+		return errNotWritten
+	}
+	return nil
+}
 
-	case "uninstall":
-		if !installed {
+func precommitUninstall(hooks string, chosen []gitHook, yes bool) error {
+	var changes []change
+	var whole []string // files that hold nothing but the check
+	for _, h := range chosen {
+		file := filepath.Join(hooks, h.name)
+		raw, _ := os.ReadFile(file)
+		old := string(raw)
+		if !strings.Contains(old, h.begin) {
 			fmt.Println("not installed: nothing to take out of " + file)
+			continue
+		}
+		next := h.without(old)
+		if emptyHook(next) {
+			whole = append(whole, file)
+			continue
+		}
+		changes = append(changes, change{path: file, summary: []string{"claimtag's lines are taken out; the rest of the hook stays"}, content: []byte(next), mode: 0o755, within: hooks})
+	}
+	if len(whole) > 0 {
+		fmt.Println()
+		for _, file := range whole {
+			fmt.Println("claimtag would delete " + file + " (it holds nothing but claimtag's check).")
+		}
+		if !yes && !confirm("\nDelete? [y/N] ") {
+			fmt.Println("Nothing was changed.")
 			return nil
 		}
-		next := hookWithoutBlock(old)
-		if strings.TrimSpace(next) == "#!/bin/sh" || strings.TrimSpace(next) == "" {
-			fmt.Println("\nclaimtag would delete " + file + " (it holds nothing but claimtag's check).")
-			if !*yes && !confirm("\nDelete it? [y/N] ") {
-				fmt.Println("Nothing was changed.")
-				return nil
-			}
+		for _, file := range whole {
 			if err := os.Remove(file); err != nil {
 				return err
 			}
 			fmt.Println("deleted " + file)
+		}
+	}
+	if len(changes) == 0 {
+		return nil
+	}
+	return applyChanges(changes, yes)
+}
+
+// precommitHg is the same for a repository of Mercurial, whose hooks are
+// lines in its settings file.
+func precommitHg(action, root string, requireVault, yes bool) error {
+	file := filepath.Join(root, ".hg", "hgrc")
+	raw, err := os.ReadFile(file)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	old := string(raw)
+	installed := strings.Contains(old, hgBegin)
+	write := func(next string, summary ...string) error {
+		return applyChanges([]change{{path: file, summary: summary, content: []byte(next), mode: 0o644, within: filepath.Join(root, ".hg")}}, yes)
+	}
+	switch action {
+	case "status":
+		if installed {
+			fmt.Println("installed: " + file + " (the files and the message of every commit)")
 			return nil
 		}
-		return applyChanges([]change{{path: file, summary: []string{"claimtag's lines are taken out; the rest of the hook stays"}, content: []byte(next), mode: 0o755, within: filepath.Dir(file)}}, *yes)
+		fmt.Println("not installed: " + file + "\n'claimtag precommit install' adds a check of every commit.")
+		return nil
+	case "install":
+		block := hgrcBlock(requireVault)
+		next := hgrcWith(old, block)
+		if next == old {
+			fmt.Println("already installed: " + file)
+			return nil
+		}
+		summary := []string{"these lines go to the end of the file; nothing else in it changes:"}
+		for _, line := range strings.Split(strings.TrimRight(block, "\n"), "\n") {
+			summary = append(summary, "  "+line)
+		}
+		return write(next, append(summary, "", "A commit is taken back when it holds a secret the vault knows,",
+			"a string with the shape of a well-known key, or a secret-looking value in a .env file.",
+			"The setting lives in this copy of the repository only.")...)
 	}
-	return errors.New("usage: claimtag precommit install | uninstall | status")
+	if !installed {
+		fmt.Println("not installed: nothing to take out of " + file)
+		return nil
+	}
+	return write(hgrcWithout(old), "claimtag's lines are taken out; the rest of the file stays")
 }

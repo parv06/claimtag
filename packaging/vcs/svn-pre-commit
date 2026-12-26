@@ -1,0 +1,18 @@
+#!/bin/sh
+# A pre-commit hook for a Subversion SERVER: it refuses a commit whose files
+# or message hold a string with the shape of a well-known key, or a secret-
+# looking value in a .env file.
+#
+# Copy it to REPOSITORY/hooks/pre-commit, mark it as a program (chmod +x), and
+# put the claimtag command on the server. No vault is needed there, and none
+# should be: a server that knows the secrets is one more place to steal them
+# from. So this check goes by shapes and names. What it cannot know is in
+# docs/VCS.md.
+#
+# Subversion starts a hook with an empty environment and shows the person who
+# commits only what the hook writes to its error output.
+PATH=/usr/local/bin:/usr/bin:/bin
+export PATH
+# A path that the check should leave alone: add --exclude 'trunk/testdata/*'
+claimtag scan --svn-commit "$1" "$2" >&2 || exit 1
+exit 0
