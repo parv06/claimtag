@@ -15,7 +15,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: test -z "$(gofmt -l cmd internal rules e2e)"
+      # The gofmt of the Go that go.mod names. A failure names the files.
+      - run: |
+          files=$("$(go env GOROOT)/bin/gofmt" -l cmd internal rules e2e)
+          if [ -n "$files" ]; then echo "gofmt would change:"; echo "$files"; exit 1; fi
       - run: go vet ./...
       - run: go test -race ./...
       # An X server without a screen, for the clipboard guard's tests. With

@@ -14,8 +14,11 @@ build:
 
 test: test-go test-extension test-vscode test-jetbrains
 
+# The gofmt of the Go that builds this module (go.mod names it), not the one
+# on PATH: an older gofmt lays out some tables differently.
 test-go:
-	test -z "$$(gofmt -l cmd internal rules e2e)"
+	@files=$$("$$(go env GOROOT)/bin/gofmt" -l cmd internal rules e2e); \
+	if [ -n "$$files" ]; then echo "gofmt would change:"; echo "$$files"; exit 1; fi
 	go vet ./...
 	go test -race ./...
 	go test -race -tags e2e ./e2e/
