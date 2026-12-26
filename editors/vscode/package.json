@@ -45,7 +45,7 @@
     "package": "npm run build && vsce package --no-dependencies --out claimtag-vscode.vsix"
   },
   "devDependencies": {
-    "@types/node": "^24.0.0",
+    "@types/node": "^26.6.12",
     "@types/vscode": "~1.96.0",
     "@vscode/vsce": "^3.6.0",
     "esbuild": "^0.25.0",
