@@ -28,9 +28,9 @@ A request is refused, and logged, unless all of these hold:
 2. It is not a proxy-style request (`CONNECT`, or a full URL in the request line).
 3. The `Host` header is exactly the broker's own `127.0.0.1:PORT`. This stops a web page that points a host name at the loopback address.
 4. There is no `Origin` and no `Sec-Fetch-Site` header: requests from a web page are refused.
-5. The path has no `.` or `..` segment and no encoded dot, slash, backslash or NUL.
+5. The path has no `.` or `..` segment and no encoded dot, slash, backslash or NUL. A segment such as `..;x` counts as `..`: some servers drop what follows the `;` before they resolve the path.
 6. The vault is unlocked, and the first path segment is an alias with a binding.
-7. The method is in the binding.
+7. The method is in the binding. So is any method the request asks the host to use in its place, in the header `X-HTTP-Method-Override`, `X-HTTP-Method` or `X-Method-Override` or in the query as `_method`.
 8. The rest of the path lies under the binding's prefix, counted in whole segments (`/v1` covers `/v1/x`, not `/v10`).
 9. The bound header is present exactly once and holds the mask of that secret (standard or same-shape), after the header scheme if the binding has one.
 
@@ -42,6 +42,8 @@ Then the broker connects to the bound host itself:
 - `http` is accepted only when the bound host is a loopback address.
 - A host name never leads to `::1`, and on Linux the program that listens on this machine must not have been started by an AI tool. Both are explained in the next section.
 - A redirect is never followed. The redirect answer goes back to the caller as it is.
+- `Range` and `If-Range` are not passed on, so the host sends its whole answer. A host that repeats the original could otherwise be asked for it in two halves, and half an original is not recognised.
+- A status from the host that is no HTTP status (below 200 or above 999) is not passed on: the caller gets `502`, and the log says that the original went out.
 
 The answer is streamed back. If the host repeats the original in a header or in the body, in clear or in an ordinary encoding, it is replaced by the mask.
 
@@ -72,6 +74,8 @@ The first line is yours: bind a destination on this machine only for a secret th
 
 One entry per request, allowed or refused: time, the caller (user id certain; process and program best effort), the secret's id, the alias, host, method, the binding's path prefix, the upstream status, and the reason for a refusal. Not the path, not the query, not a header, not a body.
 
+The entry is written when the answer is complete. An answer that is still on its way after 5 seconds, as a stream of events is, gets a first entry at that point (`sent; the answer is still being passed on`) and its ordinary entry at the end. If the service is stopped by force in the first 5 seconds of an answer, that request has no entry.
+
 ## Limits
 
 - **The mask is the permission.** Any program of the same user that can read the project's `.env` can make requests through the broker, to the bound host, method and path only. It can use the key there; it cannot see it or take it elsewhere. Bind narrowly.
@@ -81,7 +85,7 @@ One entry per request, allowed or refused: time, the caller (user id certain; pr
 - **A compressed answer cannot be examined.** The broker asks the host for an uncompressed answer. If the host compresses anyway, the body is passed on with the header `X-Claimtag-Unscanned: 1`, and the log says so.
 - **The caller's process is best effort.** Several processes can share a socket, and a process that marked itself non-dumpable cannot be looked into.
 - **The original is copied to ordinary memory** for the time of the request, because Go's HTTP client takes headers as strings.
-- **The request body is passed on as it is.** A mask in the body is not replaced.
+- **The request body is passed on as it is.** A mask in the body is not replaced. A method named inside a form body (`_method=DELETE` in a POST, as some web frameworks read it) is not seen either: bind such a host for the methods you mean to allow, and keep the path prefix narrow.
 - **512 connections at one time.** One more is answered with `503` and closed. The same number holds for the PostgreSQL broker. The service needs the remaining file descriptors for its own work.
 - **No time limit on a request's body or on an answer.** Uploads and streamed answers may take long. The headers of a request must arrive within 10 seconds.
 - **What callers that are not the owner write to the log is limited**: five entries at once, then one every 30 seconds, with a count of those left out. Another user of this machine cannot push the owner's history out of the log.

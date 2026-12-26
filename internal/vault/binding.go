@@ -57,6 +57,16 @@ var knownMethods = map[string]bool{"GET": true, "HEAD": true, "POST": true, "PUT
 var forbiddenHeaders = map[string]bool{"host": true, "content-length": true, "transfer-encoding": true,
 	"connection": true, "origin": true, "upgrade": true, "te": true, "trailer": true}
 
+// AllowsMethod reports whether the binding lists the HTTP method m.
+func (b *Binding) AllowsMethod(m string) bool {
+	for _, have := range b.Methods {
+		if have == m {
+			return true
+		}
+	}
+	return false
+}
+
 // Validate checks a binding and puts it into its stored form: methods in upper
 // case and sorted, host in lower case.
 func (b *Binding) Validate() error {

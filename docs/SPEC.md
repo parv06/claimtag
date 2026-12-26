@@ -191,14 +191,14 @@ Checks, in order. Any failure is a refusal with a short reason, and is logged:
 2. There is no `Origin` header.
 3. The alias exists.
 4. The bound header holds a mask that belongs to that alias's secret.
-5. The method is in the binding's list.
-6. The cleaned path starts with the binding's prefix.
+5. The method is in the binding's list, and so is a method asked for in its place by an override header or `_method` in the query.
+6. The path has no `.` or `..` segment, also not one hidden before a `;`, and starts with the binding's prefix.
 
 Then the broker builds the outgoing request to `scheme://host/<rest>`, puts the original in the header, opens the TLS connection itself with the system's certificate store and normal checks, and streams the answer back.
 
 - Redirects are not followed to another host. A redirect answer is passed back to the caller as it is, without the original.
 - If the answer contains the original, in headers or body, it is replaced by the mask through the matcher.
-- Hop-by-hop headers are dropped. The caller cannot set the outgoing `Host`.
+- Hop-by-hop headers are dropped, and so are `Range` and `If-Range`. The caller cannot set the outgoing `Host`.
 - The upstream address is resolved by the broker. A binding to a public host that resolves to a loopback or private address is refused unless the binding says so.
 - A host name is never followed to `::1`; only a binding to `[::1]` goes there.
 - Before a connection to an address of this machine, the processes that listen there are looked up (Linux). If one was started by a known AI tool, the request is refused. `claimtagd --agent-listeners allow` switches this off. `BROKER.md`, "Destinations on this machine", has the limits.

@@ -268,7 +268,16 @@ type refusal struct {
 
 func refused(status int, reason string) *refusal { return &refusal{status: status, reason: reason} }
 
-// ServeHTTP handles one request and writes exactly one audit entry for it.
+// How long an answer may take before the log is told that the original went
+// out, without waiting for the answer's end.
+var stillRunning = 5 * time.Second
+
+// methodOverrides are the headers by which a request asks a server to treat
+// it as made with another method.
+var methodOverrides = []string{"X-Http-Method-Override", "X-Http-Method", "X-Method-Override"}
+
+// ServeHTTP handles one request and writes one audit entry for it when it is
+// done; an answer that takes long gets a first entry before that.
 func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	entry := audit.Entry{Op: "broker", Received: audit.GotNothing}
 	info, _ := r.Context().Value(peerKey{}).(peerInfo)
@@ -326,7 +335,9 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request, entry *audit.Entr
 		}
 	}
 	for _, seg := range strings.Split(r.URL.Path, "/") {
-		if seg == "." || seg == ".." {
+		// Some servers drop what follows a ';' in a segment before they
+		// resolve '..': to them "/v1/..;/admin" is "/admin".
+		if name, _, _ := strings.Cut(seg, ";"); name == "." || name == ".." {
 			return refused(http.StatusBadRequest, "the path holds a '.' or '..' segment")
 		}
 	}
@@ -357,12 +368,24 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request, entry *audit.Entr
 	entry.SecretIDs = []string{meta.ID}
 	entry.Dest = &audit.Dest{Alias: bd.Alias, Host: bd.Host, Method: r.Method, PathPrefix: bd.PathPrefix}
 
-	allowed := false
-	for _, m := range bd.Methods {
-		allowed = allowed || m == r.Method
-	}
-	if !allowed {
+	if !bd.AllowsMethod(r.Method) {
 		return refused(http.StatusMethodNotAllowed, "the binding does not allow the method "+r.Method)
+	}
+	// Some servers take the method from a header or from the query in place
+	// of the one the request was made with. Such a wish has to be for a
+	// method the binding allows as well. What it asked for is not repeated:
+	// the text is the caller's.
+	for _, name := range methodOverrides {
+		for _, wish := range r.Header.Values(name) {
+			if !bd.AllowsMethod(strings.ToUpper(strings.TrimSpace(wish))) {
+				return refused(http.StatusMethodNotAllowed, "the header "+name+" asks for a method the binding does not allow")
+			}
+		}
+	}
+	for _, wish := range r.URL.Query()["_method"] {
+		if !bd.AllowsMethod(strings.ToUpper(strings.TrimSpace(wish))) {
+			return refused(http.StatusMethodNotAllowed, "the query asks for a method (_method) the binding does not allow")
+		}
 	}
 	if !underPrefix(rest, bd.PathPrefix) {
 		return refused(http.StatusForbidden, "the path is outside the binding's prefix "+bd.PathPrefix)
@@ -400,6 +423,10 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request, entry *audit.Entr
 	out.Header.Del(bd.Header)
 	// The answer must be readable, so that an echoed original can be replaced.
 	out.Header.Set("Accept-Encoding", "identity")
+	// And whole: a host that repeats the original could otherwise be asked
+	// for it in two halves, and half an original is not recognised.
+	out.Header.Del("Range")
+	out.Header.Del("If-Range")
 	err = v.WithValue(meta.Name, func(now vault.Meta, value []byte) error {
 		if now.ID != meta.ID {
 			return errSecretChanged // the name was given to another secret meanwhile
@@ -424,8 +451,9 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request, entry *audit.Entr
 	if bd.AllowPrivate || literalPrivate(bd.Host) {
 		client = b.private
 	}
+	// From here on the request is the transport's: it may still be reading
+	// the headers after Do has returned, so they are left alone.
 	resp, err := client.Do(out)
-	out.Header.Del(bd.Header)
 	if err != nil {
 		return &refusal{status: http.StatusBadGateway, reason: upstreamError(err), failed: true}
 	}
@@ -433,6 +461,17 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request, entry *audit.Entr
 	entry.Dest.Status = resp.StatusCode
 	entry.Received = audit.GotUpstream
 	b.srv.Touch()
+	if resp.StatusCode < 200 || resp.StatusCode > 999 {
+		// Not a status an answer can be given with.
+		return &refusal{status: http.StatusBadGateway, reason: fmt.Sprintf("the host answered with status %d, which cannot be passed on", resp.StatusCode), failed: true}
+	}
+	// The log gets its line when the answer is complete. An answer can take
+	// long, or never end: if it is not complete after a while, a first line
+	// says that the original went out.
+	early, dest := *entry, *entry.Dest
+	early.Dest, early.Result, early.Reason = &dest, audit.OK, "sent; the answer is still being passed on"
+	still := time.AfterFunc(stillRunning, func() { b.srv.Audit().Write(early) })
+	defer still.Stop()
 
 	// 6. The answer, with the original replaced wherever the host echoed it.
 	stripHop(resp.Header)

@@ -35,6 +35,8 @@ type fakeAPI struct {
 	*httptest.Server
 	mu   sync.Mutex
 	seen []seenRequest
+	// release lets the answer to /v1/slow come to its end.
+	release chan struct{}
 }
 
 type seenRequest struct {
@@ -43,6 +45,7 @@ type seenRequest struct {
 	hadMask                   bool
 	acceptEncoding            string
 	body                      string
+	ranges                    string // the Range and If-Range headers, as they arrived
 }
 
 func (f *fakeAPI) requests() []seenRequest {
@@ -52,14 +55,15 @@ func (f *fakeAPI) requests() []seenRequest {
 }
 
 func newFakeAPI(t *testing.T, elsewhere string) *fakeAPI {
-	f := &fakeAPI{}
+	f := &fakeAPI{release: make(chan struct{})}
 	f.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		auth := r.Header.Get("Authorization")
 		f.mu.Lock()
 		f.seen = append(f.seen, seenRequest{method: r.Method, path: r.URL.Path, query: r.URL.RawQuery, host: r.Host,
 			hadKey: auth == "Bearer "+apiKey, hadMask: strings.Contains(auth, "ctag_"),
-			acceptEncoding: r.Header.Get("Accept-Encoding"), body: string(body)})
+			acceptEncoding: r.Header.Get("Accept-Encoding"), body: string(body),
+			ranges: r.Header.Get("Range") + r.Header.Get("If-Range")})
 		f.mu.Unlock()
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/v1/echo"):
@@ -68,6 +72,22 @@ func newFakeAPI(t *testing.T, elsewhere string) *fakeAPI {
 			fmt.Fprintf(w, `{"you_sent":%q,"padding":%q}`, auth, strings.Repeat("x", 9000))
 		case strings.HasPrefix(r.URL.Path, "/v1/redirect"):
 			http.Redirect(w, r, elsewhere+"/stolen", http.StatusFound)
+		case strings.HasPrefix(r.URL.Path, "/v1/odd-status"):
+			// A status that is no HTTP status, written by hand: the
+			// server's own WriteHeader would not send it.
+			conn, buf, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				return
+			}
+			buf.WriteString("HTTP/1.1 099 Odd\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+			buf.Flush()
+			conn.Close()
+		case strings.HasPrefix(r.URL.Path, "/v1/slow"):
+			// An answer that starts and then takes its time.
+			fmt.Fprint(w, "first\n")
+			w.(http.Flusher).Flush()
+			<-f.release
+			fmt.Fprint(w, "last\n")
 		default:
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, `{"ok":true}`)
