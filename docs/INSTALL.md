@@ -123,10 +123,11 @@ The unit file (`/usr/lib/systemd/system/claimtagd.service`) gives the service no
 
 Because the service cannot see home folders, the list of protected paths (`claimtag protect`) and every file that `claimtag mask-file` changes are handled by the `claimtag` command, which runs as you.
 
-The service has no rights over your processes either, and that shows in two places:
+The service has no rights over your processes either, and that shows in three places:
 
 - **The log names a program by its short name.** The kernel lets one user read the short name of another user's process (what `ps` shows in its last column) and the start of its command line, but not which file it runs. `claimtag log` shows such a caller in square brackets, as in `[python3] (4312)`. A process can give itself another short name, so read it as a hint. In the development setup the log holds the program file's full path.
 - **Which AI tool started a caller** is worked out from the same two things, the short names and the command lines of the caller and its parents. That is enough for the tools on the list, and it is tested in this install.
+- **The brokers know a user, not a program.** A request to a broker comes over TCP. Whose connection it is can be read for every user; which process holds it, only for the service's own user. The log shows such a caller as `? (user 1000)`. For the same reason the check of who listens at a destination on this machine ([BROKER.md](BROKER.md), "Destinations on this machine") finds nothing in this install: a binding to `127.0.0.1` reaches whichever program holds the port.
 
 A system that hides other users' processes (`/proc` mounted with `hidepid`) does not get in the way of this install: systemd gives the service a `/proc` of its own, and the package's test checks that the vault still sees its callers there. It matters only where `claimtagd` is started as a separate user by other means. Such a vault sees nothing of a caller, turns every request away and says why. Put its user into the group that may see all processes (the one named in the mount's `gid=` option) and start it again.
 

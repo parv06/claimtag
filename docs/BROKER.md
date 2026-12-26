@@ -64,6 +64,7 @@ A binding to `http://127.0.0.1:8080`, or to a database on `localhost`, sends the
 What the lookup cannot see, so that it stays a second line and not a boundary:
 
 - **A listener of another user.** A container's published port is held by a program of root. Only the user id of such a listener can be read, and the request goes through.
+- **Every listener, in the packaged install.** There the service runs as a user of its own, so each program of yours is "a listener of another user" to it: it can read whose socket holds the port, and not which process. In that install this rule finds nothing, and a binding to `127.0.0.1` reaches whichever program holds the port. The first rule holds there as everywhere.
 - **A program that detached from the tool that started it.** Only the chain of parents gives a tool away.
 - **A listener that appears in the instant between the lookup and the connection.**
 - **macOS and Windows**: the lookup is not written for them yet. See `PLATFORMS.md`.

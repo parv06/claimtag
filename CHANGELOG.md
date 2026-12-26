@@ -127,3 +127,5 @@ First public version of the source. No release has been tagged and no package ha
 ### Known limits
 
 See "What this does not stop" in the README and `docs/THREAT-MODEL.md`.
+
+- Found on 26 December 2026 by using the broker through the packaged service for the first time in a test: in that install the check of who listens at a destination on this machine finds nothing, because the vault is another user than the owner and cannot see which program holds a port. `BROKER.md` and `INSTALL.md` say so, and the package's test holds the limit down, so that the documents change when it does.

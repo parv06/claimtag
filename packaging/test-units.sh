@@ -7,8 +7,9 @@
 #   packaging/test-units.sh [PACKAGE.deb]
 #   CLAIMTAG_TEST_REAL_TPM=1 packaging/test-units.sh    also binds a vault to this machine's security chip
 #
-# Needs Docker, a user who may start privileged containers, and network
-# access the first time, to build a small image with systemd in it.
+# Needs Docker, a user who may start privileged containers, Go (for a small
+# helper, packaging/brokerprobe), and network access the first time, to
+# build a small image with systemd in it.
 #
 # The container is privileged, because systemd needs to manage its own
 # control groups and the guard needs to be asked by the kernel. So that
@@ -46,11 +47,19 @@ STOPSIGNAL SIGRTMIN+3
 DOCKERFILE
 fi
 
+# A stand-in API and a client for it: the container has neither curl nor a
+# script language, and the broker is to be used through the packaged service.
+probe=$(mktemp -d)
+(cd "$here/.." && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$probe/brokerprobe" ./packaging/brokerprobe) \
+  || { echo "the helper packaging/brokerprobe did not build (Go is needed)"; rm -r "$probe"; exit 1; }
+chmod 755 "$probe"
+
 name="claimtag-unittest-$$"
-trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+trap 'docker rm -f "$name" >/dev/null 2>&1 || true; rm -r "$probe"' EXIT
 docker run -d -t --name "$name" --privileged --cgroupns=private --network=none -e container=docker \
     --tmpfs /run --tmpfs /run/lock --tmpfs /tmp \
     -v "$(realpath "$deb")":/pkg/claimtag.deb:ro \
+    -v "$probe":/probe:ro \
     -v "$here/test-units-inner.sh":/test.sh:ro \
     "$IMAGE" /usr/local/sbin/boot >/dev/null
 

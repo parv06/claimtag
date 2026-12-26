@@ -64,6 +64,43 @@ systemctl restart claimtagd
 check "after a restart it answers as soon as systemctl returns" as dev claimtag status
 check "after a restart the owner unlocks and finds the secret" as dev 'claimtag unlock --passphrase-fd 3 3</t/pass && claimtag list | grep -q UNIT_TEST_KEY'
 
+echo "== the broker, through the packaged service"
+# The app sends the mask to the broker, and the vault sends the original to
+# the bound API. The vault runs as another user than both of them, and a
+# stand-in API on this machine takes the place of a real one.
+if [ -x /probe/brokerprobe ]; then
+  install -d -o dev -m 700 /t/dev
+  as dev '/probe/brokerprobe serve 127.0.0.1:18080 /t/dev/api.got >/dev/null 2>&1 &'
+  check "owner: bind the secret to a stand-in API on this machine" as dev 'claimtag bind UNIT_TEST_KEY --alias unit --host 127.0.0.1:18080 --scheme http --path /v1 --header Authorization --header-scheme Bearer --methods GET --passphrase-fd 3 3</t/pass'
+  url=$(as dev 'claimtag run -- env' | sed -n 's/^CLAIMTAG_URL_UNIT=//p')
+  case "$url" in http://127.0.0.1:*/unit) ok "'claimtag run' gives the app the broker's address";; *) bad "'claimtag run' gives the app the broker's address";; esac
+  as dev 'claimtag filter </t/value' > /t/mask; chmod 644 /t/mask   # a mask opens nothing
+  code=$(as dev "/probe/brokerprobe get '$url/v1/charges' /t/mask" 2>/t/get.err)
+  if [ "$code" = 200 ]; then ok "a request that carries the mask goes through the broker"; else bad "a request that carries the mask goes through the broker (answer: ${code:-none})"; cat /t/get.err; fi
+  check "the stand-in API was sent the original" as dev "grep -qF '$FAKE' /t/dev/api.got"
+  deny  "and no mask" as dev 'grep -q ctag_ /t/dev/api.got'
+  code=$(as dev "/probe/brokerprobe get '$url/other/path' /t/mask" 2>/dev/null)
+  [ "$code" = 403 ] && ok "a path outside the binding is refused" || bad "a path outside the binding is refused (answer: ${code:-none})"
+  deny  "another user's request is refused" sh -c "[ \"\$(runuser -u claimtag -- /probe/brokerprobe get '$url/v1/charges' /t/mask 2>/dev/null)\" = 200 ]"
+  as dev 'claimtag log -n 50' > /t/log2.txt 2>&1
+  check "the log has the request, with where the original went" grep -q 'upstream-response' /t/log2.txt
+  check "and knows the broker's caller by its user" grep -q "? (user $(id -u dev))" /t/log2.txt
+  # A known limit of this install (BROKER.md, "Destinations on this machine"):
+  # the vault cannot see which program of the owner holds a port, so it does
+  # not notice that the stand-in tool started the API. The development
+  # setup refuses this request. If the next line fails, the limit is gone:
+  # then say so in BROKER.md and INSTALL.md.
+  # ("& wait": the stand-in tool stays, as the parent of what it started.)
+  as dev "claude -c '/probe/brokerprobe serve 127.0.0.1:18081 /t/dev/api2.got & wait' >/dev/null 2>&1 &"
+  as dev 'claimtag bind UNIT_TEST_KEY --alias unit --host 127.0.0.1:18081 --scheme http --path /v1 --header Authorization --header-scheme Bearer --methods GET --passphrase-fd 3 3</t/pass' >/dev/null 2>&1
+  sleep 0.3
+  code=$(as dev "/probe/brokerprobe get '$url/v1/charges' /t/mask" 2>/dev/null)
+  [ "$code" = 200 ] && ok "known limit: an API that the stand-in tool started is not told apart here" || bad "the documented limit no longer holds: an API that the stand-in tool started got the answer ${code:-none}"
+  pkill -u dev brokerprobe 2>/dev/null
+else
+  echo "skip  the helper /probe/brokerprobe is not there"
+fi
+
 echo "== the vault and the security chip"
 # The service sees no device until the owner copies the drop-in into place.
 check "without the drop-in the service sees no chip" sh -c "runuser -u dev -- claimtag tpm status | grep -q 'not usable'"
