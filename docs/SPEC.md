@@ -10,7 +10,7 @@ Project files hold masks. Originals live in one local vault and leave it only in
 
 | Part | Program | Holds originals? | State |
 | --- | --- | --- | --- |
-| Vault service, with the broker and the matcher inside it | `claimtagd` | Yes, the only process that does | Built |
+| Vault service, with the brokers, the gates and the matcher inside it | `claimtagd` | Yes, the only process that does | Built |
 | Command line | `claimtag` | Only in transit: `add` (from prompt to socket) and `reveal` (from socket to terminal) | Built |
 | Agent adapter | `claimtag hook --agent <name>` | No. It sends text to the vault and gets masked text back | Built |
 | MCP server | `claimtag mcp` | No | Built |
@@ -97,7 +97,7 @@ In the daemon: the process is marked non-dumpable, core dumps are disabled and k
 
 | Operation | Returns | Needs |
 | --- | --- | --- |
-| `status` | Locked or unlocked, counts, broker address | Nothing |
+| `status` | Locked or unlocked, counts, the addresses of the brokers, the broker's socket for containers, the gates and the two rules they were started with | Nothing |
 | `init` | Result | A new passphrase. Owner only (below) |
 | `unlock` / `lock` | Result | Passphrase for `unlock` |
 | `seal` / `recover` | Result | The passphrase again; for `recover`, the recovery key too. Owner only. Always logged |
@@ -141,8 +141,10 @@ Known weakness, stated on purpose: `lock` needs nothing, and a locked vault cann
 | `claimtag clipboard copy <name>` | Puts an original on the clipboard for one paste, after the passphrase is entered again (the `reveal` request, so the same rules hold). The text is not given in the first quarter second, when a desktop's keeper of the clipboard asks for it. Cleared after that paste, after `--seconds` (30; at most 300), and when the command is told to stop |
 | `claimtag reveal <name>` | Asks for the passphrase again, prints the original to the terminal only, and logs it. Refuses when standard output is not a terminal unless a flag says otherwise |
 | `claimtag run -- <cmd>` | Starts a command with the broker's addresses in its environment. Addresses are not secrets |
+| `claimtag run --gate -- <tool>` | Starts an AI tool whose requests to the service of its model go through a gate. Reads the tool's settings first and refuses to start it when they lead past the gate. `--mask NAME` puts the mask of its key into a variable. Section 9, `GATE.md` |
+| `claimtag run --isolated -- <tool>` | Linux, with Docker. The same in a container without a network. `ISOLATION.md` |
 | `claimtag log` | Shows the audit log. The log file is limited to 16 MiB: a full file is renamed to end in `.1`, in place of the one before it, and a new one is begun, so at least 16 MiB of history is kept and at most 32 MiB of disk is used |
-| `claimtag status` | Vault and broker state |
+| `claimtag status` | Vault and broker state. `--gates` lists the gates |
 | `claimtag agents install <tool>` | Proposes the plugin or hook setup for an AI tool and shows every change before writing. `--system` does it for every user of the machine (Claude Code, Codex); without the rights for that it prints the command to run |
 | `claimtag ignore sync` | Writes the ignore files that AI tools read, after showing the change |
 | `claimtag hook --agent <name>` | Agent adapter, section 11 |
@@ -205,6 +207,8 @@ Checks, in order. Any failure is a refusal with a short reason, and is logged:
 5. The method is in the binding's list, and so is a method asked for in its place by an override header or `_method` in the query.
 6. The path has no `.` or `..` segment, also not one hidden before a `;`, and starts with the binding's prefix.
 
+7. The address, the headers and the body hold no original of a secret that is bound to another host, or to none. The first megabyte of a body is read before the host is called; a longer one is searched while it is passed on, and broken off before the original is out.
+
 Then the broker builds the outgoing request to `scheme://host/<rest>`, puts the original in the header, opens the TLS connection itself with the system's certificate store and normal checks, and streams the answer back.
 
 - Redirects are not followed to another host. A redirect answer is passed back to the caller as it is, without the original.
@@ -214,6 +218,21 @@ Then the broker builds the outgoing request to `scheme://host/<rest>`, puts the 
 - A host name is never followed to `::1`; only a binding to `[::1]` goes there.
 - Before a connection to an address of this machine, the processes that listen there are looked up (Linux). If one was started by a known AI tool, the request is refused. `claimtagd --agent-listeners allow` switches this off. `BROKER.md`, "Destinations on this machine", has the limits.
 - A caller that is not the owner is answered and closed before a byte of it is read. Each broker holds at most 512 connections.
+
+### Gates
+
+Request: `http://127.0.0.1:<port>/gate/<name>/<rest>`. A gate leads to one AI service (`https://api.anthropic.com` and 19 more, others with `claimtagd --gate NAME=URL`) and passes the request on there, with the secrets taken out of its body. The caller is looked at as above. Then, in this order, each a refusal when it fails: the vault is unlocked; no original stands in the address or the headers; a mask in the header of the tool's key belongs to a secret whose binding allows this host, header, path and method; the key is one the rule for keys accepts; the whole body, at most 32 MiB, plain or gzip, can be read; it has nothing that makes the service go out by itself, where the rule for that is on; no attached file holds a secret. `GATE.md` describes what is searched and what is left alone.
+
+| Option of `claimtagd` | Not set | |
+| --- | --- | --- |
+| `--gate-keys` | A key of the tool's own is taken from this machine, and only one from the vault over the socket | `vault`: only one from the vault. `any`: any key |
+| `--gate-web` | A request that has the service go out by itself is passed on from this machine, and refused over the socket | `off`: refused. `on`: passed on |
+
+A binding to a host that has a gate is not served over the socket, and to nobody when one of the two has the strict value: the gate is the way there. `GET /gate` answers with the names of the gates and the aliases of the bindings.
+
+### The socket
+
+`share/broker.sock` beside the vault's socket (`claimtagd --broker-socket PATH`, `off` for none) speaks the same HTTP as the port, for a program in a container without a network. The caller is known from the kernel, as on the vault's own socket, and has to be the owner. The `Host` header may name any loopback address there, since `claimtag run --broker-socket` listens on one inside the container and passes on what comes. The operations of section 6 are not available on it.
 
 ### PostgreSQL
 
@@ -285,10 +304,10 @@ Each of these has a test. A release fails if one breaks.
 2. The vault file contains no original in clear, in any ordinary encoding.
 3. A masked file contains no original, and no backup of it exists.
 4. The daemon's record of a caller comes from the kernel, whatever the caller sends.
-5. The broker sends an original only to the bound host, method and path prefix, over verified TLS.
+5. The broker sends an original only to the bound host, method and path prefix, over verified TLS. No other original of the vault goes out with it.
 6. Only `reveal` returns an original to a client, only with the passphrase, and always with a log entry.
 7. Masks carry at least 128 random bits and nothing derived from the secret.
-8. No code path makes a network connection except the broker's upstream call.
+8. No code path makes a network connection except the upstream calls of the brokers and the gates.
 
 ## 16. Packaged install
 

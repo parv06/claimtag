@@ -65,6 +65,16 @@ A decoded view records where each of its bytes came from, which costs nine bytes
 
 The figures before 26 December 2026, when every decoder built its view first and asked afterwards: 47 MB/s for Go source with ten secrets, 84 MB/s for log text, 3 MB/s for base64 with 600 MB allocated for each MB. The decoders of both versions were compared on 400,000 inputs put together at random and on 1.5 million fuzzed ones: the same views, byte for byte and place for place.
 
+## Requests at a gate
+
+A [gate](GATE.md) searches every text of a request, for the originals of the vault, for the formats of keys and for passwords beside their names. For a conversation of 2 MB with 400 calls of tools (`go test -bench=. ./internal/scrub/`):
+
+| | |
+| --- | --- |
+| the first request | 76 to 87 ms |
+| the next ones, with the conversation grown at its end | 59 to 64 ms |
+| the rule for containers, that the service does not go out | about 27 ms more, for 2.5 MB |
+
 ## Streaming
 
 `Matcher.NewWriter` masks a stream. It must hold back what may still become part of a secret, and two rules say how much that is.

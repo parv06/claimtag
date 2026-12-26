@@ -1,6 +1,6 @@
 # Broker: use a key without holding it
 
-There are two brokers: one for HTTP APIs, described first, and one for [PostgreSQL](#postgresql).
+There are two brokers: one for HTTP APIs, described first, and one for [PostgreSQL](#postgresql). What an AI tool sends to the service of its model goes through a [gate](GATE.md), at the same address.
 
 The HTTP broker runs inside `claimtagd`, on `127.0.0.1` at a port picked at start (`claimtag status` shows it; `claimtagd --broker 127.0.0.1:7777` fixes it, `--broker off` disables it).
 
@@ -33,6 +33,7 @@ A request is refused, and logged, unless all of these hold:
 7. The method is in the binding. So is any method the request asks the host to use in its place, in the header `X-HTTP-Method-Override`, `X-HTTP-Method` or `X-Method-Override` or in the query as `_method`.
 8. The rest of the path lies under the binding's prefix, counted in whole segments (`/v1` covers `/v1/x`, not `/v10`).
 9. The bound header is present exactly once and holds the mask of that secret (standard or same-shape), after the header scheme if the binding has one.
+10. No other original of the vault is on its way to this host: see [What else is in the request](#what-else-is-in-the-request).
 
 Then the broker connects to the bound host itself:
 
@@ -46,6 +47,22 @@ Then the broker connects to the bound host itself:
 - A status from the host that is no HTTP status (below 200 or above 999) is not passed on: the caller gets `502`, and the log says that the original went out.
 
 The answer is streamed back. If the host repeats the original in a header or in the body, in clear or in an ordinary encoding, it is replaced by the mask.
+
+## What else is in the request
+
+The broker puts in the one original that the request has the mask of. A program can have another one from somewhere else and send it along: a crash report with the whole environment in it, or a tool that was tricked into posting a key as a comment. So the address, the headers and the body of every request are searched for the originals of the vault, in clear and in the [encodings the matcher knows](PERFORMANCE.md). One that is not bound to this host stops the request with `422`, and the log names the secret. One that is bound to this host may pass, since the host has it anyway.
+
+The first megabyte of a body is read before the host is called. If an original stands in there, nothing is sent. A longer body is passed on while it is searched, and the connection is broken off before the original has gone out whole. Nothing in a request is changed.
+
+This finds what the vault knows. A secret that it does not know passes, unlike at a gate.
+
+## From a container
+
+A container without a network can use the broker too, through a socket: `share/broker.sock` beside the vault's own socket (`claimtag status` shows it). Only programs of the vault's user are answered there, as at the port. Mount the folder `share`, and start the program inside with
+
+    claimtag run --broker-socket /path/in/the/container -- python app.py
+
+`claimtag run` then listens on an address of the container's own and passes on what comes there, so the variables above hold as before. The vault itself cannot be reached that way, and neither can the PostgreSQL broker. A host that has a gate is reached through the gate only. `claimtag run --isolated` does all of this for an AI tool: [ISOLATION.md](ISOLATION.md).
 
 ## Destinations on this machine
 
@@ -86,7 +103,7 @@ The entry is written when the answer is complete. An answer that is still on its
 - **A compressed answer cannot be examined.** The broker asks the host for an uncompressed answer. If the host compresses anyway, the body is passed on with the header `X-Claimtag-Unscanned: 1`, and the log says so.
 - **The caller's process is best effort.** Several processes can share a socket, and a process that marked itself non-dumpable cannot be looked into.
 - **The original is copied to ordinary memory** for the time of the request, because Go's HTTP client takes headers as strings.
-- **The request body is passed on as it is.** A mask in the body is not replaced. A method named inside a form body (`_method=DELETE` in a POST, as some web frameworks read it) is not seen either: bind such a host for the methods you mean to allow, and keep the path prefix narrow.
+- **The request body is searched and not changed.** A mask in the body is not replaced by its original. A method named inside a form body (`_method=DELETE` in a POST, as some web frameworks read it) is not seen either: bind such a host for the methods you mean to allow, and keep the path prefix narrow.
 - **512 connections at one time.** One more is answered with `503` and closed. The same number holds for the PostgreSQL broker. The service needs the remaining file descriptors for its own work.
 - **No time limit on a request's body or on an answer.** Uploads and streamed answers may take long. The headers of a request must arrive within 10 seconds.
 - **What callers that are not the owner write to the log is limited**: five entries at once, then one every 30 seconds, with a count of those left out. Another user of this machine cannot push the owner's history out of the log.

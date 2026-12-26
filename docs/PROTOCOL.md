@@ -87,9 +87,12 @@ For a database server, with no methods, path or header:
 `status`:
 
     {"version": "...", "initialized": true, "locked": false, "secrets": 3, "broker": "127.0.0.1:PORT", "pg_broker": "127.0.0.1:PORT",
+     "broker_socket": "/run/user/1000/claimtag/share/broker.sock",
+     "gates": [{"name": "anthropic", "url": "http://127.0.0.1:PORT/gate/anthropic", "upstream": "https://api.anthropic.com"}],
+     "gate_keys": "vault", "gate_web": "off",
      "memory_lock_failures": 0, "dumpable": false, "seal": "passphrase"}
 
-`seal` is `"passphrase"` or `"chip"`.
+`seal` is `"passphrase"` or `"chip"`. `broker_socket` is where a container reaches the broker. `gates` are the AI services that requests can go to with the secrets taken out ([GATE.md](GATE.md)). `gate_keys` (`vault` or `any`) and `gate_web` (`on` or `off`) are there when the service was started with these options.
 
 `chip`:
 

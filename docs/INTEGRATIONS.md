@@ -2,6 +2,8 @@
 
 One program answers every tool's hooks: `claimtag hook --agent NAME`. It reads one event as JSON on standard input, decides with the same rules for every tool (`internal/hook/hook.go`), and answers in that tool's own format (`internal/hook/adapters*.go`).
 
+Hooks are the first of three layers. A [gate](GATE.md) looks at what a tool sends to the service of its model, whatever a hook was told; [isolation](ISOLATION.md) takes every other way out from the tool. They go together.
+
 Official pages were read between 25 and 27 December 2026. Where a page disagreed with the original design, the page won, and the difference is listed under each tool.
 
 ## The seven tools at a glance
@@ -89,7 +91,7 @@ A tool call is the ordinary way for a file to reach the model, and there is a ho
 
 What stays open here:
 
-- **`/btw` in Claude Code.** A side question is sent with the whole conversation. No hook is told of it and no setting turns it off. A secret typed there goes out, and so does the output of a `!` command that is waiting.
+- **`/btw` in Claude Code.** A side question is sent with the whole conversation. No hook is told of it and no setting turns it off. A secret typed there goes out, and so does the output of a `!` command that is waiting. A [gate](GATE.md) takes both out: `claimtag run --gate -- claude`.
 - **`/compress` in Gemini CLI.** Its hook can look on and not stop it.
 - **What an editor adds by itself**, such as the selected text or an open file. No hook of any of these tools is shown it before it is sent.
 - **The files with the session belong to the tool.** Neither Claude Code nor Codex promises that their form stays as it is. If it changes, the look at the session finds nothing. `packaging/test-agents.sh` shows it.
@@ -130,12 +132,14 @@ Each command puts the program that is installed on your machine into a container
 
 Seen on 27 December 2026 with Claude Code 2.1.358, Codex 0.164.0 and Gemini CLI 0.65.0: no request held a secret, in clear or in base64, in any of these: output of commands, of file tools, of an MCP server, of a subagent, of a command in the background or still running, of a command that failed; a secret in the prompt; a file named with `@`; instruction files; slash commands and skills; a command typed with `!`; `/compact`. The two known gaps, `/btw` and the typed command with the plugin alone, are scenarios too and are shown as gaps.
 
+The same scenarios are played with a [gate](GATE.md) and no hooks (`sh packaging/test-agents.sh claude gate:`), with a key and with an account: 34 runs with Claude Code, 23 with Codex and 17 with Gemini CLI, and no request held a secret. `/btw` is closed there. `sh packaging/test-isolation.sh` plays the theft that a [container](ISOLATION.md) is there to stop.
+
 Not tried: the tools' desktop apps and editor extensions, Windows and macOS, and any version but these.
 
 ## Limits that hold for every tool
 
 - **Shell commands are checked by reading their text.** A command can reach a file through a variable, a script, or a program that builds the path itself. The check catches the plain cases (`cat ~/.ssh/id_ed25519`, `$HOME`, `..`, a symbolic link, a path glued to a redirect) and nothing cleverer.
-- **A hook runs as the user, beside the AI tool.** The tool, or a program it starts, can read a protected file without calling any tool the hook sees. The hook stops the ordinary route, not a determined one. See `THREAT-MODEL.md`.
+- **A hook runs as the user, beside the AI tool.** The tool, or a program it starts, can read a protected file without calling any tool the hook sees. The hook stops the ordinary route, not a determined one. In a [container](ISOLATION.md) there is nowhere to take it. See `THREAT-MODEL.md`.
 - **A secret that the vault does not know is only judged by its looks.** One that looks like nothing passes. What the vault knows is found for certain, in clear or in an ordinary encoding (`PERFORMANCE.md`).
 - **A stopped prompt was still typed.** It can remain in the tool's own history files on disk.
 - **Sizes.** A tool's output is masked at any depth of its structure, in the names of fields as well as in values. One text of more than 8 MiB is not checked, because the vault takes no more in one message: the rest of the output is still masked, and the audit log gets a line (`hook:mask-output`, or `hook:check-input` for what a tool is about to write). For secrets the vault does not know, 8 MiB of each event are searched, which takes about a second and a half; the log says when there was more. An event of more than 32 MiB is not read at all. Before a tool runs, and for a prompt, such an event is refused with a message that says so, since nothing in it was judged; after a tool has run, its output goes on as it is and the log says so.
