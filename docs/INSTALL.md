@@ -206,4 +206,11 @@ To check every commit:
 
     claimtag precommit install   # shows the hook, asks, then writes .git/hooks/pre-commit
 
-The hook runs `claimtag scan --staged`. A file can be left out with a `.claimtagignore` at the top of the repository (one glob per line, a name ending in `/` is a folder), and one line with the words `claimtag:allow` on it. A known original is reported whatever the line says.
+The hook runs `claimtag scan --staged`, which reads what the commit would record: the staged content of every file, whatever its size. A file can be set aside with a `.claimtagignore` at the top of the repository (one glob per line, a name ending in `/` is a folder), and one line with the words `claimtag:allow` on it. Both speak for strings that only look like secrets. An original the vault knows is reported all the same: in a file that is set aside, on a line that is allowed, and in a file that is not text, such as a picture or a database file.
+
+What the hook cannot do:
+
+- With a locked vault, or none, it knows no original. It still stops a commit for the shape of a key or a secret-looking value in a `.env` file, and it prints that originals were not looked for. `claimtag scan --staged --require-vault` fails in that case; put it into the hook by hand if a commit should wait for the vault.
+- `.claimtagignore` is read from the folder as it is, not from the commit. The report names the staged paths that it set aside, so a line that somebody added is seen there, and it can hide a shape but never a known original.
+- `git commit --no-verify` skips every hook. Whoever can run that can commit anything.
+- A staged file that git cannot read fails the check. The scan does not call a file clean that it did not read.

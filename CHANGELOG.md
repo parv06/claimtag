@@ -23,6 +23,8 @@ First public version of the source. No release has been tagged and no package ha
 - **`..` after a link was resolved the wrong way round.** `project/link/../.aws` was taken for `project/.aws`. It is the folder above the place the link leads to.
 - **Tools with unknown arguments were not checked for paths at all.** An MCP tool, or any tool newer than this version, was only searched for known originals. Every text in its input is now also read as a path, a text under `command` or `cmd` as a shell command, and lists and nested objects are gone through. `MultiEdit` is searched for originals in each of its edits.
 - **A refusal waited for the audit log.** The hook wrote its note to the vault, with a limit of 60 seconds, before it printed the refusal. With a vault service that hung, the hook ran past the ten seconds an AI tool gives it, and a tool that lets a call through when its hook is late did so. The answer now goes out first, and the note gets two seconds.
+- **The check before a commit passed over files without saying so.** `claimtag scan --staged` did not look at a staged file that was not text, one over 8 MiB, one that git could not read, or one that took the place of a link, and ended with exit status 0. A line in `.claimtagignore`, which is read from the folder and need not be part of any commit, also hid a secret the vault knows. Every staged file is now compared with the vault, whatever its kind and size and whatever the ignore file says; a large file is read in overlapping pieces; a file that cannot be read fails the check; and the report names the paths that were set aside. `.claimtagignore` and `claimtag:allow` still speak for strings that only look like secrets.
+- A file name with control characters could rewrite the lines of a scan report in the terminal, for example to hide a finding above it. Such characters are replaced in what `claimtag scan` prints.
 - No original is given out when its log entry cannot be written.
 - The Claude Code plugin's hooks fail closed: when the `claimtag` command is missing, crashes or runs out of time, the prompt or the tool call is stopped (`"onFailure": "block"`, Claude Code 2.1.295 or newer). `docs/INTEGRATIONS.md` has a table of what every other tool does.
 - A prompt that names a protected path with `@` is stopped. Several tools put such a file into the conversation with no tool call for a hook to see.
@@ -30,6 +32,8 @@ First public version of the source. No release has been tagged and no package ha
 
 ### Fixed
 
+- `claimtag scan --project` with a folder named by a link checked nothing and said the project was clean. It walks the folder the link leads to.
+- `claimtag scan --project` compares files that are not text with the vault. A database file or a picture that holds an original was passed over until now.
 - A streamed answer through the broker arrived only in steps of 64 KiB or at its end, while the documentation said "a few kilobytes". A stream of lines, such as server-sent events, now passes line by line; `docs/PERFORMANCE.md` says exactly what is held back and why.
 - The vault service ended when taking a connection failed once, for example when the machine was out of file descriptors. It now waits a moment and goes on.
 - A long `mask-text` held up every other request to the vault until it was done. The search now runs outside the service's lock.

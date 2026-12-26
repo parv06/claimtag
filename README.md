@@ -176,7 +176,7 @@ Supported: Claude Code, Codex, GitHub Copilot, Grok Build, Gemini CLI, Windsurf,
     claimtag browser install --extension-id ID        # Chrome, Edge, Brave
     claimtag browser install --browser firefox
 
-**Git.** `claimtag precommit install` adds a hook to the repository you are in. It runs `claimtag scan --staged` before every commit and stops one that holds a secret the vault knows, a string with the shape of a well-known key (66 kinds, from AWS to xAI), or a secret-looking value in a `.env` file. For the [pre-commit](https://pre-commit.com) framework the repository carries a `.pre-commit-hooks.yaml` with the hook `claimtag-scan`.
+**Git.** `claimtag precommit install` adds a hook to the repository you are in. It runs `claimtag scan --staged` before every commit and stops one that holds a secret the vault knows, a string with the shape of a well-known key (66 kinds, from AWS to xAI), or a secret-looking value in a `.env` file. Every staged file is compared with the vault: also a picture or a database file, a file of any size, and a file that `.claimtagignore` sets aside. For the [pre-commit](https://pre-commit.com) framework the repository carries a `.pre-commit-hooks.yaml` with the hook `claimtag-scan`.
 
 **Clipboard (Linux).** `claimtag clipboard install` starts a guard each time you sign in to the desktop. When you copy text that holds a secret the vault knows, the clipboard is taken over with the same text, masked. `claimtag clipboard copy NAME` is for the times you do want the original: one paste, then it is gone. It works on X11 and on GNOME under Wayland; [docs/CLIPBOARD.md](docs/CLIPBOARD.md) says what it cannot do.
 
