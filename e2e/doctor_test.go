@@ -84,16 +84,25 @@ func TestDoctor(t *testing.T) {
 		t.Errorf("the clipboard was reported with no display set:\n%s", res.stdout)
 	}
 	w.extraEnv = []string{"DISPLAY=:77"} // never connected to
-	if r, res = w.doctor(t, proj); r.find("the clipboard is not guarded") != "info" {
-		t.Errorf("a desktop without the guard:\n%s", res.stdout)
-	}
-	// A unit file alone does not make a guard: it may be switched off, or
-	// have stopped at a fault. The session's service manager is asked, and
-	// here a stand-in answers for it from two files.
-	unit := filepath.Join(w.home, ".config", "systemd", "user", "claimtag-clipboard.service")
-	os.MkdirAll(filepath.Dir(unit), 0o700)
-	os.WriteFile(unit, []byte("[Unit]\n"), 0o600)
-	os.WriteFile(filepath.Join(tools, "systemctl"), []byte(`#!/bin/sh
+	if runtime.GOOS != "linux" {
+		// The clipboard guard exists for Linux only (docs/PLATFORMS.md). On
+		// another system the check-up must not speak of one, whatever the
+		// environment says: a line about a guard that cannot be installed
+		// would send the user looking for it.
+		if r, res = w.doctor(t, proj); r.find("clipboard") != "" || res.code != 0 {
+			t.Errorf("the clipboard guard is spoken of on %s, where there is none:\n%s", runtime.GOOS, res.stdout)
+		}
+	} else {
+		if r, res = w.doctor(t, proj); r.find("the clipboard is not guarded") != "info" {
+			t.Errorf("a desktop without the guard:\n%s", res.stdout)
+		}
+		// A unit file alone does not make a guard: it may be switched off, or
+		// have stopped at a fault. The session's service manager is asked, and
+		// here a stand-in answers for it from two files.
+		unit := filepath.Join(w.home, ".config", "systemd", "user", "claimtag-clipboard.service")
+		os.MkdirAll(filepath.Dir(unit), 0o700)
+		os.WriteFile(unit, []byte("[Unit]\n"), 0o600)
+		os.WriteFile(filepath.Join(tools, "systemctl"), []byte(`#!/bin/sh
 [ "$1" = --user ] && [ "$3" = claimtag-clipboard.service ] || exit 64
 case "$2" in
   is-active)  cat "$(dirname "$0")/active" 2>/dev/null ;;
@@ -101,34 +110,35 @@ case "$2" in
   *) exit 64 ;;
 esac
 `), 0o755)
-	answers := func(active, enabled string) {
-		for name, text := range map[string]string{"active": active, "enabled": enabled} {
-			if text == "" {
-				os.Remove(filepath.Join(tools, name))
-			} else {
-				os.WriteFile(filepath.Join(tools, name), []byte(text+"\n"), 0o644)
+		answers := func(active, enabled string) {
+			for name, text := range map[string]string{"active": active, "enabled": enabled} {
+				if text == "" {
+					os.Remove(filepath.Join(tools, name))
+				} else {
+					os.WriteFile(filepath.Join(tools, name), []byte(text+"\n"), 0o644)
+				}
 			}
 		}
-	}
-	for _, c := range []struct{ active, enabled, level, says string }{
-		{"", "", "info", "whether the guard is running could not be asked"},
-		{"active", "enabled", "ok", "the clipboard guard is running and starts when you sign in"},
-		{"failed", "enabled", "warn", "installed but not running (state: failed)"},
-		{"inactive", "enabled", "warn", "installed but not running (state: inactive)"},
-		{"inactive", "disabled", "warn", "installed but not switched on"},
-		{"active", "disabled", "warn", "running now, but is not set to start when you sign in"},
-	} {
-		answers(c.active, c.enabled)
-		if r, res = w.doctor(t, proj); r.find(c.says) != c.level || res.code != 0 {
-			t.Errorf("the guard's unit with the service manager saying %q and %q: want %s %q, exit %d\n%s", c.active, c.enabled, c.level, c.says, res.code, res.stdout)
+		for _, c := range []struct{ active, enabled, level, says string }{
+			{"", "", "info", "whether the guard is running could not be asked"},
+			{"active", "enabled", "ok", "the clipboard guard is running and starts when you sign in"},
+			{"failed", "enabled", "warn", "installed but not running (state: failed)"},
+			{"inactive", "enabled", "warn", "installed but not running (state: inactive)"},
+			{"inactive", "disabled", "warn", "installed but not switched on"},
+			{"active", "disabled", "warn", "running now, but is not set to start when you sign in"},
+		} {
+			answers(c.active, c.enabled)
+			if r, res = w.doctor(t, proj); r.find(c.says) != c.level || res.code != 0 {
+				t.Errorf("the guard's unit with the service manager saying %q and %q: want %s %q, exit %d\n%s", c.active, c.enabled, c.level, c.says, res.code, res.stdout)
+			}
+			if c.level != "ok" && r.find("a copied secret is swapped") == "ok" {
+				t.Errorf("the guard is called ok although the service manager says %q and %q:\n%s", c.active, c.enabled, res.stdout)
+			}
 		}
-		if c.level != "ok" && r.find("a copied secret is swapped") == "ok" {
-			t.Errorf("the guard is called ok although the service manager says %q and %q:\n%s", c.active, c.enabled, res.stdout)
-		}
+		answers("", "")
+		os.Remove(filepath.Join(tools, "systemctl"))
+		os.Remove(unit)
 	}
-	answers("", "")
-	os.Remove(filepath.Join(tools, "systemctl"))
-	os.Remove(unit)
 	w.extraEnv = nil
 
 	// The file-open guard is spoken of only where it is installed, and

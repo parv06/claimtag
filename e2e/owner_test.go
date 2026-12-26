@@ -233,7 +233,12 @@ func TestProgramsStartedByAnAIToolAreRefused(t *testing.T) {
 	if res := w.viaTool(tool, "", "unprotect", dir); res.code == 0 || !strings.Contains(res.stderr, "Claude Code") {
 		t.Errorf("unprotect from the tool: exit %d, %s", res.code, res.stderr)
 	}
-	if list := w.ok("", "", "protect").stdout; !strings.Contains(list, dir) {
+	// The list names a folder with every link in its path followed.
+	listed := dir
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		listed = r
+	}
+	if list := w.ok("", "", "protect").stdout; !strings.Contains(list, listed) {
 		t.Errorf("the path is off the list:\n%s", list)
 	}
 

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -110,14 +111,33 @@ func TestLyingCallerIsLoggedWithItsRealIdentity(t *testing.T) {
 	if err != nil || !resp.OK {
 		t.Fatalf("list failed: %v %+v", err, resp)
 	}
+	// Linux says which file a process runs. macOS says the path the program
+	// was started with, which may lead through a link (/var is one there):
+	// there the two are compared as the files they name.
+	sameFile := func(logged, want string) bool {
+		if runtime.GOOS == "linux" {
+			return logged == want
+		}
+		a, errA := filepath.EvalSymlinks(logged)
+		b, errB := filepath.EvalSymlinks(want)
+		return errA == nil && errB == nil && a == b
+	}
 	self, _ := os.Readlink("/proc/self/exe")
+	if runtime.GOOS != "linux" {
+		self, _ = os.Executable()
+	}
 	log := w.auditLog()
 	last := log[len(log)-1]
-	if last.Caller.PID != os.Getpid() || last.Caller.Exe != self || last.Caller.UID != os.Getuid() {
+	if last.Caller.PID != os.Getpid() || !sameFile(last.Caller.Exe, self) || last.Caller.UID != os.Getuid() {
 		t.Errorf("logged caller %+v, want pid %d exe %s", last.Caller, os.Getpid(), self)
 	}
-	if !last.Caller.Verified {
+	// Only Linux gives the vault a handle to the calling process
+	// (docs/PLATFORMS.md, "The caller's process is not pinned").
+	if runtime.GOOS == "linux" && !last.Caller.Verified {
 		t.Error("the caller was not verified through a process handle")
+	}
+	if runtime.GOOS != "linux" && last.Caller.Verified {
+		t.Error("the caller is called verified on a system that gives no handle to its process")
 	}
 	if last.Claimed == nil || last.Claimed.PID != 1 || last.Claimed.Exe != "/usr/bin/approved-app" {
 		t.Errorf("the claim must be logged as a claim, apart from the facts: %+v", last.Claimed)
@@ -132,8 +152,11 @@ func TestLyingCallerIsLoggedWithItsRealIdentity(t *testing.T) {
 	log = w.auditLog()
 	last = log[len(log)-1]
 	wantExe, _ := filepath.EvalSymlinks(real)
-	if last.Caller.Exe != wantExe {
+	if !sameFile(last.Caller.Exe, wantExe) {
 		t.Errorf("logged program %q, want the real file %q", last.Caller.Exe, wantExe)
+	}
+	if strings.Contains(last.Caller.Exe, "approved") {
+		t.Errorf("the false name reached the log as the program: %q", last.Caller.Exe)
 	}
 	w.assertClean()
 }
