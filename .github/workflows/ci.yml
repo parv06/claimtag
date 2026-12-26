@@ -140,6 +140,9 @@ jobs:
         working-directory: extension
       - run: npm test
         working-directory: extension
+      # The packages for Chrome, Edge and Firefox, as the release makes them.
+      - run: npm run package
+        working-directory: extension
 
   vscode:
     runs-on: ubuntu-24.04
@@ -155,6 +158,10 @@ jobs:
       - run: npm ci
         working-directory: editors/vscode
       - run: npm test
+        working-directory: editors/vscode
+      # The release packages the plugin this way. A raised build tool that
+      # breaks it has to show here, not on the day of a release.
+      - run: npm run package
         working-directory: editors/vscode
 
   jetbrains:

@@ -30,6 +30,11 @@ updates:
     groups:
       vscode:
         patterns: ["*"]
+    ignore:
+      # The editor's types must not be newer than the oldest editor the
+      # plugin says it runs in (engines.vscode in package.json): packaging
+      # refuses that. The two are raised together, by hand.
+      - dependency-name: "@types/vscode"
   - package-ecosystem: gradle
     directory: /editors/jetbrains
     schedule: { interval: weekly }
