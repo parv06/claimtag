@@ -36,6 +36,7 @@ check "owner file is root 0644" sh -c '[ "$(stat -c "%U %a" /etc/claimtag/owner)
 check "three programs installed" sh -c 'command -v claimtag && command -v claimtagd && command -v claimtag-host'
 check "unit file installed" test -f /usr/lib/systemd/system/claimtagd.service
 check "the drop-in for the security chip is there, and not in force" sh -c 'test -r /usr/share/claimtag/systemd/claimtagd-tpm.conf && ! test -e /etc/systemd/system/claimtagd.service.d'
+check "the completion scripts are installed, and are what the program prints" sh -c 'claimtag completion bash | cmp -s - /usr/share/bash-completion/completions/claimtag && claimtag completion zsh | cmp -s - /usr/share/zsh/vendor-completions/_claimtag'
 check "the guard is installed" sh -c 'command -v claimtag-guard && test -f /usr/lib/systemd/system/claimtag-guard.service'
 check "the guard's settings are root 0644" sh -c '[ "$(stat -c "%U %a" /etc/claimtag/guard.conf)" = "root 644" ]'
 deny  "the guard is not turned on by the install" sh -c 'ls /etc/systemd/system/*.wants/claimtag-guard.service'
@@ -101,7 +102,7 @@ deny  "settings folder is gone" test -e /etc/claimtag
 deny  "the guard's log folder is gone" test -e /var/log/claimtag
 deny  "system user is gone" getent passwd claimtag
 deny  "system group is gone" getent group claimtag
-deny  "no file of the package is left" sh -c 'ls /usr/bin/claimtag* /usr/share/claimtag /usr/share/doc/claimtag /usr/lib/systemd/system/claimtagd.service /usr/lib/systemd/system/claimtag-guard.service'
+deny  "no file of the package is left" sh -c 'ls /usr/bin/claimtag* /usr/share/claimtag /usr/share/doc/claimtag /usr/lib/systemd/system/claimtagd.service /usr/lib/systemd/system/claimtag-guard.service /usr/share/bash-completion/completions/claimtag /usr/share/zsh/vendor-completions/_claimtag'
 
 echo "== $fails failed"
 [ "$fails" = 0 ] || { echo "--- daemon output"; cat /t/daemon.log; }

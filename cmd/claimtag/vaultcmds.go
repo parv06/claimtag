@@ -33,7 +33,7 @@ func init() {
 	register("add", "add NAME [--shape]", "store a secret; the value comes from a hidden prompt or standard input", cmdAdd)
 	register("list", "list [--json]", "show names, masks and bindings, never values", cmdList)
 	register("remove", "remove NAME", "delete a secret from the vault", cmdRemove)
-	register("mask-file", "mask-file FILE... [--shape] [--check]", "replace known originals in files with masks", cmdMaskFile)
+	register("mask-file", "mask-file FILE... [--shape] [--check] [--whole-blocks]", "replace known originals in files with masks", cmdMaskFile)
 	register("filter", "filter [--shape]", "copy standard input to standard output with originals masked", cmdFilter)
 	register("reveal", "reveal NAME", "print an original, after the passphrase is entered again", cmdReveal)
 	register("log", "log [-n N] [--json]", "show the audit log", cmdLog)

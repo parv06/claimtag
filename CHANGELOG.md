@@ -82,6 +82,7 @@ First public version of the source. No release has been tagged and no package ha
 
 ### Added
 
+- `claimtag completion bash` and `claimtag completion zsh` print a script that completes commands and options in the shell. The `.deb` installs both. A test compares the scripts with the commands and options the program really has.
 - `claimtag import --prefix P`: puts `P` in front of every name, so that two projects can both have a `DB_PASSWORD`.
 - `claimtagd`, the vault service: Argon2id and AES-256-GCM, locked memory, caller check over a Unix socket, audit log.
 - `claimtag`, the command line: add, list, remove, mask files, scan, filter, bind, run, log, reveal.

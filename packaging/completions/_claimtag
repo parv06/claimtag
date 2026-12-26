@@ -1,0 +1,80 @@
+#compdef claimtag
+# zsh completion for claimtag. Made by 'claimtag completion zsh'.
+_claimtag() {
+  local -a commands subs flags
+  commands=(
+    'add:store a secret; the value comes from a hidden prompt or standard input'
+    'agents:list the supported AI tools, or set one up (every change is shown first)'
+    'bind:say where the broker may send a secret (see '\''claimtag bind --help'\'')'
+    'browser:let the browser extension reach the vault (the change is shown first)'
+    'clipboard:swap a copied secret for its mask (Linux\: X11, and Wayland desktops through XWayland)'
+    'completion:print a script that lets your shell complete claimtag'\''s commands and options'
+    'doctor:check the whole set-up and say how to fix what is wrong; changes nothing'
+    'filter:copy standard input to standard output with originals masked'
+    'hook:answer one hook event of an AI tool (read from standard input)'
+    'ignore:write the ignore files AI tools read, after showing the change'
+    'import:store the secrets of a .env file in the vault and put masks in the file ('\''-'\'' reads NAME=value lines from standard input)'
+    'init:create the vault and set its passphrase; --tpm also binds it to this machine'\''s security chip'
+    'list:show names, masks and bindings, never values'
+    'lock:lock the vault now'
+    'log:show the audit log'
+    'mask-file:replace known originals in files with masks'
+    'mcp:run the MCP server on standard input and output'
+    'passphrase:change the vault'\''s passphrase'
+    'precommit:check every commit for secrets with a git hook (the change is shown first)'
+    'protect:show the protected paths, or add to them'
+    'recover:open a vault whose security chip is gone, with the recovery key'
+    'remove:delete a secret from the vault'
+    'reveal:print an original, after the passphrase is entered again'
+    'run:start a command with the broker'\''s addresses in its environment'
+    'scan:report originals and strings that look like keys; changes nothing (see '\''claimtag scan --help'\'')'
+    'service:start the vault service when you sign in (the change is shown first)'
+    'status:show the state of the vault service'
+    'tpm:bind the vault to this machine'\''s security chip (TPM 2.0), so that a copy of the vault file opens nowhere else'
+    'unlock:unlock the vault with the passphrase'
+    'unprotect:take registered paths off the protected list'
+    'version:print the version, and the commit this program was built from'
+  )
+  if (( CURRENT == 2 )); then
+    _describe -t commands 'claimtag command' commands
+    return
+  fi
+  case $words[2] in
+    add) subs=(); flags=(--shape) ;;
+    agents) subs=(install); flags=(--settings --project --yes) ;;
+    bind) subs=(); flags=(--alias --host --scheme --path --header --header-scheme --allow-private --database --user --tls --methods --passphrase-fd --clear --help) ;;
+    browser) subs=(install); flags=(--extension-id --browser --dir --yes) ;;
+    clipboard) subs=(watch copy install uninstall status); flags=(--primary --seconds --yes --passphrase-fd) ;;
+    completion) subs=(bash zsh); flags=() ;;
+    doctor) subs=(); flags=(--project --json) ;;
+    filter) subs=(); flags=(--shape) ;;
+    hook) subs=(); flags=(--agent --event) ;;
+    ignore) subs=(sync); flags=(--project --yes) ;;
+    import) subs=(); flags=(--all --name --prefix --shape --yes) ;;
+    init) subs=(); flags=(--tpm --no-recovery-key --passphrase-fd --allow-pipe) ;;
+    list) subs=(); flags=(--json) ;;
+    log) subs=(); flags=(-n --json) ;;
+    mask-file) subs=(); flags=(--shape --check --whole-blocks) ;;
+    passphrase) subs=(); flags=(--passphrase-fd --new-passphrase-fd --allow-pipe) ;;
+    precommit) subs=(install uninstall status); flags=(--project --require-vault --yes) ;;
+    recover) subs=(); flags=(--passphrase-fd --recovery-key-fd --passphrase-only --no-recovery-key --allow-pipe) ;;
+    reveal) subs=(); flags=(--passphrase-fd --allow-pipe) ;;
+    scan) subs=(); flags=(--project --staged --ai-tools --strict --json --sarif --exclude --require-vault --help) ;;
+    service) subs=(install uninstall status); flags=(--yes) ;;
+    status) subs=(); flags=(--json) ;;
+    tpm) subs=(status bind unbind); flags=(--json --passphrase-fd --no-recovery-key --allow-pipe) ;;
+    unlock) subs=(); flags=(--passphrase-fd) ;;
+  esac
+  if [[ $words[CURRENT] == -* ]]; then
+    compadd -a flags
+  elif (( CURRENT == 3 && $#subs )); then
+    compadd -a subs
+  else
+    _files
+  fi
+}
+if [ "$funcstack[1]" = "_claimtag" ]; then
+  _claimtag "$@"
+else
+  compdef _claimtag claimtag
+fi

@@ -64,6 +64,19 @@ To remove it: `claimtag service uninstall`, end `claimtagd` in Task Manager, the
 
 After you sign out or restart, the vault is locked. `claimtag unlock` opens it.
 
+### Completion in the shell
+
+`claimtag completion bash` and `claimtag completion zsh` print a script that completes the commands and their options when you press Tab. The `.deb` installs both. Otherwise:
+
+    # bash, with the bash-completion package installed
+    mkdir -p ~/.local/share/bash-completion/completions
+    claimtag completion bash > ~/.local/share/bash-completion/completions/claimtag
+
+    # zsh: one line in ~/.zshrc, after compinit
+    source <(claimtag completion zsh)
+
+The scripts complete commands and options only. They never ask the vault for anything, so the names of your secrets are not completed.
+
 ## Two ways to run the vault on Linux
 
 | | Development setup | Packaged install |

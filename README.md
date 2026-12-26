@@ -198,7 +198,7 @@ It also stops your AI tool from running `aws`, `gcloud` or `gh` with your stored
 | `claimtag status` | Is the vault running, is it unlocked |
 | `claimtag add NAME` / `remove NAME` / `list` | Manage secrets. `list` shows names and masks, never values |
 | `claimtag import .env` | Store every secret of a `.env` file and put masks in the file, in one step. A value that programs would read in different ways is refused with the reason; `--prefix shop_` keeps two projects' names apart |
-| `claimtag mask-file FILE…` | Replace known originals in files with masks |
+| `claimtag mask-file FILE…` | Replace known originals in files with masks. A secret inside a compressed block stops it with an error, unless `--whole-blocks` says to put the mask in place of the whole block |
 | `claimtag scan [FILE…]` | Report originals and strings that look like keys. Changes nothing |
 | `claimtag scan --project` | The same for every text file of the project. `--staged` checks what `git commit` would record, `--ai-tools` the settings files AI tools keep. `--json` and `--sarif` for other programs |
 | `claimtag precommit install` | Add a git hook that stops a commit holding a secret |
@@ -214,6 +214,7 @@ It also stops your AI tool from running `aws`, `gcloud` or `gh` with your stored
 | `claimtag reveal NAME` | Print an original, after the passphrase is entered again |
 | `claimtag clipboard watch` | Linux: swap a copied secret for its mask. `clipboard install` starts it at sign-in; `clipboard copy NAME` puts an original on the clipboard for one paste |
 | `claimtag service install` / `uninstall` / `status` | Start the vault at sign-in |
+| `claimtag completion bash` / `zsh` | Print a script that completes commands and options in your shell |
 | `claimtag-guard check` / `status` / `log` | Linux, as root: the file-open guard's settings, state and record of refused opens |
 
 `claimtag` with no arguments lists every command.

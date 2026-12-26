@@ -128,6 +128,13 @@ nfpms:
         dst: /etc/claimtag/guard.conf
         type: config|noreplace
         file_info: { mode: 0644, owner: root, group: root }
+      # Completion of commands and options, where bash and zsh look for it.
+      - src: packaging/completions/claimtag.bash
+        dst: /usr/share/bash-completion/completions/claimtag
+        file_info: { mode: 0644, owner: root, group: root }
+      - src: packaging/completions/_claimtag
+        dst: /usr/share/zsh/vendor-completions/_claimtag
+        file_info: { mode: 0644, owner: root, group: root }
       - src: docs/GUARD.md
         dst: /usr/share/doc/claimtag/GUARD.md
         file_info: { mode: 0644, owner: root, group: root }
