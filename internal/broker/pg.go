@@ -356,6 +356,21 @@ func (b *PGBroker) accept() {
 	}
 }
 
+// stillAllowed reports whether the permission a connection rests on is
+// still there: the vault is open, and the secret is bound as it was.
+func (b *PGBroker) stillAllowed(sess *pgSession) bool {
+	v := b.srv.Vault()
+	if v == nil || v.Locked() {
+		return false
+	}
+	for _, m := range v.List() {
+		if m.ID == sess.secretID {
+			return m.Binding != nil && reflect.DeepEqual(*m.Binding, sess.binding)
+		}
+	}
+	return false
+}
+
 func (b *PGBroker) handle(raw net.Conn) {
 	defer raw.Close()
 	client := raw
@@ -390,13 +405,12 @@ func (b *PGBroker) handle(raw net.Conn) {
 	b.srv.Audit().Write(entry)
 	b.srv.Touch()
 
+	// The connection is on the list since the end of the login, and was
+	// compared with the vault after it got there: see login.
+	defer b.track(client, nil)
+	_ = sess
 	client.SetDeadline(time.Time{})
 	upstream.SetDeadline(time.Time{})
-	b.track(client, sess)
-	defer b.track(client, nil)
-	if v := b.srv.Vault(); v == nil || v.Locked() {
-		return // locked between the login and here
-	}
 	// Two directions, each in its own goroutine. Whichever ends first closes
 	// both connections, so the other ends too.
 	var blocked atomic.Bool
@@ -556,9 +570,21 @@ func (b *PGBroker) login(client net.Conn, entry *audit.Entry, peer identity.Peer
 		return client, nil, nil, pgFailed("the server closed the connection")
 	}
 
-	// 4. Log in there with the original.
+	// 4. Log in there with the original. It is used once, and only while
+	// the secret is still the one the mask named and still bound as it was.
 	encrypted := bd.TLS != "off"
 	var scram scramClient
+	answered := false // the original, or something made from it, went to the server
+	const twice = "the server asked for the password a second time"
+	use := func(fn func(value []byte) error) error {
+		answered = true
+		return v.WithValue(meta.Name, func(now vault.Meta, value []byte) error {
+			if now.ID != meta.ID || now.Binding == nil || !reflect.DeepEqual(*now.Binding, *bd) {
+				return errSecretChanged
+			}
+			return fn(value)
+		})
+	}
 	for {
 		typ, body, err := readPGMessage(upstream, pgMaxAuthMsg)
 		if err != nil {
@@ -585,37 +611,57 @@ func (b *PGBroker) login(client net.Conn, entry *audit.Entry, peer identity.Peer
 		var stepErr error
 		switch kind {
 		case 0: // AuthenticationOk
-			if scram.nonce != "" && !scram.authorized {
+			if scram.stage != scramIdle && scram.stage != scramVerified {
 				return client, nil, nil, pgFailed("the server skipped the proof that it knows the password")
 			}
+			// From here on the connection is on the list that is gone
+			// through when the vault changes. A change that came during
+			// the login, before the list knew of this connection, is
+			// found by comparing once more now.
+			sess := &pgSession{secretID: meta.ID, binding: *bd}
+			b.track(client, sess)
+			if !b.stillAllowed(sess) {
+				b.track(client, nil)
+				return client, nil, nil, pgRefused("the vault was locked, or the secret or its binding changed, while the login was under way")
+			}
 			if _, err := client.Write([]byte{'R', 0, 0, 0, 8, 0, 0, 0, 0}); err != nil {
+				b.track(client, nil)
 				return client, nil, nil, &pgRefusal{silent: true}
 			}
 			ok = true
-			return client, upstream, &pgSession{secretID: meta.ID, binding: *bd}, nil
+			return client, upstream, sess, nil
 		case 3: // cleartext
+			if answered || scram.stage != scramIdle {
+				return client, nil, nil, pgFailed(twice)
+			}
 			if !encrypted {
 				return client, nil, nil, pgFailed("the server asked for the password in clear over a connection without TLS")
 			}
-			stepErr = v.WithValue(meta.Name, func(now vault.Meta, value []byte) error {
-				if now.ID != meta.ID {
-					return errSecretChanged
-				}
+			stepErr = use(func(value []byte) error {
 				answer = append(append(make([]byte, 0, len(value)+1), value...), 0)
 				return nil
 			})
 		case 5: // MD5
+			if answered || scram.stage != scramIdle {
+				return client, nil, nil, pgFailed(twice)
+			}
 			if len(rest) != 4 {
 				return client, nil, nil, pgFailed("the server sent a malformed login message")
 			}
-			stepErr = v.WithValue(meta.Name, func(now vault.Meta, value []byte) error {
-				if now.ID != meta.ID {
-					return errSecretChanged
-				}
+			if !encrypted {
+				// Whoever answers on the port chose the salt: the hash
+				// is theirs to guess the password from, or to log in with
+				// at the real server.
+				return client, nil, nil, pgFailed("the server asked for the password as an MD5 hash over a connection without TLS; the broker answers only SCRAM there. Set password_encryption to scram-sha-256 on the server, or use TLS")
+			}
+			stepErr = use(func(value []byte) error {
 				answer = append(md5Password(value, user, rest), 0)
 				return nil
 			})
 		case 10: // SASL: the list of mechanisms
+			if answered || scram.stage != scramIdle {
+				return client, nil, nil, pgFailed(twice)
+			}
 			if !bytes.Contains(append([]byte{0}, rest...), []byte("\x00SCRAM-SHA-256\x00")) {
 				return client, nil, nil, pgFailed("the server offers no login method the broker knows")
 			}
@@ -627,13 +673,10 @@ func (b *PGBroker) login(client net.Conn, entry *audit.Entry, peer identity.Peer
 			answer = append([]byte("SCRAM-SHA-256\x00"), binary.BigEndian.AppendUint32(nil, uint32(len(first)))...)
 			answer = append(answer, first...)
 		case 11: // SASL continue
-			if scram.nonce == "" {
-				return client, nil, nil, pgFailed("the server sent a malformed login message")
+			if scram.stage != scramFirst {
+				return client, nil, nil, pgFailed(errScramOrder.Error())
 			}
-			stepErr = v.WithValue(meta.Name, func(now vault.Meta, value []byte) error {
-				if now.ID != meta.ID {
-					return errSecretChanged
-				}
+			stepErr = use(func(value []byte) error {
 				var err error
 				answer, err = scram.final(string(rest), value)
 				return err

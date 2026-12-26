@@ -19,14 +19,31 @@ import (
 // Every primitive comes from the standard library or golang.org/x/crypto; see
 // docs/CRYPTO.md, "PostgreSQL".
 
-// maxScramIterations bounds the work a server can ask for.
-const maxScramIterations = 1_000_000
+// What a server may ask for. RFC 7677 names 4096 rounds as the least a
+// server should use, and it is PostgreSQL's own default: with fewer, the
+// proof that the broker sends would make the password cheap to guess for
+// whoever receives it. The upper bound limits the work a server can ask for.
+const (
+	minScramIterations = 4096
+	maxScramIterations = 1_000_000
+)
+
+// The steps of a login, in the only order in which they may come.
+const (
+	scramIdle     = iota // nothing was sent; the zero value
+	scramFirst           // the client-first message is out
+	scramFinal           // the proof is out
+	scramVerified        // the server proved that it knows the password too
+	scramBroken   = -1   // a message was wrong: nothing more is accepted
+)
+
+var errScramOrder = errors.New("the server's login messages came out of order")
 
 type scramClient struct {
-	nonce      string // ours
-	firstBare  string
-	serverSig  []byte
-	authorized bool
+	stage     int
+	nonce     string // ours
+	firstBare string
+	serverSig []byte
 }
 
 func hmacSHA256(key, msg []byte) []byte {
@@ -37,6 +54,7 @@ func hmacSHA256(key, msg []byte) []byte {
 
 // first returns the client-first message.
 func (c *scramClient) first(user, nonce string) []byte {
+	c.stage = scramFirst
 	c.nonce = nonce
 	c.firstBare = "n=" + user + ",r=" + nonce
 	return []byte("n,," + c.firstBare)
@@ -45,6 +63,13 @@ func (c *scramClient) first(user, nonce string) []byte {
 // final reads the server-first message and returns the client-final message.
 // password is used only inside this call.
 func (c *scramClient) final(serverFirst string, password []byte) ([]byte, error) {
+	// Once, and only after the first message: a server that could ask again
+	// would collect a proof for every salt it likes.
+	if c.stage != scramFirst {
+		c.stage = scramBroken
+		return nil, errScramOrder
+	}
+	c.stage = scramBroken // until every check below has passed
 	var nonce, saltB64 string
 	iter := 0
 	for _, part := range strings.Split(serverFirst, ",") {
@@ -66,8 +91,11 @@ func (c *scramClient) final(serverFirst string, password []byte) ([]byte, error)
 	if err != nil || len(salt) == 0 {
 		return nil, errors.New("the server sent no usable salt")
 	}
-	if iter < 1 || iter > maxScramIterations {
-		return nil, errors.New("the server asked for an iteration count outside 1 to 1,000,000")
+	if iter < minScramIterations {
+		return nil, errors.New("the server asked for fewer than 4096 rounds of password hashing (scram_iterations), which would make the password easy to guess from this login")
+	}
+	if iter > maxScramIterations {
+		return nil, errors.New("the server asked for more than 1,000,000 rounds of password hashing")
 	}
 	for _, ch := range password {
 		if ch >= 0x80 {
@@ -95,12 +123,20 @@ func (c *scramClient) final(serverFirst string, password []byte) ([]byte, error)
 			b[i] = 0
 		}
 	}
+	c.stage = scramFinal
 	return []byte(withoutProof + ",p=" + base64.StdEncoding.EncodeToString(proof)), nil
 }
 
 // verify checks the server-final message: a server that does not know the
 // password cannot produce it.
 func (c *scramClient) verify(serverFinal string) error {
+	// Only as the answer to the proof. Before it there is no signature to
+	// compare with, and two empty ones would be equal.
+	if c.stage != scramFinal {
+		c.stage = scramBroken
+		return errScramOrder
+	}
+	c.stage = scramBroken
 	if strings.HasPrefix(serverFinal, "e=") {
 		return errors.New("the server refused the login")
 	}
@@ -108,10 +144,10 @@ func (c *scramClient) verify(serverFinal string) error {
 		return errors.New("the server's last login message is malformed")
 	}
 	sig, err := base64.StdEncoding.DecodeString(strings.SplitN(serverFinal[2:], ",", 2)[0])
-	if err != nil || subtle.ConstantTimeCompare(sig, c.serverSig) != 1 {
+	if err != nil || len(sig) != sha256.Size || len(c.serverSig) != sha256.Size || subtle.ConstantTimeCompare(sig, c.serverSig) != 1 {
 		return errors.New("the server could not prove that it knows the password")
 	}
-	c.authorized = true
+	c.stage = scramVerified
 	return nil
 }
 
