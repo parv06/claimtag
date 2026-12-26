@@ -9,8 +9,14 @@ First public version of the source. No release has been tagged and no package ha
 ### Security
 
 - **`claimtag bind` needs the passphrase.** Until this change, any program running as you could give a secret a new destination while the vault was unlocked and then have the broker send the original there; an AI tool could have done it with two commands. `bind`, and `bind --clear`, now ask for the passphrase again, and a script passes it with `--passphrase-fd`. Leak route R18 in the bench plays the attack: it leaks against the commit before this change and not after it. If you bound a secret with an earlier build, look through `claimtag list` for a destination you do not know.
-- `reveal`, `bind` and `remove` are refused to a program that a known AI tool started, and `claimtag unprotect` refuses to run under one. This is a second line behind the passphrase; `claimtagd --agent-callers allow` switches it off.
+- `init`, `reveal`, `bind`, `remove`, `seal` and `recover` are refused to a program that a known AI tool started, and `claimtag unprotect` refuses to run under one. `init` is on the list because whoever creates the vault chooses its passphrase. This is a second line behind the passphrase; `claimtagd --agent-callers allow` switches it off.
 - Wrong passphrases sent to the vault are slowed down: three are free, then each further try waits, up to 30 seconds.
+- `unlock` on a vault that was already open answered "unlocked" to any passphrase and ended the count of wrong tries, so a program could guess without ever being slowed down. It now checks the passphrase like every other request.
+- In the packaged install, a request from another user was read (up to 16 MiB each, on any number of connections) and its name written to the log before its sender was looked at. Another user is now refused before anything is read, and writes at most a few log entries a minute.
+- Text that a caller supplies, and the names of callers' programs, could carry escape sequences into the terminal of whoever ran `claimtag log`. Such characters are replaced when the log is written and again when it is shown.
+- A new recovery key is made by the command line and shown before the vault is changed. Until now the service made it and sent it back afterwards: when the answer did not arrive, the vault was sealed with a key nobody had seen. The command line also asks the service first whether the request would be accepted, so a command that fails shows no key.
+- A new chip seal is opened once, through the chip and with the recovery key, before it replaces the old one.
+- No original is given out when its log entry cannot be written.
 - The Claude Code plugin's hooks fail closed: when the `claimtag` command is missing, crashes or runs out of time, the prompt or the tool call is stopped (`"onFailure": "block"`, Claude Code 2.1.295 or newer). `docs/INTEGRATIONS.md` has a table of what every other tool does.
 - A prompt that names a protected path with `@` is stopped. Several tools put such a file into the conversation with no tool call for a hook to see.
 - claimtag's own folders (the vault, the log, the list of protected paths, the socket) are protected paths for AI tools.
@@ -18,6 +24,12 @@ First public version of the source. No release has been tagged and no package ha
 ### Fixed
 
 - A streamed answer through the broker arrived only in steps of 64 KiB or at its end, while the documentation said "a few kilobytes". A stream of lines, such as server-sent events, now passes line by line; `docs/PERFORMANCE.md` says exactly what is held back and why.
+- The vault service ended when taking a connection failed once, for example when the machine was out of file descriptors. It now waits a moment and goes on.
+- A long `mask-text` held up every other request to the vault until it was done. The search now runs outside the service's lock.
+- When a security chip could not be reached, the service pointed to `claimtag recover` even for a vault that has no recovery key, and before saying how to see what the chip reports.
+- The audit log called binding to the chip, releasing from it and a new passphrase all `seal`. Each now has its own name, and the entry says whether the vault has a recovery key afterwards.
+- `claimtag passphrase` gave a bound vault a recovery key even when it had been bound without one.
+- `claimtag tpm bind` now says that copies of the vault file from before the binding still open with the passphrase alone.
 - A secret with a space in it was not found in a submitted form (`pass=two+words`) when nothing else in the run was percent-encoded.
 - `\U0001F600` and `\u{1F600}` escapes were not decoded, so a secret with such a character was missed in Python, Go, Rust and JavaScript string literals.
 - Streams of compressed data inside each other could keep the matcher busy for minutes: one text now inflates to at most 8 MiB in all.

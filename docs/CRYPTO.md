@@ -61,6 +61,10 @@ To unlock, the service derives `K_p` and `A`, has the chip load the sealed objec
 
 `claimtag recover` opens the vault with the passphrase and `R`, and in the same step gives it a new data key and a new seal: for the chip of the machine it is on now, or for the passphrase alone. The key that was used is then worth nothing.
 
+`R` is made by the command line, from the system's random source (`crypto/rand`), and shown to the owner before the vault is changed; the service receives it with the request that seals the vault and keeps it nowhere. Were it made by the service and sent back afterwards, a terminal that went away in between would leave the vault sealed with a key nobody has seen.
+
+**A new seal is opened once before it is used.** After the chip has sealed `M` and both slots are written, and before the vault file is replaced, the service opens the new record the way `unlock` will (passphrase and chip) and, where there is a recovery slot, the way `recover` will (passphrase and `R`), and compares each result with `DK` in constant time. A chip that seals and then does not give back what it sealed never gets the vault: the old file stays as it was.
+
 **The chip's commands.** `internal/tpm` writes and reads six commands as the TPM 2.0 Library specification lays them out: `GetCapability`, `CreatePrimary`, `Create`, `Load`, `Unseal`, `FlushContext`. It holds no cryptography. Each command is authorized with a plain password authorization.
 
 What the binding gives:

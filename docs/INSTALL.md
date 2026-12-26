@@ -131,11 +131,13 @@ By default the vault file opens with the passphrase alone, on any machine. Bound
 
 `claimtag init --tpm` makes a new vault that is bound from the start.
 
-**Write the recovery key down on paper** and keep it away from this machine. It is 36 letters and digits in nine groups. When the chip is reset or replaced, the mainboard dies, or you move the vault file to another machine:
+**Write the recovery key down on paper** and keep it away from this machine. It is 36 letters and digits in nine groups. `claimtag tpm bind` first checks the passphrase and the chip, then shows the key and waits until you type `yes`, and only then changes the vault: a command that fails shows no key, and closing the terminal before you answer leaves the vault as it was. When the chip is reset or replaced, the mainboard dies, or you move the vault file to another machine:
 
     claimtag recover         # asks for the passphrase and the recovery key
 
 That opens the vault and binds it to the chip of the machine it is on now, with a new recovery key (`--passphrase-only` leaves it unbound). The recovery key stands in for the chip, not for the passphrase: it opens nothing alone. A vault that was bound with `--no-recovery-key` is lost when the chip is.
+
+**Copies made before binding.** A copy of the vault file from before `claimtag tpm bind` (a backup, a synced folder) still opens with the passphrase alone, on any machine. Delete such copies, or give the vault a new passphrase with `claimtag passphrase`: the old copies then open only with the old one.
 
 The vault service must be allowed to open the chip's device, `/dev/tpmrm0`, which belongs to root and the group `tss`.
 

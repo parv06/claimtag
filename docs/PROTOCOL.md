@@ -5,7 +5,7 @@ This page describes every message between `claimtagd` and its clients (the comma
 ## Transport
 
 - A Unix stream socket. In development it is `$XDG_RUNTIME_DIR/claimtag/claimtagd.sock`, or `$CLAIMTAG_HOME/claimtagd.sock` when that variable is set. Mode `0600`, in a folder of mode `0700`.
-- One request and one response per connection. The client connects, sends, reads, closes.
+- One request and one response per connection. The client connects, sends, reads, closes. A caller has 10 seconds to send its request, and at most 32 requests are read and answered at one time; a further one waits.
 - Each message is a 4-byte big-endian length followed by one JSON object of that length. A message over 16 MiB is refused.
 - Byte fields (`value`, `passphrase`, `text`) are base64 strings, as Go's JSON encoding writes them.
 
@@ -13,7 +13,7 @@ This page describes every message between `claimtagd` and its clients (the comma
 
 For every connection the service asks the kernel for the peer's credentials (`SO_PEERCRED`) and for a handle to the peer's process (`SO_PEERPIDFD`). It reads the program file and the chain of parents from `/proc`, then asks through the handle whether the process still exists. If it does, the number was not reused in between, and the log entry is marked `verified`.
 
-- A caller with another user id is refused.
+- A caller with another user id is refused, and nothing is read from it: the answer is written and the connection is closed. A client must therefore read the answer even when its request could not be written. Such refusals are written to the log five at a time at most, and then one every 30 seconds; the next entry says how many were left out.
 - Nothing the caller says about itself is used for a decision. The optional `claimed` object is copied into the log under its own key.
 - The parents are best effort: a caller can detach from whoever started it.
 
@@ -24,11 +24,11 @@ For every connection the service asks the kernel for the peer's credentials (`SO
 | `op` | Fields | Needs | Returns |
 | --- | --- | --- | --- |
 | `status` | | | `status` |
-| `init` | `passphrase`, `seal`, `no_recovery` | no vault yet; at least 12 characters; with `"seal": "chip"`, a usable security chip | `recovery` with `"seal": "chip"` |
+| `init` | `passphrase`, `seal`, `no_recovery`, `new_recovery`, `check` | no vault yet; at least 12 characters; with `"seal": "chip"`, a usable security chip; not from a program an AI tool started | `recovery` with `"seal": "chip"`, unless the request brought `new_recovery` |
 | `unlock` | `passphrase` | a vault; for a bound vault, the chip it is bound to | |
 | `chip` | | | `chip` |
-| `seal` | `passphrase`, and any of `new_passphrase`, `seal`, `no_recovery` | unlocked, and the passphrase again; not from a program an AI tool started | `recovery` when the vault is bound afterwards |
-| `recover` | `passphrase`, `recovery`, `seal`, `no_recovery` | a bound vault; not from a program an AI tool started | `recovery` when the vault is bound afterwards |
+| `seal` | `passphrase`, and any of `new_passphrase`, `seal`, `no_recovery`, `new_recovery`, `check` | unlocked, and the passphrase again; not from a program an AI tool started | `recovery` when the vault is bound afterwards, unless the request brought `new_recovery` |
+| `recover` | `passphrase`, `recovery`, `seal`, `no_recovery`, `new_recovery`, `check` | a bound vault; not from a program an AI tool started | `recovery` when the vault is bound afterwards, unless the request brought `new_recovery` |
 | `lock` | | a vault | |
 | `add` | `name`, `value`, `shape` | unlocked | `secret` |
 | `list` | | a vault | `secrets` |
@@ -60,7 +60,7 @@ Optional on every request:
 | `wrong-passphrase` | The passphrase did not open the vault; for `recover`, the passphrase or the recovery key |
 | `too-many-tries` | Wrong passphrases came just before, and the service is not looking at another one yet. The message says how many seconds to wait |
 | `not-found` | No such secret or mask |
-| `refused` | The caller is not allowed: another user, or a program that an AI tool started asking for `reveal`, `bind`, `remove`, `seal` or `recover` |
+| `refused` | The caller is not allowed: another user, or a program that an AI tool started asking for `init`, `reveal`, `bind`, `remove`, `seal` or `recover` |
 | `bad-request` | The request is malformed, or breaks a rule such as a duplicate name |
 | `error` | Something failed inside the service. Also: the vault is bound to a security chip that cannot be reached, or to another one; the message says so |
 
@@ -101,7 +101,7 @@ For a database server, with no methods, path or header:
 
 `reveal` is the only response with a `value`. It needs the passphrase in the same request and always writes a log entry with `"received": "original"`. `add` carries an original the other way, from the client to the service.
 
-A new recovery key travels the same way, once: `init`, `seal` and `recover` return it as `recovery` when they bind the vault to the chip. It is no original and opens nothing without the passphrase, but it is shown once and kept nowhere: not in the vault file, not in the log.
+A recovery key travels once, and by default from the client to the service. The command line makes it (20 bytes from the system's random source), shows it to the owner, and only then sends it as `new_recovery`, in the form it was shown, with the request that seals the vault; the answer then carries no key. Before that it sends the same request with `"check": true`: the service looks at the passphrase, at an old recovery key and at the chip, changes nothing, and says whether the request would be accepted. So a command that fails shows no key, and a key that was shown is never lost because an answer did not arrive. A request that asks for a recovery key and brings none still gets one made by the service, returned once as `recovery`. Either way the key is no original and opens nothing without the passphrase, and it is kept nowhere: not in the vault file, not in the log.
 
 ## Audit log
 
@@ -119,9 +119,15 @@ One JSON object per line, appended to `audit.jsonl` (mode `0600`).
 | `caller.pid`, `uid`, `gid`, `exe` | kernel | certain when `verified` is true |
 | `caller.parents` | `/proc` at request time | best effort |
 | `claimed` | the caller | a claim, never used |
-| `received` | the service | `nothing`, `mask`, `masked-text`, `metadata`, `original` or `upstream-response` |
+| `received` | the service | `nothing`, `mask`, `masked-text`, `metadata`, `original`, `upstream-response`, or `recovery-key` when the service made a recovery key and returned it |
 
-The log never holds a value, a passphrase, or the text that was masked.
+The log never holds a value, a passphrase, a recovery key, or the text that was masked.
+
+`op` is the request's name, with these exceptions. A name the service does not know is logged as `unknown-request`: it is the caller's own text. A request with `"check": true` is logged as `init-check`, `seal-check` or `recover-check`. A request that sealed the vault anew is logged by what it did: `tpm-bind`, `tpm-unbind`, `passphrase-change`, or `seal-again` for a bound vault that was bound again, joined with `+` when one request did two of them, after `init` or `recover` where that is what the request was, and ending in `+recovery-key` when the vault has a recovery key afterwards. So `init+tpm-bind+recovery-key` is a new vault that is bound and has a key.
+
+Text that comes from a caller (`claimed`, and the `op` and `reason` of a `note`) is cut to 200 bytes, and every character in it that is not a visible one is replaced by `?` before it is written. `claimtag log` does the same to every field when it shows the log, because the name of a caller's program is the caller's choice too.
+
+When an entry cannot be written, a response that would carry an original is replaced by an error: no original leaves the vault without its line in the log.
 
 Requests to the broker are logged with `"op": "broker"`, and connections through the PostgreSQL broker with `"op": "pg-broker"`. Their caller comes from the kernel's socket table: the user id is certain, the process is best effort, and `verified` is always false. See `BROKER.md`.
 

@@ -98,7 +98,9 @@ In the daemon: the process is marked non-dumpable, core dumps are disabled and k
 | Operation | Returns | Needs |
 | --- | --- | --- |
 | `status` | Locked or unlocked, counts, broker address | Nothing |
+| `init` | Result | A new passphrase. Owner only (below) |
 | `unlock` / `lock` | Result | Passphrase for `unlock` |
+| `seal` / `recover` | Result | The passphrase again; for `recover`, the recovery key too. Owner only. Always logged |
 | `add` | `id`, mask | Unlocked |
 | `list` | Names, masks, bindings | Nothing secret; works while locked from the clear fields |
 | `remove` | Result | Unlocked. Owner only (below) |
@@ -110,7 +112,11 @@ In the daemon: the process is marked non-dumpable, core dumps are disabled and k
 
 **Why `bind` asks for the passphrase.** A binding is the owner's approval of a destination, and the broker sends the original wherever a binding says. Every program that runs as the owner can reach an unlocked vault. If an unlocked vault were enough to bind, such a program could approve a listener of its own and have the original sent there. The passphrase is the one thing the owner has and those programs do not. Leak route R18 in the bench plays this attack.
 
-**Owner only.** `reveal`, `bind` and `remove` are also refused, whatever else the request carries, when the calling program or one of its parents is a known AI tool (`internal/identity/agent.go` holds the list of names and paths). The refusal names the tool and is logged. This is a second line and not the gate: a program that the tool starts detached, or through systemd or cron, has lost its parents, which is why `bind` and `reveal` need the passphrase as well. `claimtagd --agent-callers allow` switches the refusal off, for a machine where every terminal belongs to an AI tool; the passphrase is asked for either way.
+**Owner only.** `init`, `reveal`, `bind`, `remove`, `seal` and `recover` are also refused, whatever else the request carries, when the calling program or one of its parents is a known AI tool (`internal/identity/agent.go` holds the list of names and paths). The refusal names the tool and is logged. `init` is on the list because creating the vault means choosing its passphrase: a tool that chose it would know the one thing that guards everything after. This is a second line and not the gate: a program that the tool starts detached, or through systemd or cron, has lost its parents, which is why `bind` and `reveal` need the passphrase as well. `claimtagd --agent-callers allow` switches the refusal off, for a machine where every terminal belongs to an AI tool; the passphrase is asked for either way.
+
+**Other users.** In the packaged install the service runs as a user of its own and its socket is open to every local user, so that the owner can reach it. A caller that is not the owner is answered before anything is read from it: its user id comes from the kernel, the refusal is written, and the connection is closed. What it sends is not waited for and its length does not matter. Such refusals reach the log five at a time at most and then one every 30 seconds, each saying how many were left out, so another user cannot push the owner's history out of a log of fixed size.
+
+**Many requests at once.** At most 32 requests are read and answered at one time; one more waits. A caller has 10 seconds to send its request. A text is searched for secrets outside the service's lock, so a long `mask-text` does not hold up `status` or a hook's question. The service does not end when taking a connection fails, as it does for a moment when the machine is out of file descriptors.
 
 **Guessing is slowed down.** Three wrong passphrases in a row are answered as wrong. After that the service does not look at a passphrase, right or wrong, until a wait is over: one second, then twice as long after each further wrong one, up to 30 seconds. The right passphrase ends the count. It applies to `unlock`, `reveal` and `bind` together, is kept in memory only, and matters most for the packaged install, where a program of the owner cannot read the vault file and so can only guess through the socket.
 
@@ -192,10 +198,12 @@ JSON lines, append-only, mode `0600`. One entry per request to the vault, the br
 | `caller.parents` | `/proc` walk at request time | Best effort |
 | `caller.agent` | Hook adapter | Claimed |
 | `secret_id` | Vault | Certain |
-| `received` | One of `mask`, `original`, `nothing`, `masked-text`, `upstream-response` | Certain |
+| `received` | One of `mask`, `original`, `nothing`, `masked-text`, `metadata`, `upstream-response`, `recovery-key` | Certain |
 | `dest` | Broker: host, method, path prefix matched. The full path and query are not stored, because they may hold data | Certain |
 
-Never a value, never a passphrase, never request or response bodies.
+Never a value, never a passphrase, never a recovery key, never request or response bodies.
+
+Text that a caller supplies (what it says about itself, and a hook's note) is cut to 200 bytes and cleaned of every character that is not a visible one before it is written, and `claimtag log` cleans every field again when it shows the log: an entry cannot start a new line in the terminal, move the cursor or turn the text around. A request name the service does not know is logged as `unknown-request`. Changes of what opens the vault are logged by what they did (`tpm-bind`, `tpm-unbind`, `passphrase-change`, with `+recovery-key` when the vault has a recovery key afterwards); `docs/PROTOCOL.md` has the list. An original is not given out when its entry cannot be written.
 
 ## 11. Agent adapter
 
