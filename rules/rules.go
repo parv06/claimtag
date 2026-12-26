@@ -47,12 +47,15 @@ type Format struct {
 	ID      string         `json:"id"`
 	Name    string         `json:"name"`
 	Pattern string         `json:"pattern"`
+	Check   string         `json:"check"` // what else must be true: see checks
 	re      *regexp.Regexp // finds the key anywhere in a text
 
-	// The three below are set when every match begins with one of a few
-	// known texts, which is so for nearly all keys. Then only the places
-	// where such a text stands are looked at, with at.
+	// The five below are set when every match has one of a few known texts
+	// at its beginning, or at a fixed distance from it, which is so for
+	// nearly all keys. Then only the places where such a text stands are
+	// looked at, with at.
 	starts []string
+	before int            // the distance
 	at     *regexp.Regexp // re, but only at the very beginning of a text
 	edge   bool           // the key begins where a word begins: \b
 	joined *regexp.Regexp // at, for a key that other text may follow at once
@@ -73,7 +76,13 @@ var formats = func() []Format {
 	for i := range d.Formats {
 		f := &d.Formats[i]
 		f.re = regexp.MustCompile(f.Pattern)
-		if f.starts, f.edge = beginnings(f.Pattern); f.starts != nil {
+		if f.Check != "" && checks[f.Check] == nil {
+			panic("rules/formats.json: " + f.ID + ": no such check: " + f.Check)
+		}
+		if f.starts, f.edge = beginnings(f.Pattern); f.starts == nil {
+			f.starts, f.before, f.edge = inside(f.Pattern)
+		}
+		if f.starts != nil {
 			f.at = regexp.MustCompile("^(?:" + f.Pattern + ")")
 			f.joined = f.at
 			if open := strings.TrimSuffix(f.Pattern, `\b`); open != f.Pattern {
@@ -137,7 +146,7 @@ func detect(text []byte, joined bool) []Finding {
 	var out []Finding
 	var seen []progress // for each format; made when it is first needed
 	run := 0            // the run of key characters around the last place ends here
-	places.Each(text, func(t, start int) bool {
+	places.Each(text, func(t, place int) bool {
 		if seen == nil {
 			seen = make([]progress, len(formats))
 		}
@@ -145,6 +154,10 @@ func detect(text []byte, joined bool) []Finding {
 			f, p := &formats[i], &seen[i]
 			if f.starts == nil || p.whole {
 				p.whole = true
+				continue
+			}
+			start := place - f.before
+			if start < 0 {
 				continue
 			}
 			at := f.at
@@ -156,8 +169,8 @@ func detect(text []byte, joined bool) []Finding {
 			if start < p.end {
 				continue
 			}
-			if run < start {
-				run = start
+			if run < place {
+				run = place
 			}
 			for run < len(text) && keyByte[text[run]] {
 				run++
@@ -167,6 +180,9 @@ func detect(text []byte, joined bool) []Finding {
 			stop := min(max(run, start+shortFormat), len(text))
 			if m := at.FindIndex(text[start:stop]); m != nil {
 				p.end = start + m[1]
+				if !f.holds(text[start:p.end]) {
+					continue
+				}
 				out = append(out, Finding{ID: f.ID, Name: f.Name, Start: start, End: p.end, rank: i})
 				continue
 			}
@@ -188,11 +204,16 @@ func detect(text []byte, joined bool) []Finding {
 			out = slices.DeleteFunc(out, func(o Finding) bool { return o.rank == i })
 		}
 		for _, loc := range f.re.FindAllIndex(text, -1) {
-			out = append(out, Finding{ID: f.ID, Name: f.Name, Start: loc[0], End: loc[1], rank: i})
+			if f.holds(text[loc[0]:loc[1]]) {
+				out = append(out, Finding{ID: f.ID, Name: f.Name, Start: loc[0], End: loc[1], rank: i})
+			}
 		}
 	}
 	return onePerPlace(text, out)
 }
+
+// holds says whether what the pattern found passes the check of the format.
+func (f *Format) holds(key []byte) bool { return f.Check == "" || checks[f.Check](key) }
 
 // progress is what Detect remembers about one format while it goes through a
 // text.

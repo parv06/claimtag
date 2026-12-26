@@ -18,7 +18,7 @@ Reports name the file, the line, the rule and the name the value stands under. T
 
 | Rule | What it finds |
 | --- | --- |
-| `format/…` | The shapes of 66 kinds of keys, from `rules/formats.json`: cloud, source hosting, payment, mail, chat and AI providers, and private keys in PEM form. A private key counts from its first line to its last, also on one line, in quotes, joined from pieces, or behind the signs of a comment |
+| `format/…` | The shapes of 117 kinds of keys, listed in [FORMATS.md](FORMATS.md): cloud, source hosting, payment, mail, chat and AI providers, and private keys in PEM form. A private key counts from its first line to its last, also on one line, in quotes, joined from pieces, or behind the signs of a comment |
 | `secret-name` | A value under a name that says secret: `DB_PASSWORD=`, `"apiKey":`, `client_secret =`, `password: …`, `<secretKey>`, `setToken("…")`, `-e API_KEY=`, `os.environ["…"]`, a name in one field and the value in the next (`name:` and `value:`), a note such as "the password is …" |
 | `table-column` | A value in a column headed by such a name: CSV, a Markdown table, a list of cells |
 | `url-password`, `url-token` | The password in `scheme://user:password@host`, and a token that stands there alone |

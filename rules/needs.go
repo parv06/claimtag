@@ -32,7 +32,7 @@ func needed(pattern string) []string {
 // written with.
 var keyByte = func() (t [256]bool) {
 	for b := range t {
-		t[b] = wordByte(byte(b)) || strings.IndexByte("-.=+/:~", byte(b)) >= 0
+		t[b] = wordByte(byte(b)) || strings.IndexByte("-.=+/:~%|", byte(b)) >= 0
 	}
 	return t
 }()
@@ -59,22 +59,82 @@ func beginnings(pattern string) (starts []string, edge bool) {
 	}
 	edge = first.Op == syntax.OpWordBoundary
 	_, starts, _ = walk(re)
-	if len(starts) == 0 || shortest(starts) < minNeed {
+	least := minNeed
+	if edge {
+		least = minEdge
+	}
+	if len(starts) == 0 || shortest(starts) < least || inEachOther(starts) {
 		return nil, false
 	}
 	for _, a := range starts {
 		if edge && !wordByte(a[0]) {
 			return nil, false
 		}
-		for _, b := range starts {
-			// A start inside another one would be met before it.
-			if strings.LastIndex(a, b) > 0 {
-				return nil, false
-			}
-		}
 	}
 	sort.Strings(starts)
 	return starts, edge
+}
+
+// inEachOther says whether one of the texts is inside another one, but not at
+// its beginning. It would be met before it.
+func inEachOther(texts []string) bool {
+	for _, a := range texts {
+		for _, b := range texts {
+			if strings.LastIndex(a, b) > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// inside is beginnings for a pattern whose matches have such a text not at
+// their beginning but at a fixed distance from it, which is before. The keys
+// of Microsoft are made like that: 76 characters, "+ASt", and 8 more.
+func inside(pattern string) (texts []string, before int, edge bool) {
+	re, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil || re.Op != syntax.OpConcat {
+		return nil, 0, false
+	}
+	if longest, plain := extent(re); !plain && (longest < 0 || longest > shortFormat) {
+		return nil, 0, false
+	}
+	parts := re.Sub
+	if parts[0].Op == syntax.OpWordBoundary {
+		edge, parts = true, parts[1:]
+	}
+	for len(parts) > 0 {
+		rest := &syntax.Regexp{Op: syntax.OpConcat, Sub: parts}
+		if _, start, _ := walk(rest); len(start) > 0 && shortest(start) >= minNeed && !inEachOther(start) {
+			sort.Strings(start)
+			return start, before, edge
+		}
+		n := width(parts[0])
+		if n < 0 {
+			return nil, 0, false
+		}
+		before += n
+		parts = parts[1:]
+	}
+	return nil, 0, false
+}
+
+// width returns how long every text is that re can match, or -1 when they
+// differ or are not known.
+func width(re *syntax.Regexp) int {
+	switch re.Op {
+	case syntax.OpLiteral, syntax.OpCharClass:
+		if n, _ := extent(re); n >= 0 {
+			return n
+		}
+	case syntax.OpCapture:
+		return width(re.Sub[0])
+	case syntax.OpRepeat:
+		if n := width(re.Sub[0]); n >= 0 && re.Min == re.Max {
+			return n * re.Min
+		}
+	}
+	return -1
 }
 
 // extent returns the length of the longest text re can match, or -1 when
@@ -141,6 +201,7 @@ func extent(re *syntax.Regexp) (longest int, plain bool) {
 
 const (
 	minNeed  = 3
+	minEdge  = 2  // the same where only the beginning of a word is looked at
 	maxSet   = 24 // more texts than this are not worth looking for
 	maxClass = 8  // a character class with more members is "anything"
 )
