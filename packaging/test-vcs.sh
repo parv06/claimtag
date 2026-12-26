@@ -1,10 +1,10 @@
 #!/bin/sh
-# Runs the end-to-end tests of the commit checks against real git, Mercurial
-# and Subversion, in a throwaway container.
+# Runs the end-to-end tests of the commit checks against real git, Git LFS,
+# Mercurial and Subversion, in a throwaway container.
 #
 #   packaging/test-vcs.sh [image]
 #
-# Needs Docker. The first run builds a small image with the three in it.
+# Needs Docker. The first run builds a small image with the four in it.
 # Where they are installed already, the same tests run without a container:
 #
 #   go test -race -tags e2e -run VCS ./e2e/
@@ -17,7 +17,7 @@ if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
   docker build -q -t "$IMAGE" - <<'DOCKERFILE'
 FROM ubuntu:24.04
 RUN apt-get update -qq \
- && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git mercurial subversion \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git git-lfs mercurial subversion \
  && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home tester
 USER tester

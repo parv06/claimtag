@@ -249,3 +249,88 @@ func TestVCSGitChangedFiles(t *testing.T) {
 	}
 	w.assertClean()
 }
+
+// With Git LFS, git holds a pointer and LFS sends the file itself, from a
+// push hook of its own. The check reads the file, comes before that hook,
+// and leaves it what it needs.
+func TestVCSGitLFS(t *testing.T) {
+	w := start(t)
+	w.setup()
+	git := gitRunner(t, w)
+	if _, err := exec.LookPath("git-lfs"); err != nil {
+		if os.Getenv("CLAIMTAG_E2E_REQUIRE_VCS") != "" {
+			t.Fatal("git-lfs is missing")
+		}
+		t.Skip("git-lfs is not installed; packaging/test-vcs.sh runs this in a container")
+	}
+	secret := fx.Secrets[0]
+	base := t.TempDir()
+	repo, remote := filepath.Join(base, "work"), filepath.Join(base, "remote.git")
+	must := func(dir string, args ...string) string {
+		t.Helper()
+		out, err := git(dir, args...)
+		if err != nil {
+			t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+		}
+		return out
+	}
+	must(base, "init", "-q", "--bare", "-b", "main", remote)
+	must(base, "init", "-q", "-b", "main", repo)
+	must(repo, "remote", "add", "origin", "file://"+filepath.ToSlash(remote))
+	must(repo, "lfs", "install", "--local")
+	hook := filepath.Join(repo, ".git", "hooks", "pre-push")
+	theirs, err := os.ReadFile(hook)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.ok("", "", "precommit", "install", "--project", repo, "--yes")
+	if raw, _ := os.ReadFile(hook); !strings.Contains(string(raw), "git lfs pre-push") || !strings.Contains(string(raw), "claimtag scan --pushed") {
+		t.Fatalf("the push hook:\n%s", raw)
+	}
+	must(repo, "lfs", "track", "*.dat")
+
+	// A file of LFS with an original in it. git itself would record only a
+	// pointer.
+	tree(t, repo, map[string]string{"model.dat": "\x00\x01" + secret.Value + "\x00\n"})
+	must(repo, "add", ".")
+	if p := must(repo, "show", ":model.dat"); !strings.HasPrefix(p, "version https://git-lfs") {
+		t.Fatalf("the file is not kept by LFS: %q", p)
+	}
+	out, err := git(repo, "commit", "-m", "a model")
+	if err == nil || !strings.Contains(out, "model.dat: holds 1 original(s): "+secret.Name) {
+		t.Fatalf("a commit with an original in a file of LFS went through: %v\n%s", err, out)
+	}
+	must(repo, "commit", "-q", "--no-verify", "-m", "a model")
+	out, err = git(repo, "push", "origin", "main")
+	if err == nil || !strings.Contains(out, "model.dat (commit ") {
+		t.Fatalf("a push with an original in a file of LFS went through: %v\n%s", err, out)
+	}
+	stored := func() (n int) {
+		filepath.WalkDir(filepath.Join(remote, "lfs", "objects"), func(_ string, e os.DirEntry, err error) error {
+			if err == nil && e.Type().IsRegular() {
+				n++
+			}
+			return nil
+		})
+		return n
+	}
+	if n := stored(); n != 0 {
+		t.Fatalf("the stopped push sent %d file(s) of LFS", n)
+	}
+
+	// A clean one goes out, and LFS sends its file: it got its input.
+	must(repo, "update-ref", "-d", "HEAD")
+	tree(t, repo, map[string]string{"model.dat": "\x00\x01clean\x00\n"})
+	must(repo, "add", ".")
+	must(repo, "commit", "-q", "-m", "a clean model")
+	must(repo, "push", "-q", "origin", "main")
+	if n := stored(); n != 1 {
+		t.Errorf("after a clean push the other side has %d file(s) of LFS, not 1", n)
+	}
+
+	w.ok("", "", "precommit", "uninstall", "--project", repo, "--yes")
+	if raw, _ := os.ReadFile(hook); string(raw) != string(theirs) {
+		t.Errorf("after uninstall the hook of LFS is\n%s\nit was\n%s", raw, theirs)
+	}
+	w.assertClean()
+}

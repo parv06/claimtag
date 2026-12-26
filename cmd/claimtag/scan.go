@@ -140,6 +140,10 @@ type scanner struct {
 	// stopped says why a scan of commits ended before it had seen all of
 	// them. Such a scan cannot say that the commits are clean.
 	stopped string
+	// lfsObjects is the folder where Git LFS keeps its files, once it was
+	// asked for; lfsAway counts the pointers whose file is not in it.
+	lfsObjects *string
+	lfsAway    int
 }
 
 // how says how much of a file's content is checked.
@@ -744,6 +748,16 @@ func (s *scanner) staged(dir string, ig ignoreList) error {
 			s.files, s.scanned = files, s.scanned[:scanned]
 			s.skipped = append(s.skipped, rel+": "+gitErr.Error())
 		case small:
+			if id, ok := lfsPointer(data); ok {
+				if f, _ := s.lfs(root, id); f != nil {
+					err := s.content(rel, tool, f, depth)
+					f.Close()
+					if err != nil {
+						return err
+					}
+					continue
+				}
+			}
 			if binary(data) {
 				depth = knownOnly
 			}
@@ -1061,6 +1075,9 @@ func cmdScan(args []string) error {
 		if s.stopped != "" {
 			out["stopped"] = s.stopped
 		}
+		if s.lfsAway > 0 {
+			out["lfs_not_here"] = s.lfsAway
+		}
 		if lookedAt != "" {
 			out["looked_at"] = lookedAt
 		}
@@ -1080,6 +1097,9 @@ func cmdScan(args []string) error {
 			fmt.Println(lookedAt)
 		}
 		s.print(whole)
+	}
+	if s.lfsAway > 0 {
+		fmt.Fprintf(os.Stderr, "note: %d file(s) are kept by Git LFS and are not on this machine: only the pointers in their place were read.\n", s.lfsAway)
 	}
 	if note := s.vaultNote(); note != "" {
 		// A scan of named files that cannot see originals must not look

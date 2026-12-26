@@ -171,6 +171,10 @@ var (
 // CLAIMTAG_NO_SCAN_LIMIT=1 in front of 'git push', and changes no file.
 const noLimit = "CLAIMTAG_NO_SCAN_LIMIT"
 
+func tooMuch(files int, size int64) string {
+	return fmt.Sprintf("the commits add more than this check takes on by itself: it stopped after %d version(s) of files and %d MiB, and did not look at the rest. To check all of it, however long that takes, put %s=1 in front of the command", files, size>>20, noLimit)
+}
+
 // revs scans the commits of a push. With none, nothing is sent.
 func (s *scanner) revs(dir string, revs []string, exclude []string) error {
 	if len(revs) == 0 {
@@ -389,7 +393,7 @@ func (s *scanner) commits(dir string, revs []string, ig ignoreList, limited bool
 			}
 		case "blob":
 			if limited && (files >= maxPushFiles || size+n > maxPushBytes) {
-				s.stopped = fmt.Sprintf("the commits add more than this check takes on by itself: it stopped after %d version(s) of files and %d MiB, and did not look at the rest. To check all of it, however long that takes, put "+noLimit+"=1 in front of the command", files, size>>20)
+				s.stopped = tooMuch(files, size)
 				return stop(nil)
 			}
 			files++
@@ -405,7 +409,28 @@ func (s *scanner) commits(dir string, revs []string, ig ignoreList, limited bool
 				}
 				depth = knownOnly
 			}
-			if err := s.content(rel, aiToolFiles[rel], body, depth); err != nil {
+			file := io.NopCloser(io.Reader(body))
+			if n < lfsPointerSize {
+				small, err := io.ReadAll(body)
+				if err != nil {
+					return stop(err)
+				}
+				file = io.NopCloser(bytes.NewReader(small))
+				if ptr, ok := lfsPointer(small); ok {
+					if f, n := s.lfs(dir, ptr); f != nil {
+						if limited && size+n > maxPushBytes {
+							f.Close()
+							s.stopped = tooMuch(files, size)
+							return stop(nil)
+						}
+						size += n
+						file = f
+					}
+				}
+			}
+			err := s.content(rel, aiToolFiles[rel], file, depth)
+			file.Close()
+			if err != nil {
 				return stop(err)
 			}
 			if len(s.findings) > first {
