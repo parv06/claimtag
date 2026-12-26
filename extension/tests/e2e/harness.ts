@@ -2,6 +2,7 @@ import { chromium, type BrowserContext, type Page } from '@playwright/test';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -61,7 +62,9 @@ function claimtag(env: NodeJS.ProcessEnv, args: string[], input = '', passphrase
 
 export async function start(opts: { vault: boolean }): Promise<World> {
   if (!existsSync(join(extensionDir, 'manifest.json'))) throw new Error('build the test extension first: npm run build:test');
-  const tmpRoot = process.env.TMPDIR ?? join(repo, '..', '.cache', 'tmp');
+  // The system's temporary folder (TMPDIR where it is set), and nothing
+  // beside the repository.
+  const tmpRoot = tmpdir();
   mkdirSync(tmpRoot, { recursive: true });
   const work = mkdtempSync(join(tmpRoot, 'x-'));
   const profile = join(work, 'profile');

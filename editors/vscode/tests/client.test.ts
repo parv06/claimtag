@@ -1,6 +1,7 @@
 // Runs the client against a real vault service with fake secrets.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Client, socketPath } from '../src/client';
@@ -24,7 +25,9 @@ function claimtag(args: string[], input = '', passFile = '') {
 }
 
 beforeAll(async () => {
-  const tmp = process.env.TMPDIR ?? join(repo, '..', '.cache', 'tmp');
+  // The system's temporary folder (TMPDIR where it is set), and nothing
+  // beside the repository.
+  const tmp = tmpdir();
   mkdirSync(tmp, { recursive: true });
   work = mkdtempSync(join(tmp, 'v-'));
   env = { PATH: process.env.PATH, HOME: work, CLAIMTAG_HOME: join(work, 'ct') };
