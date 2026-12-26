@@ -23,15 +23,22 @@ func hints(pid int, exe string) (name string, args []string, ok bool) {
 	if pid <= 0 {
 		return "", nil, true
 	}
-	dir := "/proc/" + strconv.Itoa(pid)
-	if raw, err := os.ReadFile(dir + "/comm"); err == nil {
-		name = strings.TrimSpace(string(raw))
-	}
+	name = nameOf(pid)
 	if exe != "" && !isRuntime(exe) {
 		return name, nil, true
 	}
-	args, ok = argv(dir + "/cmdline")
+	args, ok = argv("/proc/" + strconv.Itoa(pid) + "/cmdline")
 	return name, args, ok
+}
+
+// nameOf is the short name the kernel shows for a process, or "". It can be
+// read for every process, whoever owns it. A process can change its own.
+func nameOf(pid int) string {
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/comm")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
 }
 
 const (
@@ -100,8 +107,9 @@ func argv(path string) (args []string, ok bool) {
 
 // Self describes this process the way a peer is described.
 func Self() Peer {
-	pid := os.Getpid()
-	return Peer{PID: pid, UID: os.Getuid(), GID: os.Getgid(), Exe: exeOf(pid), Parents: parentsOf(pid)}
+	p := Peer{PID: os.Getpid(), UID: os.Getuid(), GID: os.Getgid()}
+	p.describe()
+	return p
 }
 
 // ToolOf says which AI tool the process with this number is, and gives its

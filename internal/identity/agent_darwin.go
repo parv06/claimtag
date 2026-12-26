@@ -20,9 +20,7 @@ func hints(pid int, exe string) (name string, args []string, ok bool) {
 	if pid <= 0 {
 		return "", nil, true
 	}
-	if kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid); err == nil {
-		name = unix.ByteSliceToString(kp.Proc.P_comm[:])
-	}
+	name = nameOf(pid)
 	if exe != "" && !isRuntime(exe) {
 		return name, nil, true
 	}
@@ -32,8 +30,19 @@ func hints(pid int, exe string) (name string, args []string, ok bool) {
 	return name, args, true
 }
 
+// nameOf is the short name macOS shows for a process, or "". Unlike the
+// program file it can be read for every process, whoever owns it.
+func nameOf(pid int) string {
+	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil {
+		return ""
+	}
+	return unix.ByteSliceToString(kp.Proc.P_comm[:])
+}
+
 // Self describes this process the way a peer is described.
 func Self() Peer {
-	pid := os.Getpid()
-	return Peer{PID: pid, UID: os.Getuid(), GID: os.Getgid(), Exe: exeOf(pid), Parents: parentsOf(pid)}
+	p := Peer{PID: os.Getpid(), UID: os.Getuid(), GID: os.Getgid()}
+	p.describe()
+	return p
 }

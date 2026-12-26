@@ -64,10 +64,9 @@ func FromConn(c *net.UnixConn) (Peer, error) {
 		// Older ones do not know it (ENOPROTOOPT) and the caller stays unverified.
 		return p, errEnded
 	}
-	p.Exe = exeOf(p.PID)
-	p.Parents = parentsOf(p.PID)
+	p.describe()
 	if _, err := os.Stat("/proc/" + strconv.Itoa(p.PID) + "/stat"); err != nil {
-		p.Exe, p.Parents = "", nil
+		p.forget()
 		if os.IsNotExist(err) {
 			return p, errEnded
 		}
@@ -75,7 +74,7 @@ func FromConn(c *net.UnixConn) (Peer, error) {
 	}
 	if pidfd >= 0 {
 		if ended(pidfd) {
-			p.Exe, p.Parents = "", nil
+			p.forget()
 			return p, errEnded
 		}
 		p.Verified = true

@@ -51,8 +51,7 @@ func FromLoopbackTCP(remote, local *net.TCPAddr) (Peer, bool) {
 	if inode != "0" {
 		if pid := pidWithSocket(inode); pid > 0 {
 			p.PID = pid
-			p.Exe = exeOf(pid)
-			p.Parents = parentsOf(pid)
+			p.describe()
 		}
 	}
 	return p, true

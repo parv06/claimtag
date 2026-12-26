@@ -36,7 +36,6 @@ func FromLoopbackTCP(remote, local *net.TCPAddr) (Peer, bool) {
 		return p, false
 	}
 	p.PID, p.UID = pid, uid
-	p.Exe = exeOf(pid)
-	p.Parents = parentsOf(pid)
+	p.describe()
 	return p, true
 }

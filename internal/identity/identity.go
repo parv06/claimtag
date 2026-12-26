@@ -13,6 +13,9 @@ package identity
 type Proc struct {
 	PID int    `json:"pid"`
 	Exe string `json:"exe,omitempty"`
+	// Name stands in for Exe where the program file could not be read. See
+	// Peer.Name.
+	Name string `json:"name,omitempty"`
 }
 
 // Peer is what the kernel says about a caller.
@@ -25,6 +28,13 @@ type Peer struct {
 	UID int    `json:"uid"`
 	GID int    `json:"gid"`
 	Exe string `json:"exe,omitempty"`
+	// Name is the short name the system shows for the process. It is set
+	// only when the program file could not be read. That is the rule where
+	// the service runs as a user of its own (the packaged install on Linux):
+	// it has no right to read the program file of somebody else's process,
+	// and without the name the log would hold a number and nothing else. A
+	// process can give itself another short name, so Name says less than Exe.
+	Name string `json:"name,omitempty"`
 	// Verified is true when the kernel gave a handle to the caller's process
 	// and that process was still alive after its program file was read. Then
 	// PID and Exe are known to belong to the caller, and not to a later

@@ -105,7 +105,9 @@ func listeners(ip net.IP, port int) ([]Peer, bool) {
 			inode := strings.TrimSuffix(strings.TrimPrefix(link, "socket:["), "]")
 			if uid, ok := uidOf[inode]; ok {
 				held[inode] = true
-				out = append(out, Peer{PID: pid, UID: uid, GID: -1, Exe: exeOf(pid), Parents: parentsOf(pid)})
+				p := Peer{PID: pid, UID: uid, GID: -1}
+				p.describe()
+				out = append(out, p)
 				break // one entry for a process, however many copies of the socket it holds
 			}
 		}

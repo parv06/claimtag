@@ -151,10 +151,12 @@ func chainOf(pid uint32) (chain []Proc, listed bool) {
 	}
 	defer windows.CloseHandle(snap)
 	parent := map[uint32]uint32{}
+	name := map[uint32]string{}
 	var e windows.ProcessEntry32
 	e.Size = uint32(unsafe.Sizeof(e))
 	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
 		parent[e.ProcessID] = e.ParentProcessID
+		name[e.ProcessID] = windows.UTF16ToString(e.ExeFile[:])
 	}
 	_, listed = parent[pid]
 	seen := map[uint32]bool{pid: true}
@@ -165,7 +167,13 @@ func chainOf(pid uint32) (chain []Proc, listed bool) {
 		}
 		seen[next] = true
 		pid = next
-		chain = append(chain, Proc{PID: int(pid), Exe: exeOf(pid)})
+		// A process of the system may not be opened, and then the list's own
+		// name for it, the file's name without its folder, stands in.
+		pr := Proc{PID: int(pid), Exe: exeOf(pid)}
+		if pr.Exe == "" {
+			pr.Name = name[pid]
+		}
+		chain = append(chain, pr)
 	}
 	return chain, listed
 }
