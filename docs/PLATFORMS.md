@@ -62,6 +62,8 @@ Read these before you rely on macOS or Windows.
 
 10. **Windows: some names for a file are still not followed.** The hook asks Windows which file a path leads to, so short names, junctions, links, stream names and the prefixes `\\?\` and `\\.\` all end at the same protected file. Three things stay open. A path through a share of this machine is followed only when the machine is written `localhost` or `127.0.0.1`: its other names and addresses are not known to the hook, and nothing on a network path is opened to find out. A wildcard that matches a short name (`SSH~*`) is compared with the long names only. And a path by volume (`\\?\Volume{...}\` or `\\?\GLOBALROOT\...`) is not translated.
 
+11. **macOS: a program is named by the path it was started with.** Linux tells the vault which file a process runs. macOS tells it the path the program was started with, which can be a link or, for a program started as `./tool`, a path that only makes sense in the folder it was started from. The log shows that path as it is. An AI tool is still recognised by the name of its program and by the script it runs, but the rules that go by where a tool is installed see less.
+
 ## Hooks, browsers and editors
 
 - **AI tool hooks** are the same program on every system (`claimtag hook --agent NAME`). The files `claimtag agents install` writes are the same; the Copilot hook file carries both a `bash` and a `powershell` command. Which shell tool names each AI tool uses on Windows is taken from its documentation and has not been checked against the running tools.
