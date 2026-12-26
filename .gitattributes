@@ -1,0 +1,15 @@
+# One form of line ending in every checkout. Git on Windows turns LF into
+# CRLF by default, and then shell scripts fail under Git Bash, files that
+# tests compare byte for byte differ, and the same commit no longer gives
+# the same release files.
+* text=auto eol=lf
+
+# Windows' own scripts keep the line endings they were written with.
+*.bat -text
+*.cmd -text
+
+# Never text, whatever they look like.
+*.jar binary
+*.png binary
+*.ico binary
+*.woff2 binary

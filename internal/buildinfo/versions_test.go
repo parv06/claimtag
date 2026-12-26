@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -21,7 +22,10 @@ func TestEveryPartCarriesTheSameVersion(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return string(raw)
+		// A checkout on Windows may hold CRLF line endings (git's default
+		// there, and what the first run on Windows had): the patterns below
+		// end a line at LF.
+		return strings.ReplaceAll(string(raw), "\r\n", "\n")
 	}
 	inJSON := func(parts ...string) string {
 		t.Helper()
