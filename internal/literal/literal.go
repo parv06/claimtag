@@ -125,6 +125,9 @@ func New(texts []string, fold bool) *Set {
 	return s
 }
 
+// Len is the length of a text of the set.
+func (s *Set) Len(text int) int { return s.lens[text] }
+
 // Each calls yield for every place where one of the texts stands in data, by
 // the place where it ends, and for the same end the longer text first. text is
 // the number of the text in the list given to New. Each stops when yield

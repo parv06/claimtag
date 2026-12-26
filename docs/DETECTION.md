@@ -35,6 +35,20 @@ Names are read word by word, so `awsSecretAccessKey`, `AWS_SECRET_ACCESS_KEY` an
 
 Everything is looked for in the text as it is and inside base64, hexadecimal, base32, percent-encoding, backslash escapes, HTML entities, UTF-16, gzip and zlib, two layers deep.
 
+## Files that are not plain text
+
+`claimtag scan`, and with it every hook of a version control system, looks at what is in them. Nothing is unpacked to the disk.
+
+| File | What is looked at |
+| --- | --- |
+| zip and what is built on it (jar, apk, wheel, vsix …), tar, gzip, bzip2 | Every file in it, by the name it has there: `backup.zip!/config/.env:3`. Archives in archives, four deep |
+| Word, PowerPoint, OpenDocument | The text, put together: a program cuts a word in pieces where a part of it was typed later. Also comments, links, and what was deleted while changes were tracked |
+| Excel, OpenDocument spreadsheets | Each sheet as a table, so that a column called "Password" is read as one. Also formulas, comments, database connections, and texts that no cell shows any more |
+| Programs, databases, pictures | The runs of readable characters in them, for the shapes of well-known keys, private keys and addresses with a login. A name beside a value says little there and is not used |
+| Text in UTF-16, as PowerShell writes it | Like any other text |
+
+One archive may cost at most 256 MiB unpacked and 20,000 files, because a small file can be made to unpack to a very large one. What was not looked through is named in the report: a limit that was reached, a file with a password, one that is damaged, 7z, rar, xz, zstd, PDF, and Office files of the kind before 2007.
+
 ## How a value is judged
 
 - **Passed over:** a variable or a way to one (`$DB_PASS`, `process.env.X`, `config.password`), a reference into a secret manager, a mask, a stand-in (`changeme`, `<your key>`, `xxxx`, `1234567890`), and what is plainly something else: a number, a date, a version, a host, a path, an address without a login.
@@ -63,6 +77,8 @@ Without the last kind that is 22,671 of 22,920, or 98.9 %. In a `.env` file it w
 
 **False alarms.** In 65,652 different files (875 MiB) of published Go modules, 90 values were likely by their name or place, in 53 files: one file in 1,200. 252 private keys and 156 keys of known shape came on top. Nearly all were what they looked like, keys in tests and in examples of documentation. In 12,978 files (105 MiB) of npm packages there were 16 likely finds in all.
 
+In 74,553 files that are not plain text, or came out of an archive (507 MiB: programs, jars, a browser, a compiler), there were 6 likely finds. Each was a real key or token that somebody had left there or made for a test.
+
 **Speed.** 5 to 7 MB per second on one core of a Ryzen 5 7530U. The time grows with the length of the text and not faster, also for texts made to be slow; a test holds it to that.
 
 ## What is not found
@@ -70,7 +86,8 @@ Without the last kind that is 22,671 of 22,920, or 98.9 %. In a `.env` file it w
 - **A secret that looks like nothing.** Random text with no telling name beside it is left alone, because hashes, ids and pieces of data look the same. A password that is a plain word is at most possible outside files made for logins.
 - **A key put together by a program** from pieces under names that say nothing, or turned around, or shifted.
 - **A picture, a scan of a page, sound.** Nothing is read in them.
-- **What is encrypted or in a format that is not opened:** archives, office documents, databases. An original the vault knows is still looked for in the bytes of such a file as they are.
+- **What is encrypted or in a format that is not opened,** as named above. An original the vault knows is still looked for in the bytes of such a file as they are. In the packed pages of a PDF that finds nothing.
+- **In a program or a database: a password without a shape of its own.** `DB_PASSWORD` and its value are two scraps there like any others.
 - **Values longer than 4,096 characters** under a name. What is in them is still searched for known shapes.
 
 Put a secret into the vault and none of this matters for it any more: then it is compared, and not judged.

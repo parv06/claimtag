@@ -124,14 +124,15 @@ func TestScanStagedLeavesNothingOut(t *testing.T) {
 		}
 		tree(t, repo, map[string]string{
 			"logo.png":   "\x89PNG\x00\x00\x01\x02" + strings.Repeat("\xfe\x00\x7f", 500) + secret.Value + "\x00\x00",
-			"db.sqlite3": "SQLite format 3\x00" + strings.Repeat("\x00", 100) + token + "\x00", // a shape in such a file is not reported
+			"db.sqlite3": "SQLite format 3\x00" + strings.Repeat("\x00", 100) + token + "\x00", // a shape is found in such a file, too
 			"out.txt":    "\xff\xfe" + string(wide),
 			"empty.bin":  "\x00\x00\x00\x00",
 		})
 		git("add", ".")
 		res := w.run("", "", "scan", "--staged", repo, "--json")
 		r := readGate(t, res)
-		if res.code == 0 || len(r.Findings) != 2 || !r.has("logo.png", "original", secret.Name, 0) || !r.has("out.txt", "original", secret.Name, 0) {
+		if res.code == 0 || len(r.Findings) != 3 || !r.has("logo.png", "original", secret.Name, 0) || !r.has("out.txt", "original", secret.Name, 0) ||
+			!r.has("db.sqlite3", "key-shape", "GitHub token", 1) {
 			t.Fatalf("exit %d\n%s%s", res.code, res.stdout, res.stderr)
 		}
 		for _, f := range r.Findings {
@@ -139,13 +140,17 @@ func TestScanStagedLeavesNothingOut(t *testing.T) {
 				t.Errorf("the wide text was found as %q", f.Form)
 			}
 		}
-		if r.Files != 0 || len(r.Skipped) != 0 {
+		if r.Files != 4 || len(r.Skipped) != 0 {
 			t.Errorf("files %d, skipped %v", r.Files, r.Skipped)
 		}
 		assertNoOriginal(t, "the report", []byte(res.stdout+res.stderr))
-		// Without the two originals the commit passes.
+		// Without the two originals and the token the commit passes.
 		git("rm", "-q", "--cached", "logo.png", "out.txt")
-		if res := w.run("", "", "scan", "--staged", repo); res.code != 0 {
+		if res := w.run("", "", "scan", "--staged", repo, "--strict"); res.code == 0 || !strings.Contains(res.stderr, "db.sqlite3:1: warning: looks like a GitHub token") {
+			t.Errorf("a token in a database: exit %d\n%s%s", res.code, res.stdout, res.stderr)
+		}
+		git("rm", "-q", "--cached", "db.sqlite3")
+		if res := w.run("", "", "scan", "--staged", repo, "--strict"); res.code != 0 {
 			t.Errorf("files that are not text and hold no original: exit %d\n%s%s", res.code, res.stdout, res.stderr)
 		}
 	})
@@ -271,7 +276,7 @@ func TestScanStagedWithALockedVault(t *testing.T) {
 	if res.code == 0 || r.Vault != "locked" || len(r.Findings) != 1 || !r.has("dump.sql", "key-shape", "GitHub token", 41944) {
 		t.Fatalf("exit %d\n%.2000s%s", res.code, res.stdout, res.stderr)
 	}
-	if r.Files != 2 || len(r.Skipped) != 0 {
+	if r.Files != 3 || len(r.Skipped) != 0 { // shapes are looked for in the picture, too
 		t.Errorf("files %d, skipped %v", r.Files, r.Skipped)
 	}
 	git("rm", "-q", "--cached", "dump.sql")
@@ -283,7 +288,7 @@ func TestScanStagedWithALockedVault(t *testing.T) {
 		t.Error("--require-vault passed with a locked vault")
 	}
 	// A walk through the folder compares nothing with a locked vault, so
-	// a large file that is not text is no more left out than a small one.
+	// a large file that is not text is not one it failed to compare.
 	tree(t, repo, map[string]string{"backup.tar": "\x00\x01" + strings.Repeat("\xfe\x00\x7f\x10", 9<<18)})
 	res = w.run("", "", "scan", "--project", repo, "--json")
 	r = readGate(t, res)
@@ -325,8 +330,8 @@ func TestScanProjectThroughALinkAndPastTheIgnoreFile(t *testing.T) {
 	if strings.Join(r.Ignored, " ") != "ui.snap vendor/" {
 		t.Errorf("the paths that were set aside: %v", r.Ignored)
 	}
-	if r.Files != 3 { // .claimtagignore, src/app.py and the file with the odd name
-		t.Errorf("%d files checked in full, want 3", r.Files)
+	if r.Files != 4 { // .claimtagignore, data/app.db, src/app.py and the file with the odd name
+		t.Errorf("%d files checked, want 4", r.Files)
 	}
 	assertNoOriginal(t, "the report", []byte(res.stdout+res.stderr))
 	// The report for people never passes a control character on.

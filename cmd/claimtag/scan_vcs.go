@@ -302,10 +302,7 @@ func (s *scanner) content(rel, tool string, r io.Reader, depth how) error {
 		return err
 	}
 	if len(head) <= maxFileSize {
-		if binary(head) {
-			depth = knownOnly
-		}
-		return s.one(rel, tool, head, depth)
+		return s.whole(rel, tool, head, depth)
 	}
 	defer secmem.Wipe(head)
 	return s.large(rel, tool, io.MultiReader(bytes.NewReader(head), r), depth)
@@ -675,6 +672,7 @@ func (s *scanner) changed(dir string, ig ignoreList) (string, error) {
 // below root. It returns how many were looked at: a folder and a link are
 // none.
 func (s *scanner) onDisk(root string, paths []string, ig ignoreList) (int, error) {
+	s.waits = true
 	n := 0
 	for _, rel := range paths {
 		if rel == "" {

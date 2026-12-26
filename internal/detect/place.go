@@ -25,6 +25,7 @@ type place struct {
 	practice bool
 	pgpass   bool // PostgreSQL's password file, which has a form of its own
 	exported bool // a table that a program wrote: .csv
+	joined   bool // not text, but the readable parts of something else
 }
 
 var (

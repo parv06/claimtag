@@ -5,6 +5,7 @@
 //
 //	go run ./internal/detect/measure DIR...          counts by rule
 //	go run ./internal/detect/measure -show 40 DIR... and some of the places
+//	go run ./internal/detect/measure -packed DIR...  what is not text: programs, archives and the files in them
 //	go run ./internal/detect/measure -pairs DIR      the table in letters.go
 //
 // It prints places and the first characters of a find, never the whole.
@@ -15,6 +16,7 @@ import (
 	"flag"
 	"fmt"
 	"hash/fnv"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -24,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"claimtag/internal/archive"
 	"claimtag/internal/detect"
 )
 
@@ -38,13 +41,14 @@ func main() {
 	ext := flag.String("ext", "", "only files with this ending, such as .md")
 	depth := flag.Int("depth", detect.DefaultDepth, "how many encodings inside each other are opened")
 	rule := flag.String("rule", "", "with -show: only this rule")
+	packed := flag.Bool("packed", false, "search what is not text, and the files in archives, in place of text files")
 	pairs := flag.Bool("pairs", false, "work out the table of letter pairs from the comments of Go files below DIR")
 	flag.Parse()
 	if *pairs {
 		printPairs(flag.Arg(0))
 		return
 	}
-	min := map[string]detect.Sure{"possible": detect.Possible, "likely": detect.Likely, "certain": detect.Certain}[*least]
+	lowest := map[string]detect.Sure{"possible": detect.Possible, "likely": detect.Likely, "certain": detect.Certain}[*least]
 
 	files := make(chan string, 1024)
 	var mu sync.Mutex
@@ -54,37 +58,54 @@ func main() {
 	seen := map[uint64]bool{} // the same file under two versions of a module counts once
 	var spent time.Duration
 	var wg sync.WaitGroup
+	notText := func(data []byte) bool { return bytes.IndexByte(data[:min(len(data), 8000)], 0) >= 0 }
+	one := func(path string, data []byte) {
+		h := fnv.New64a()
+		h.Write(data)
+		mu.Lock()
+		had := seen[h.Sum64()]
+		seen[h.Sum64()] = true
+		mu.Unlock()
+		if had || len(data) == 0 {
+			return
+		}
+		start := time.Now()
+		opt := detect.Options{Name: path, Depth: *depth}
+		var finds []detect.Find
+		if notText(data) {
+			finds = detect.SearchBinary(data, opt)
+		} else {
+			finds = detect.Search(data, opt)
+		}
+		took := time.Since(start)
+		mu.Lock()
+		defer mu.Unlock()
+		n++
+		size += int64(len(data))
+		spent += took
+		for _, f := range finds {
+			if f.Sure >= lowest {
+				hits = append(hits, hit{path, string(data[f.Start:f.End]), f})
+			}
+		}
+	}
 	for range runtime.NumCPU() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for path := range files {
 				data, err := os.ReadFile(path)
-				if err != nil || len(data) == 0 || bytes.IndexByte(data[:minInt(len(data), 8000)], 0) >= 0 {
-					continue
+				switch {
+				case err != nil:
+				case *packed && archive.Is(data):
+					archive.Walk(bytes.NewReader(data), int64(len(data)), path, archive.Default, func(path string, r io.Reader) error {
+						data, err := io.ReadAll(r)
+						one(path, data)
+						return err
+					})
+				case notText(data) == *packed:
+					one(path, data)
 				}
-				h := fnv.New64a()
-				h.Write(data)
-				mu.Lock()
-				had := seen[h.Sum64()]
-				seen[h.Sum64()] = true
-				mu.Unlock()
-				if had {
-					continue
-				}
-				start := time.Now()
-				finds := detect.Search(data, detect.Options{Name: path, Depth: *depth})
-				took := time.Since(start)
-				mu.Lock()
-				n++
-				size += int64(len(data))
-				spent += took
-				for _, f := range finds {
-					if f.Sure >= min {
-						hits = append(hits, hit{path, string(data[f.Start:f.End]), f})
-					}
-				}
-				mu.Unlock()
 			}
 		}()
 	}
@@ -93,7 +114,7 @@ func main() {
 			if err != nil || !e.Type().IsRegular() {
 				return nil
 			}
-			if info, err := e.Info(); err != nil || info.Size() > 2<<20 {
+			if info, err := e.Info(); err != nil || info.Size() > 2<<20 && !*packed || info.Size() > 16<<20 {
 				return nil
 			}
 			if *ext == "" || strings.HasSuffix(p, *ext) {
@@ -106,7 +127,7 @@ func main() {
 	wg.Wait()
 
 	mb := float64(size) / (1 << 20)
-	fmt.Printf("%d different text files, %.0f MiB, %.1f MiB/s on one core\n", n, mb, mb/spent.Seconds())
+	fmt.Printf("%d different files, %.0f MiB, %.1f MiB/s on one core\n", n, mb, mb/spent.Seconds())
 	count := map[string]int{}
 	inFiles := map[string]map[string]bool{}
 	for _, h := range hits {
@@ -152,11 +173,4 @@ func main() {
 		}
 		fmt.Printf("%s %q under %q form %q  %s:%d\n", k, t, h.f.Under, h.f.Form, p, h.f.Line)
 	}
-}
-
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }

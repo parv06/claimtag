@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -95,15 +97,15 @@ func TestLargeFileOfOneLine(t *testing.T) {
 
 func TestLargeFilesThatAreNotCheckedInFull(t *testing.T) {
 	token := "ghp_" + strings.Repeat("FAKEEXAMPLE", 3) + "0000"
-	// Not text: with no vault to compare it with there is nothing to do,
-	// and it is not counted as a file that was checked.
-	raw := append([]byte("\x89PNG\x00\x00"), largeText(t, map[int]string{50: "token=" + token})...)
+	// Not text: a key with a shape of its own is found in it, and a value
+	// that only its name gives away is not.
+	raw := append([]byte("\x89PNG\x00\x00"), largeText(t, map[int]string{50: "token=" + token, 60: "DB_PASSWORD=aB3dE6gH9jK2mN5p"})...)
 	s := &scanner{vault: "absent", names: map[string]string{}}
 	if err := s.large("picture.png", "", bytes.NewReader(raw), full); err != nil {
 		t.Fatal(err)
 	}
-	if len(s.findings) != 0 || s.files != 0 || len(s.skipped) != 0 {
-		t.Errorf("a file that is not text: findings %v, files %d, skipped %v", s.findings, s.files, s.skipped)
+	if f := s.sorted(); len(f) != 1 || f[0].Line != 50 || f[0].Rule != "format/github-token" || s.files != 1 || len(s.skipped) != 0 {
+		t.Errorf("a file that is not text: findings %v, files %d, skipped %v", f, s.files, s.skipped)
 	}
 	// A .env file of that size: names and shapes are checked, and the report
 	// says that a value over several lines was not put together.
@@ -125,6 +127,31 @@ func TestLargeFilesThatAreNotCheckedInFull(t *testing.T) {
 	}
 	if len(s.findings) != 0 || s.files != 0 {
 		t.Errorf("a file that is set aside: findings %v, files %d", s.findings, s.files)
+	}
+}
+
+// A walk through a folder lists a large file that is not text. A commit waits
+// for the answer, so there the file is read to its end.
+func TestLargeFileThatACommitWaitsFor(t *testing.T) {
+	dir := t.TempDir()
+	token := "ghp_" + strings.Repeat("FAKEEXAMPLE", 3) + "0000"
+	film := append(bytes.Repeat([]byte{0, 0xfe, 0x10, 0x7f}, 9<<18), "\x00"+token+"\x00"...)
+	if err := os.WriteFile(filepath.Join(dir, "film.bin"), film, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := &scanner{vault: "absent", names: map[string]string{}}
+	if n, err := s.onDisk(dir, []string{"film.bin"}, nil); n != 1 || err != nil {
+		t.Fatal(n, err)
+	}
+	if f := s.sorted(); len(f) != 1 || f[0].Rule != "format/github-token" || s.files != 1 || len(s.skipped)+len(s.unopened) != 0 {
+		t.Errorf("for a commit: findings %v, files %d, skipped %v, not opened %v", f, s.files, s.skipped, s.unopened)
+	}
+	s = &scanner{vault: "absent", names: map[string]string{}}
+	if err := s.project(dir, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.findings) != 0 || s.files != 0 || len(s.unopened) != 1 {
+		t.Errorf("in a folder: findings %v, files %d, not opened %v", s.findings, s.files, s.unopened)
 	}
 }
 

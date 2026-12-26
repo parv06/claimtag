@@ -190,6 +190,9 @@ func (s *search) add(rule, name, under string, sure Sure, start, end int) {
 func look(text []byte, p place, decoded bool, depth int, left *int) []Find {
 	s := &search{text: text, place: p, decoded: decoded}
 	formats := rules.Detect
+	if p.joined {
+		formats = rules.DetectJoined
+	}
 	if decoded && !texty(text) {
 		formats = func([]byte) []rules.Finding { return nil } // compressed data, or nothing: what is in it decides
 	}

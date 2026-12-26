@@ -56,6 +56,7 @@ type Format struct {
 	starts []string
 	at     *regexp.Regexp // re, but only at the very beginning of a text
 	edge   bool           // the key begins where a word begins: \b
+	joined *regexp.Regexp // at, for a key that other text may follow at once
 
 	// needs is for the others. They are texts of which every match holds at
 	// least one, or nil when none could be worked out. A text that has none
@@ -75,6 +76,10 @@ var formats = func() []Format {
 		f.re = regexp.MustCompile(f.Pattern)
 		if f.starts, f.edge = beginnings(f.Pattern); f.starts != nil {
 			f.at = regexp.MustCompile("^(?:" + f.Pattern + ")")
+			f.joined = f.at
+			if open := strings.TrimSuffix(f.Pattern, `\b`); open != f.Pattern {
+				f.joined = regexp.MustCompile("^(?:" + open + ")")
+			}
 		} else {
 			f.needs = needed(f.Pattern)
 		}
@@ -117,7 +122,19 @@ type Finding struct {
 
 // Detect returns the places in text that look like a well-known key. It is a
 // guess from the shape alone, good for a warning and for nothing more.
-func Detect(text []byte) []Finding {
+func Detect(text []byte) []Finding { return detect(text, false) }
+
+// DetectJoined is Detect for text in which one thing may follow the other
+// with nothing between them, as the values of a row do in the file of a
+// database. A key whose beginning is telling enough is found there right
+// behind a letter, and right before one.
+func DetectJoined(text []byte) []Finding { return detect(text, true) }
+
+// telling is how long the beginning of a key has to be to be told from the
+// middle of a word: "sk-" is in "task-list".
+const telling = 4
+
+func detect(text []byte, joined bool) []Finding {
 	var out []Finding
 	var seen []progress // for each format; made when it is first needed
 	run := 0            // the run of key characters around the last place ends here
@@ -131,7 +148,13 @@ func Detect(text []byte) []Finding {
 				p.whole = true
 				continue
 			}
-			if start < p.end || f.edge && start > 0 && wordByte(text[start-1]) {
+			at := f.at
+			if joined && places.Len(t) >= telling {
+				at = f.joined
+			} else if f.edge && start > 0 && wordByte(text[start-1]) {
+				continue
+			}
+			if start < p.end {
 				continue
 			}
 			if run < start {
@@ -143,7 +166,7 @@ func Detect(text []byte) []Finding {
 			// A key does not reach beyond the run it stands in, apart from
 			// the few short formats that beginnings lets through.
 			stop := min(max(run, start+shortFormat), len(text))
-			if m := f.at.FindIndex(text[start:stop]); m != nil {
+			if m := at.FindIndex(text[start:stop]); m != nil {
 				p.end = start + m[1]
 				out = append(out, Finding{ID: f.ID, Name: f.Name, Start: start, End: p.end, rank: i})
 				continue

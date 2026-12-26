@@ -99,7 +99,7 @@ func TestLinesAndBinary(t *testing.T) {
 	if len(marked) != 2 || !marked[2] || !marked[4] {
 		t.Errorf("the lines with the allow word are %v, want 2 and 4", marked)
 	}
-	if binary(data) || !binary([]byte("\x7fELF\x00\x01")) {
+	if binary(data) || !binary([]byte("\x7fELF\x00\x01")) || binary([]byte("\xff\xfeA\x00=\x001\x00")) || binary([]byte("\xfe\xff\x00A\x00=\x001")) {
 		t.Error("binary guesses wrongly")
 	}
 }

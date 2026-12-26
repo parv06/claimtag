@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 
+	"claimtag/internal/archive"
 	"claimtag/internal/audit"
 	"claimtag/internal/daemon"
 	"claimtag/internal/detect"
@@ -117,6 +119,9 @@ func (f finding) place() string {
 	return f.Path
 }
 
+// packed says whether the file is inside an archive.
+func (f finding) packed() bool { return strings.Contains(f.Path, archive.Between) }
+
 // grade is the word before the sentence.
 func (f finding) grade() string {
 	if f.Sure == detect.Possible.String() {
@@ -132,12 +137,17 @@ func (f finding) sentence() string {
 		if f.Form != "" && f.Form != "plain" {
 			form = ", written as " + f.Form
 		}
+		if f.packed() {
+			return "holds the original of " + f.What + form + ". Make the archive again without it."
+		}
 		return "holds the original of " + f.What + form + ". Replace it with 'claimtag mask-file'."
 	case "key-shape":
 		return "looks like a " + f.What + " that the vault does not know. If it is real, add it with 'claimtag add'."
 	}
 	store := "store it with 'claimtag import'."
-	if env, _ := envFile(f.Path); !env {
+	if f.packed() {
+		store = "add it with 'claimtag add' and make the archive again without it."
+	} else if env, _ := envFile(f.Path); !env {
 		store = "add it with 'claimtag add' and put its mask in the file."
 	}
 	may := ""
@@ -161,9 +171,13 @@ type unknown struct {
 // secrets nobody has told the vault about. A line that holds the allow word
 // is passed over, and so is a mask that has the shape of a key on purpose.
 func unknowns(name string, text []byte, askVault bool) []unknown {
+	return known(text, askVault, detect.Search(text, detect.Options{Name: name, Depth: detect.DefaultDepth}))
+}
+
+func known(text []byte, askVault bool, finds []detect.Find) []unknown {
 	var out []unknown
 	allowed := detect.Allowed(text)
-	for _, f := range detect.Search(text, detect.Options{Name: name, Depth: detect.DefaultDepth}) {
+	for _, f := range finds {
 		if allowed(f) || isMask(string(text[f.Start:f.End]), askVault) {
 			continue
 		}
@@ -211,6 +225,15 @@ type scanner struct {
 	// asked for; lfsAway counts the pointers whose file is not in it.
 	lfsObjects *string
 	lfsAway    int
+	// archives counts the archives that were opened, inArchives the files
+	// in them, and unopened names what was not looked through, with the
+	// reason. Unlike a skipped file it is no failure: it was compared with
+	// the vault as it is.
+	archives, inArchives int
+	unopened             []string
+	// waits says that a commit waits for this scan, so that it reads what a
+	// walk through a folder only lists.
+	waits bool
 }
 
 // how says how much of a file's content is checked.
@@ -220,8 +243,11 @@ const (
 	// full: originals the vault knows, and what looks like a secret that
 	// it does not know.
 	full how = iota
-	// knownOnly: only originals the vault knows. For a file that is not
-	// text, and for one the ignore list names.
+	// notText: originals the vault knows, and keys that have a shape of
+	// their own. For a program, a picture, a database.
+	notText
+	// knownOnly: only originals the vault knows. For a file that the ignore
+	// list names.
 	knownOnly
 )
 
@@ -352,11 +378,87 @@ func (s *scanner) one(show, tool string, data []byte, depth how) error {
 	if depth == knownOnly && s.vault != "unlocked" {
 		return nil // nothing to compare it with
 	}
-	if depth == full {
+	if depth != knownOnly {
 		s.files++
 		s.scanned = append(s.scanned, show)
 	}
 	return s.part(show, tool, data, depth, nil)
+}
+
+// whole scans content that fits in memory, whatever it is: a text, something
+// else, or an archive and the files in it. data is wiped.
+func (s *scanner) whole(show, tool string, data []byte, depth how) error {
+	if archive.Is(data) {
+		return s.packed(show, tool, data, depth)
+	}
+	if s.closed(show, data) || binary(data) {
+		depth = max(depth, notText)
+	}
+	return s.one(show, tool, data, depth)
+}
+
+// named scans a file that the caller named, or standard input. It is searched
+// for everything, also when it does not look like text.
+func (s *scanner) named(show string, data []byte) error {
+	if archive.Is(data) {
+		return s.packed(show, "", data, full)
+	}
+	s.closed(show, data)
+	return s.one(show, "", data, full)
+}
+
+// closed says whether a file holds text in a form that is not opened, and
+// notes it. What it holds in the open is still looked at.
+func (s *scanner) closed(show string, head []byte) bool {
+	what := archive.Closed(head)
+	if what != "" {
+		s.unopened = append(s.unopened, show+": "+what)
+	}
+	return what != ""
+}
+
+// packed scans an archive that is in memory. data is wiped.
+func (s *scanner) packed(show, tool string, data []byte, depth how) error {
+	first := len(s.findings)
+	if err := s.unpack(show, tool, bytes.NewReader(data), int64(len(data)), depth); err != nil {
+		secmem.Wipe(data)
+		return err
+	}
+	// An original may also stand between the files, as in the comment of a
+	// zip archive. One that was found in a file is not told twice.
+	inside := map[string]bool{}
+	for _, f := range s.findings[first:] {
+		inside[f.What] = inside[f.What] || f.Kind == "original"
+	}
+	own := len(s.findings)
+	if err := s.one(show, tool, data, knownOnly); err != nil {
+		return err
+	}
+	kept := s.findings[:own]
+	for _, f := range s.findings[own:] {
+		if !inside[f.What] {
+			kept = append(kept, f)
+		}
+	}
+	s.findings = kept
+	return nil
+}
+
+// unpack scans the files in an archive. They are listed by their path in it,
+// and the archive counts as one file.
+func (s *scanner) unpack(show, tool string, r io.ReaderAt, size int64, depth how) error {
+	files, scanned := s.files, len(s.scanned)
+	left, err := archive.Walk(r, size, show, archive.Default, func(path string, r io.Reader) error {
+		return s.content(path, tool, r, depth)
+	})
+	s.unopened = append(s.unopened, left...)
+	if depth != knownOnly {
+		s.archives++
+		s.inArchives += s.files - files
+		files++
+	}
+	s.files, s.scanned = files, append(s.scanned[:scanned], show)
+	return err
 }
 
 // pieces is what a file that is read in pieces carries from one piece to
@@ -434,7 +536,13 @@ func (s *scanner) part(show, tool string, data []byte, depth how, pc *pieces) er
 		}
 	}
 	reported := map[int]bool{}
-	for _, u := range unknowns(show, text, s.vault != "absent") {
+	var found []unknown
+	if depth == notText {
+		found = known(text, s.vault != "absent", detect.SearchBinary(text, detect.Options{Name: show, Depth: detect.DefaultDepth}))
+	} else {
+		found = unknowns(show, text, s.vault != "absent")
+	}
+	for _, u := range found {
 		if u.Sure == detect.Possible {
 			s.possible++
 			if !s.showPossible {
@@ -446,7 +554,7 @@ func (s *scanner) part(show, tool string, data []byte, depth how, pc *pieces) er
 		}
 		add(finding{Path: show, Line: u.Line, Kind: u.kind, What: u.what, Rule: u.Rule, Sure: u.Sure.String(), Form: u.Form, Tool: tool})
 	}
-	if pc != nil {
+	if pc != nil || depth == notText {
 		return nil // a value of several lines in a .env file may be cut: it is read by its first line only
 	}
 	// A value in a .env file may run over several lines or be written with
@@ -491,13 +599,21 @@ func (s *scanner) file(path, show, tool string, depth how) error {
 			return nil
 		}
 		defer f.Close()
-		// A film or an archive of gigabytes is not read when a folder is
-		// walked. It is listed, where smaller files of its kind are
-		// compared with the vault.
+		// A film of gigabytes is not read when a folder is walked. It is
+		// listed, where smaller files of its kind are looked through. A
+		// commit waits for the whole answer, so there it is read. Of a large
+		// archive, the files in it are read.
 		head := make([]byte, 8000)
-		if n, _ := f.ReadAt(head, 0); binary(head[:n]) {
+		n, _ := f.ReadAt(head, 0)
+		switch {
+		case archive.Is(head[:n]):
+			return s.unpack(show, tool, f, info.Size(), depth)
+		case binary(head[:n]) && !s.waits:
+			why := fmt.Sprintf("%s: not text, and larger than %d MiB", show, maxFileSize>>20)
 			if s.vault == "unlocked" {
-				s.skipped = append(s.skipped, fmt.Sprintf("%s: not text, and larger than %d MiB", show, maxFileSize>>20))
+				s.skipped = append(s.skipped, why)
+			} else {
+				s.unopened = append(s.unopened, why)
 			}
 			return nil
 		}
@@ -508,10 +624,7 @@ func (s *scanner) file(path, show, tool string, depth how) error {
 		s.skipped = append(s.skipped, show+": "+err.Error())
 		return nil
 	}
-	if binary(data) {
-		depth = knownOnly
-	}
-	return s.one(show, tool, data, depth)
+	return s.whole(show, tool, data, depth)
 }
 
 // pieceSize and pieceOverlap are how a file over maxFileSize is read: in
@@ -524,13 +637,35 @@ const (
 	pieceOverlap = 4 * vault.MaxValueLen
 )
 
+// maxArchive is how much of an archive is held in memory when it is not a
+// file on this machine.
+const maxArchive = 128 << 20
+
 // large scans a file that is too long for one request, piece by piece:
 // for the originals the vault knows and for what looks like a secret, like
 // any other file. Three things differ. A value in a .env file of that size
 // that runs over several lines is not put together, and the file is listed
 // for it. An original is counted once for each line it stands on. And a file
-// that is not text is compared with the vault only, as a smaller one is.
+// that is not text is searched for less, as a smaller one is.
 func (s *scanner) large(show, tool string, r io.Reader, depth how) error {
+	in := bufio.NewReaderSize(r, archive.Head)
+	if head, _ := in.Peek(archive.Head); archive.Is(head) {
+		// Here it comes from git or another program, and an archive is read
+		// from its end: it has to be held in memory.
+		data, err := io.ReadAll(io.LimitReader(in, maxArchive+1))
+		if err != nil {
+			s.skipped = append(s.skipped, show+": "+err.Error())
+			return nil
+		}
+		if len(data) <= maxArchive {
+			defer secmem.Wipe(data)
+			return s.unpack(show, tool, bytes.NewReader(data), int64(len(data)), depth)
+		}
+		s.unopened = append(s.unopened, fmt.Sprintf("%s: an archive of more than %d MiB", show, maxArchive>>20))
+		r = io.MultiReader(bytes.NewReader(data), in)
+	} else {
+		r = in
+	}
 	buf := make([]byte, pieceOverlap+pieceSize)
 	defer secmem.Wipe(buf)
 	pc := &pieces{seen: map[string]bool{}, allowed: map[int]bool{}}
@@ -544,8 +679,8 @@ func (s *scanner) large(show, tool string, r io.Reader, depth how) error {
 		}
 		piece := buf[:have+got]
 		if n == 0 {
-			if binary(piece) {
-				depth = knownOnly
+			if s.closed(show, piece) || binary(piece) {
+				depth = max(depth, notText)
 			}
 			if depth == knownOnly && s.vault != "unlocked" {
 				return nil // nothing to compare it with
@@ -572,7 +707,7 @@ func (s *scanner) large(show, tool string, r io.Reader, depth how) error {
 		}
 	}
 	s.findings = kept
-	if depth == full {
+	if depth != knownOnly {
 		s.files++
 		s.scanned = append(s.scanned, show)
 		if env, real := envFile(show); env && real {
@@ -583,10 +718,11 @@ func (s *scanner) large(show, tool string, r io.Reader, depth how) error {
 }
 
 // binary says whether data is something other than text: a NUL byte early
-// on is the usual sign. Such a file is compared with the originals the
-// vault knows and not searched for shapes, which would be found in it by
-// chance.
+// on is the usual sign. Text in UTF-16 is full of them, and is text.
 func binary(data []byte) bool {
+	if bytes.HasPrefix(data, []byte{0xff, 0xfe}) || bytes.HasPrefix(data, []byte{0xfe, 0xff}) {
+		return false
+	}
 	head := data
 	if len(head) > 8000 {
 		head = head[:8000]
@@ -764,10 +900,7 @@ func (s *scanner) staged(dir string, ig ignoreList) error {
 					continue
 				}
 			}
-			if binary(data) {
-				depth = knownOnly
-			}
-			if err := s.one(rel, tool, data, depth); err != nil {
+			if err := s.whole(rel, tool, data, depth); err != nil {
 				return err
 			}
 		}
@@ -885,9 +1018,16 @@ func (s *scanner) sarif() ([]byte, error) {
 			level = "note"
 		}
 		var loc location
-		loc.PhysicalLocation.ArtifactLocation.URI = filepath.ToSlash(f.Path)
+		file, in, _ := strings.Cut(f.Path, archive.Between)
+		loc.PhysicalLocation.ArtifactLocation.URI = filepath.ToSlash(file)
 		loc.PhysicalLocation.Region.StartLine = f.Line
 		text := "This line " + f.sentence()
+		if f.packed() {
+			// The place has to be a file of the repository, and its lines
+			// are not those of the file in it.
+			loc.PhysicalLocation.Region.StartLine = 1
+			text = fmt.Sprintf("Line %d of %s in this archive %s", f.Line, in, f.sentence())
+		}
 		if f.Commit != "" {
 			text += " (commit " + f.Commit + ")"
 		}
@@ -1062,7 +1202,7 @@ func cmdScan(args []string) error {
 		if len(data) > maxFileSize {
 			return fmt.Errorf("the input is larger than %d MiB", maxFileSize>>20)
 		}
-		if err := s.one("(standard input)", "", data, full); err != nil {
+		if err := s.named("(standard input)", data); err != nil {
 			return err
 		}
 	default:
@@ -1078,7 +1218,7 @@ func cmdScan(args []string) error {
 			if err != nil {
 				return err
 			}
-			if err := s.one(p, "", data, full); err != nil {
+			if err := s.named(p, data); err != nil {
 				return err
 			}
 		}
@@ -1105,6 +1245,12 @@ func cmdScan(args []string) error {
 		}
 		if s.lfsAway > 0 {
 			out["lfs_not_here"] = s.lfsAway
+		}
+		if s.archives > 0 {
+			out["archives"], out["files_in_archives"] = s.archives, s.inArchives
+		}
+		if len(s.unopened) > 0 {
+			out["not_opened"] = s.unopened
 		}
 		if lookedAt != "" {
 			out["looked_at"] = lookedAt
@@ -1195,13 +1341,15 @@ func (s *scanner) print(whole bool) {
 		// Named files: say so for each one that has nothing.
 		seen := map[string]bool{}
 		for _, p := range order {
-			seen[p] = true
+			outer, _, _ := strings.Cut(p, archive.Between)
+			seen[p], seen[outer] = true, true
 		}
 		for _, p := range s.scanned {
 			if !seen[p] {
 				fmt.Printf("%s: clean\n", audit.Printable(p))
 			}
 		}
+		s.notOpened()
 		s.maybe()
 		return
 	}
@@ -1227,9 +1375,30 @@ func (s *scanner) print(whole bool) {
 	if s.commitCount > 0 {
 		what = fmt.Sprintf("%d commit(s) and the %d version(s) of files they bring", s.commitCount, s.files)
 	}
+	if s.archives > 0 {
+		what += fmt.Sprintf(" and %d in %d archive(s)", s.inArchives, s.archives)
+	}
 	fmt.Printf("%s checked: %d original(s), %d string(s) that look like secrets.\n",
 		what, s.count("original"), s.secrets())
+	s.notOpened()
 	s.maybe()
+}
+
+// notOpened tells of the files whose content was not looked through.
+func (s *scanner) notOpened() {
+	n := len(s.unopened)
+	if n == 0 {
+		return
+	}
+	shown, more := s.unopened, ""
+	if n > 5 {
+		shown, more = shown[:5], fmt.Sprintf("; and %d more (--json lists them all)", n-5)
+	}
+	var list []string
+	for _, p := range shown {
+		list = append(list, audit.Printable(p))
+	}
+	fmt.Fprintf(os.Stderr, "note: not looked through: %s%s.\n", strings.Join(list, "; "), more)
 }
 
 // maybe tells of the places that are not in the report.

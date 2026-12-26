@@ -95,6 +95,7 @@ func TestScanProject(t *testing.T) {
 		{".env", "secret-name", "DB_PASSWORD", 2},
 		{".env", "secret-name", "DATABASE_URL (a password inside an address)", 4},
 		{".claude/settings.local.json", "key-shape", "GitHub token", 1},
+		{"bin/tool", "key-shape", "GitHub token", 1},
 	} {
 		if !r.has(want.path, want.kind, want.what, want.line) {
 			t.Errorf("missing: %s line %d, %s %s\n%s", want.path, want.line, want.kind, want.what, res.stdout)
@@ -105,21 +106,21 @@ func TestScanProject(t *testing.T) {
 		case f.Path == ".claude/settings.local.json" && f.Tool != "Claude Code":
 			t.Errorf("the tool's file is not marked as such: %+v", f)
 		case f.Path == ".env.example", f.Path == "docs/guide.md", strings.HasPrefix(f.Path, "fixtures/"),
-			strings.HasPrefix(f.Path, "node_modules/"), strings.HasPrefix(f.Path, ".git/"), f.Path == "bin/tool", f.Path == "src/app.py":
+			strings.HasPrefix(f.Path, "node_modules/"), strings.HasPrefix(f.Path, ".git/"), f.Path == "src/app.py":
 			t.Errorf("a finding where none belongs: %+v", f)
 		case f.Path == ".env" && (f.What == "APP_NAME" || f.What == "AUTH_URL"):
 			t.Errorf("a name that holds no secret was reported: %+v", f)
 		}
 	}
-	if len(r.Findings) != 4 {
-		t.Errorf("%d findings, want 4:\n%s", len(r.Findings), res.stdout)
+	if len(r.Findings) != 5 {
+		t.Errorf("%d findings, want 5:\n%s", len(r.Findings), res.stdout)
 	}
 
 	// The report for people: the same findings, a count, and a note on the tool's file.
 	res = w.run("", "", "scan", "--project", proj)
 	if !strings.Contains(res.stdout, "config/prod.yaml: holds 1 original(s): "+secret.Name) ||
 		!strings.Contains(res.stderr, ".env:2: warning:") || !strings.Contains(res.stderr, "Claude Code writes this file") ||
-		!strings.Contains(res.stdout, "1 original(s), 3 string(s) that look like secrets") {
+		!strings.Contains(res.stdout, "1 original(s), 4 string(s) that look like secrets") {
 		t.Errorf("the report for people:\n%s%s", res.stdout, res.stderr)
 	}
 	// SARIF for a code scanning service.
@@ -127,7 +128,7 @@ func TestScanProject(t *testing.T) {
 	var sarif struct {
 		Runs []struct{ Results []struct{ RuleID string } }
 	}
-	if err := json.Unmarshal([]byte(res.stdout), &sarif); err != nil || len(sarif.Runs) != 1 || len(sarif.Runs[0].Results) != 4 {
+	if err := json.Unmarshal([]byte(res.stdout), &sarif); err != nil || len(sarif.Runs) != 1 || len(sarif.Runs[0].Results) != 5 {
 		t.Errorf("SARIF: %v\n%s", err, res.stdout)
 	}
 
@@ -139,7 +140,7 @@ func TestScanProject(t *testing.T) {
 	if res := w.run("", "", "scan", "--project", proj, "--strict"); res.code == 0 {
 		t.Error("--strict passed a project with warnings")
 	}
-	if res := w.run("", "", "scan", "--project", proj, "--strict", "--exclude", ".env", "--exclude", ".claude/"); res.code != 0 {
+	if res := w.run("", "", "scan", "--project", proj, "--strict", "--exclude", ".env", "--exclude", ".claude/", "--exclude", "bin/"); res.code != 0 {
 		t.Errorf("--exclude did not skip the files: %s%s", res.stdout, res.stderr)
 	}
 
