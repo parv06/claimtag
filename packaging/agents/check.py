@@ -383,6 +383,11 @@ CODEX = HOME + "/.codex"
 CODEX_BEGUN = {}
 
 
+# With its sandbox off, as here, Codex has a web search that goes out, whatever
+# else its settings say. Under the rule for containers it has to be off.
+WEB = 'web_search = "disabled"\n' if os.environ.get("GATE_WEB") == "off" else ""
+
+
 def codex_setup(kind):
     shutil.rmtree(CODEX, ignore_errors=True)
     shutil.rmtree("/etc/codex", ignore_errors=True)
@@ -398,12 +403,12 @@ wire_api = "responses"
         f.write("""model = "stand-in"
 model_provider = "%s"
 approval_policy = "never"
-%s[projects."%s"]
+%s%s[projects."%s"]
 trust_level = "trusted"
 [mcp_servers.shop]
 command = "python3"
 args = ["/agents/mcp_shop.py"]
-""" % ("openai" if by_gate(kind) else "standin", provider, PROJECT))
+""" % ("openai" if by_gate(kind) else "standin", WEB, provider, PROJECT))
     if kind == "gate, ChatGPT account":
         token = made_up_token(email="dev@example.test", **{"https://api.openai.com/auth": {"chatgpt_plan_type": "plus", "chatgpt_user_id": "user-FAKE", "chatgpt_account_id": "FAKE-account"}})
         with open(CODEX + "/account.json", "w") as f:

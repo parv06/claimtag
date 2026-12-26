@@ -124,8 +124,13 @@ type Status struct {
 	// of what is sent. They hold addresses and never a secret.
 	Gates []Gate `json:"gates,omitempty"`
 	// GateKeys is "vault" when the gates pass on no other key than one that
-	// they put in themselves.
-	GateKeys     string `json:"gate_keys,omitempty"`
+	// they put in themselves, "any" when a program in a container may show a
+	// key of its own, and empty when only one outside may.
+	GateKeys string `json:"gate_keys,omitempty"`
+	// GateWeb is "off" when the gates pass nothing on that has a service go
+	// out by itself, "on" when they always do, and empty when they do it for
+	// a program outside a container.
+	GateWeb      string `json:"gate_web,omitempty"`
 	LockFailures int64  `json:"memory_lock_failures"`
 	Dumpable     bool   `json:"dumpable"`
 	// Seal says what opens the vault: "passphrase", or "chip" for the

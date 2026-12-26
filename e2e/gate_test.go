@@ -301,7 +301,7 @@ func TestGateOptionsOfTheService(t *testing.T) {
 	if _, _, _, hits := p.last(); hits != 0 {
 		t.Errorf("%d request(s) went out", hits)
 	}
-	for _, args := range [][]string{{"--gate", "x=http://192.0.2.1"}, {"--gate", "x"}, {"--gate", "a=https://b.test", "--gate", "a=https://c.test"}, {"--gate-keys", "none"}} {
+	for _, args := range [][]string{{"--gate", "x=http://192.0.2.1"}, {"--gate", "x"}, {"--gate", "a=https://b.test", "--gate", "a=https://c.test"}, {"--gate-keys", "none"}, {"--gate-web", "yes"}} {
 		dir, err := os.MkdirTemp("", "ct")
 		if err != nil {
 			t.Fatal(err)

@@ -45,7 +45,11 @@ none is given:
                             has the address of a gate in its settings
   --gate NAME=https://HOST  one more gate to an AI service; may be given several
                             times, and then stands for all of them
-  --gate-keys any|vault     vault: a gate passes on no key but the vault's
+  --gate-keys any|vault     vault: a gate passes on no key but the vault's.
+                            any: any key, also from a container
+  --gate-web on|off         off: a gate passes on nothing that has the AI service
+                            search the web, open an address or call a server.
+                            on: it does, also from a container
   --yes                     do not ask`
 
 func cmdService(args []string) error {
@@ -60,6 +64,7 @@ func cmdService(args []string) error {
 	fs.Var(passes("broker"), "broker", "")
 	fs.Var(passes("gate"), "gate", "")
 	fs.Var(passes("gate-keys"), "gate-keys", "")
+	fs.Var(passes("gate-web"), "gate-web", "")
 	if rest, err := parse(fs, args[1:]); err != nil || len(rest) > 0 || len(given) > 0 && args[0] != "install" {
 		if err != nil && !errors.Is(err, flag.ErrHelp) {
 			return err
@@ -113,6 +118,12 @@ var serviceOptions = map[string]func(string) error{
 	"gate-keys": func(v string) error {
 		if v != "any" && v != "vault" {
 			return errors.New("it is 'any' or 'vault'")
+		}
+		return nil
+	},
+	"gate-web": func(v string) error {
+		if v != "on" && v != "off" {
+			return errors.New("it is 'on' or 'off'")
 		}
 		return nil
 	},

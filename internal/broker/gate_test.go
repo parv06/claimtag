@@ -251,7 +251,7 @@ func TestGateOriginalAsKey(t *testing.T) {
 // With --gate-keys vault nothing goes to another account at the service: a tool
 // that was talked into it could send texts there with somebody else's key.
 func TestGateVaultKeys(t *testing.T) {
-	w, ai := gateWorld(t, func(c *Config) { c.GateVaultKeys = true })
+	w, ai := gateWorld(t, func(c *Config) { c.GateKeys = KeysVault })
 	w.call(&ipc.Request{Op: ipc.OpBind, Name: "OTHER", Binding: &vault.Binding{Alias: "aikey", Scheme: "https",
 		Host: strings.TrimPrefix(ai.URL, "https://"), Methods: []string{"POST"}, PathPrefix: "/v1", Header: "X-Api-Key"}})
 	for name, change := range map[string]func(*http.Request){
@@ -280,7 +280,8 @@ func TestGateVaultKeys(t *testing.T) {
 			r.Header.Set("X-Api-Key", w.otherMask)
 			r.Header.Set("Idempotency-Key", "FAKE-1")
 		},
-		"no key": func(r *http.Request) { r.Header.Del("X-Api-Key") },
+		"no key":       func(r *http.Request) { r.Header.Del("X-Api-Key") },
+		"an empty key": func(r *http.Request) { r.Header.Set("X-Api-Key", "") },
 	} {
 		if got := w.ask("/v1/messages", `{}`, change); got.status != 200 {
 			t.Errorf("%s: %d %s", name, got.status, got.body)
@@ -289,6 +290,47 @@ func TestGateVaultKeys(t *testing.T) {
 	if st := w.call(&ipc.Request{Op: ipc.OpStatus}).Status; st.GateKeys != "vault" {
 		t.Errorf("the status says %q", st.GateKeys)
 	}
+}
+
+// The rule for containers can be lifted, and then holds for nobody.
+func TestGateAnyKey(t *testing.T) {
+	sock := filepath.Join(shortDir(t), "broker.sock")
+	w, _ := gateWorld(t, func(c *Config) { c.Socket, c.GateKeys = sock, KeysAny })
+	client := overSocket(t, sock)
+	req, _ := http.NewRequest("POST", "http://127.0.0.1:4711/gate/ai/v1/messages", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer FAKE")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Errorf("a key of its own with --gate-keys any: %d", resp.StatusCode)
+	}
+	if st := w.call(&ipc.Request{Op: ipc.OpStatus}).Status; st.GateKeys != "any" {
+		t.Errorf("the status says %q", st.GateKeys)
+	}
+}
+
+// shortDir is a folder with a path that a socket can have.
+func shortDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "ctb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+// overSocket is a client whose every connection goes to a socket.
+func overSocket(t *testing.T, sock string) *http.Client {
+	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+	}}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	t.Cleanup(client.CloseIdleConnections)
+	return client
 }
 
 func TestGateKnownOnly(t *testing.T) {
@@ -430,17 +472,10 @@ func streams(t *testing.T, w *world, ai *aiService, header map[string]string) {
 // address in front of the socket is not known to the broker, but it is one of
 // the container's own.
 func TestBrokerSocket(t *testing.T) {
-	dir, err := os.MkdirTemp("", "ctb")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
+	dir := shortDir(t)
 	sock := filepath.Join(dir, "broker.sock")
 	w, ai := gateWorld(t, func(c *Config) { c.Socket = sock })
-	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
-	}}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	defer client.CloseIdleConnections()
+	client := overSocket(t, sock)
 	do := func(method, url, auth, body string) answer {
 		req, _ := http.NewRequest(method, url, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
@@ -461,7 +496,15 @@ func TestBrokerSocket(t *testing.T) {
 	if _, body := ai.last(t); body != `{"a":"`+w.otherMask+`"}` {
 		t.Errorf("arrived %s", body)
 	}
-	if got := do("POST", "http://127.0.0.1:4711/gate/ai/v1/moved", "", `{}`); got.header.Get("Location") != "http://127.0.0.1:4711/gate/ai/v1/messages?x=1" {
+	// A key of its own: who knows whose account that is.
+	before := ai.count()
+	if got := do("POST", "http://127.0.0.1:4711/gate/ai/v1/messages", "Bearer FAKE", `{}`); got.status != 403 || !strings.Contains(got.body, "for a program in a container the gates take the key from the vault only") {
+		t.Errorf("a key that is not from the vault: %+v", got)
+	}
+	if n := ai.count(); n != before {
+		t.Errorf("%d request(s) with it went out", n-before)
+	}
+	if got := do("GET", "http://127.0.0.1:4711/gate/ai/v1/moved", "", ""); got.header.Get("Location") != "http://127.0.0.1:4711/gate/ai/v1/messages?x=1" {
 		t.Errorf("a redirect leads to %q", got.header.Get("Location"))
 	}
 	if got := do("GET", "http://127.0.0.1:4711/api/v1/charges", "Bearer "+w.mask, ""); got.status != 200 || !w.api.requests()[0].hadKey {

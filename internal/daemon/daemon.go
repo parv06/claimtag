@@ -78,6 +78,7 @@ type Server struct {
 	brokerS  string
 	gates    []ipc.Gate
 	gateKeys string
+	gateWeb  string
 
 	warnings []string // about this machine's set-up; fixed at start
 
@@ -356,15 +357,12 @@ func (s *Server) SetBrokerSocket(path string) {
 	s.brokerS = path
 }
 
-// SetGates records the broker's gates for status, and whether they take a
-// tool's key from the vault only.
-func (s *Server) SetGates(gates []ipc.Gate, vaultKeys bool) {
+// SetGates records the broker's gates for status, with the rules for all of
+// them: whose keys they pass on, and whether a service may go out by itself.
+func (s *Server) SetGates(gates []ipc.Gate, keys, web string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.gates, s.gateKeys = gates, ""
-	if vaultKeys {
-		s.gateKeys = "vault"
-	}
+	s.gates, s.gateKeys, s.gateWeb = gates, keys, web
 }
 
 // SetPGBrokerAddr records the PostgreSQL broker's address for status.
@@ -619,7 +617,7 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 
 	switch req.Op {
 	case ipc.OpStatus:
-		st := &ipc.Status{Version: Version, Initialized: s.v != nil, Locked: true, Broker: s.brokerA, BrokerSocket: s.brokerS, PGBroker: s.pgA, Gates: s.gates, GateKeys: s.gateKeys,
+		st := &ipc.Status{Version: Version, Initialized: s.v != nil, Locked: true, Broker: s.brokerA, BrokerSocket: s.brokerS, PGBroker: s.pgA, Gates: s.gates, GateKeys: s.gateKeys, GateWeb: s.gateWeb,
 			LockFailures: secmem.LockFailures(), Dumpable: dumpable(), Warnings: s.warnings}
 		if s.v != nil {
 			st.Locked, st.Secrets, st.Seal = s.v.Locked(), s.v.Count(), sealName(s.v.SealKind())

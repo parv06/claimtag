@@ -318,10 +318,15 @@ func printGates(st *ipc.Status, asJSON bool) error {
 	for _, g := range st.Gates {
 		fmt.Fprintf(t, "%s\t%s\t%s\n", g.Name, g.URL, g.Upstream)
 	}
-	if err := t.Flush(); err != nil || st.GateKeys != "vault" {
+	if err := t.Flush(); err != nil {
 		return err
 	}
-	fmt.Println("\nOnly keys from the vault are passed on: the tool shows the mask of one.")
+	if st.GateKeys == "vault" {
+		fmt.Println("\nOnly keys from the vault are passed on: the tool shows the mask of one.")
+	}
+	if st.GateWeb == "off" {
+		fmt.Println("\nNothing is passed on that has a service go out by itself: search the web, open an address, call a server.")
+	}
 	return nil
 }
 

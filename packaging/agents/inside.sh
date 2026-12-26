@@ -12,7 +12,7 @@ chmod 700 /home/dev/.ssh /run/dev
 dev() { setpriv --reuid 1000 --regid 1000 --clear-groups env HOME=/home/dev XDG_RUNTIME_DIR=/run/dev PATH="$PATH" "$@"; }
 # The gates lead to the stand-in instead of the real services.
 at=http://127.0.0.1:8099
-dev claimtagd --gate anthropic=$at --gate openai=$at --gate chatgpt=$at --gate gemini=$at --gate codeassist=$at > /tmp/service.log 2>&1 &
+dev claimtagd --gate-web "${GATE_WEB:-on}" --gate anthropic=$at --gate openai=$at --gate chatgpt=$at --gate gemini=$at --gate codeassist=$at > /tmp/service.log 2>&1 &
 for i in 1 2 3 4 5 6 7 8 9 10; do dev claimtag status > /dev/null 2>&1 && break; sleep 0.2; done
 echo 'FAKE passphrase of a test, not a real one' > /tmp/pass
 dev claimtag init --passphrase-fd 3 3< /tmp/pass > /dev/null

@@ -21,7 +21,8 @@ type extras struct {
 	broker, pg   string // an address, or "off"
 	brokerSocket string // a path, "auto" or "off"
 	gates        gateList
-	gateKeys     string // "any" or "vault"
+	gateKeys     string // whose keys the gates pass on: broker.KeysUsual and so on
+	gateWeb      string // whether a service may go out by itself: broker.WebUsual and so on
 }
 
 // gateList is the option --gate, which may be given several times.
@@ -70,15 +71,18 @@ func (e *extras) socketFor(srv *daemon.Server, vaultSocket string) (string, erro
 
 // startExtras starts the parts of the service that sit beside the vault.
 func startExtras(srv *daemon.Server, e *extras, vaultSocket string) error {
-	if e.gateKeys != "any" && e.gateKeys != "vault" {
+	if e.gateKeys != broker.KeysUsual && e.gateKeys != broker.KeysAny && e.gateKeys != broker.KeysVault {
 		return errors.New("--gate-keys takes 'any' or 'vault'")
+	}
+	if e.gateWeb != broker.WebUsual && e.gateWeb != broker.WebOn && e.gateWeb != broker.WebOff {
+		return errors.New("--gate-web takes 'on' or 'off'")
 	}
 	if e.broker != "off" {
 		sock, err := e.socketFor(srv, vaultSocket)
 		if err != nil {
 			return fmt.Errorf("the folder of the broker's socket: %w", err)
 		}
-		b, err := broker.Start(srv, broker.Config{Addr: e.broker, Socket: sock, Gates: e.gates.all(), GateVaultKeys: e.gateKeys == "vault",
+		b, err := broker.Start(srv, broker.Config{Addr: e.broker, Socket: sock, Gates: e.gates.all(), GateKeys: e.gateKeys, GateWeb: e.gateWeb,
 			// The same two switches as the hooks and the scanner have.
 			GateKnownOnly: os.Getenv("CLAIMTAG_HIDE_UNKNOWN") == "off", GatePersonal: os.Getenv("CLAIMTAG_PERSONAL") == "on"})
 		if err != nil {

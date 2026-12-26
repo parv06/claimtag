@@ -219,8 +219,18 @@ func (b *Broker) setGates(cfg Config) error {
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
 	b.gateSlots = make(chan struct{}, gateScans)
-	b.vaultKeys = cfg.GateVaultKeys
-	b.srv.SetGates(list, b.vaultKeys)
+	b.gateKeys, b.gateWeb = cfg.GateKeys, cfg.GateWeb
+	b.srv.SetGates(list, b.gateKeys, b.gateWeb)
+	return nil
+}
+
+// gateTo returns the gate that leads to a host, or nil.
+func (b *Broker) gateTo(scheme, host string) *gate {
+	for _, g := range b.gates {
+		if g.scheme == scheme && strings.EqualFold(g.host, host) {
+			return g
+		}
+	}
 	return nil
 }
 
@@ -344,8 +354,12 @@ func (b *Broker) gate(w http.ResponseWriter, r *http.Request, entry *audit.Entry
 	if ref != nil {
 		return ref
 	}
-	if b.vaultKeys && otherKey(r, key) {
-		return refused(http.StatusForbidden, "this service's gates take the tool's key from the vault only (claimtagd --gate-keys vault), and the request shows another one. Give the tool the mask of a secret that is bound to "+g.host)
+	if (b.gateKeys == KeysVault || b.gateKeys == KeysUsual && info.socket) && otherKey(r, key) {
+		why := "this service's gates take the tool's key from the vault only (claimtagd --gate-keys vault), and the request shows another one. Give the tool the mask of a secret that is bound to " + g.host
+		if b.gateKeys == KeysUsual {
+			why = "for a program in a container the gates take the key from the vault only, and the request shows another one, which could be anybody's. Give the container the mask of a secret that is bound to " + g.host
+		}
+		return refused(http.StatusForbidden, why)
 	}
 
 	// 5. The body, whole, and searched.
@@ -360,6 +374,15 @@ func (b *Broker) gate(w http.ResponseWriter, r *http.Request, entry *audit.Entry
 		return ref
 	}
 	entry.SecretIDs = hitIDs(clean.Known)
+	if b.gateWeb == WebOff || b.gateWeb == WebUsual && info.socket {
+		if what := scrub.Outside(clean.Body, g.host, rest); what != "" {
+			why := "this service's gates pass nothing on that has the AI service go out by itself (claimtagd --gate-web off)"
+			if b.gateWeb == WebUsual {
+				why = "for a program in a container the gates pass nothing on that has the AI service go out by itself: it could carry text to anybody"
+			}
+			return refused(http.StatusForbidden, why+". This request has "+what)
+		}
+	}
 
 	// 6. The outgoing request: the same method, path, query and headers, to
 	// the gate's host and to no other.
@@ -497,16 +520,16 @@ func (b *Broker) gateKey(g *gate, r *http.Request, path string) (*vault.Meta, *r
 // puts in, or in place of it. A request without any key passes: it reaches
 // nobody's account.
 func otherKey(r *http.Request, key *vault.Meta) bool {
-	for name := range r.Header {
+	for name, values := range r.Header {
 		if key != nil && name == http.CanonicalHeaderKey(key.Binding.Header) || name == "Idempotency-Key" {
 			continue // the one from the vault; a number that a library makes up for a request
 		}
-		if ownKey[name] || namesKey(name) {
+		if (ownKey[name] || namesKey(name)) && strings.Join(values, "") != "" {
 			return true
 		}
 	}
-	for name := range r.URL.Query() {
-		if namesKey(name) {
+	for name, values := range r.URL.Query() {
+		if namesKey(name) && strings.Join(values, "") != "" {
 			return true
 		}
 	}

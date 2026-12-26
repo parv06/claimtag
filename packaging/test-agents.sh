@@ -4,7 +4,8 @@
 #   sh packaging/test-agents.sh claude|codex|gemini [SET-UP:] [SCENARIO...]
 #
 # SCENARIO is a part of its name, and SET-UP: one way to protect the tool, such
-# as "gate:". Without them everything is played.
+# as "gate:". Without them everything is played. With GATE_WEB=off the gates
+# hold to the rule for containers: no request that has the service go out.
 #
 # The tool has to be installed on this machine: its program is put into a
 # container, for reading only. The container has no network. A stand-in for the
@@ -44,4 +45,4 @@ ct=$(mktemp -d)
 trap 'rm -r "$ct"' EXIT
 CGO_ENABLED=0 go build -o "$ct/" ./cmd/claimtag ./cmd/claimtagd
 chmod 755 "$ct"
-docker run --rm --network none -v "$ct":/ct:ro -v "$PWD/packaging/agents":/agents:ro -v "$PWD/plugins":/plugins:ro -v "$PWD/plugins":/repo/plugins:ro -v "$PWD/.agents":/repo/.agents:ro -e PYTHONDONTWRITEBYTECODE=1 "$@"
+docker run --rm --network none -v "$ct":/ct:ro -v "$PWD/packaging/agents":/agents:ro -v "$PWD/plugins":/plugins:ro -v "$PWD/plugins":/repo/plugins:ro -v "$PWD/.agents":/repo/.agents:ro -e PYTHONDONTWRITEBYTECODE=1 -e GATE_WEB "$@"

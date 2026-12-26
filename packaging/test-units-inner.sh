@@ -131,8 +131,12 @@ if [ -x /probe/brokerprobe ]; then
   deny  "another user's request is refused" sh -c "[ \"\$(runuser -u claimtag -- /probe/brokerprobe post $gate /t/typed2 2>/dev/null)\" = 200 ]"
   # Through the socket, as a container has it: CLAIMTAG_HOME leads nowhere.
   inside="CLAIMTAG_HOME=/nowhere claimtag run --broker-socket $share --gate -- sh -c '/probe/brokerprobe post \$CLAIMTAG_GATE_STANDIN/v1/messages"
-  code=$(as dev "$inside /t/typed'" 2>/t/inside.err)
-  if [ "$code" = 200 ]; then ok "the same through the socket for containers"; else bad "the same through the socket for containers (answer: ${code:-none})"; cat /t/inside.err; fi
+  code=$(as dev "$inside /t/typed'" 2>/dev/null)
+  [ "$code" = 403 ] && ok "through the socket for containers, a key of the tool's own is refused" || bad "through the socket for containers, a key of the tool's own is refused (answer: ${code:-none})"
+  as dev 'claimtag bind UNIT_TEST_KEY --alias unit --host 127.0.0.1:18082 --scheme http --path /v1 --header Authorization --header-scheme Bearer --methods POST --passphrase-fd 3 3</t/pass' >/dev/null
+  code=$(as dev "PROBE_KEY=$(cat /t/mask) $inside /t/typed'" 2>/t/inside.err)
+  if [ "$code" = 200 ]; then ok "with the mask of a key from the vault it goes through"; else bad "with the mask of a key from the vault it goes through (answer: ${code:-none})"; cat /t/inside.err; fi
+  check "the service was shown the key itself" as dev "grep -qxF 'Bearer $FAKE' /t/dev/ai.got"
   check "with the mask in it" as dev "grep -qF \"\$(cat /t/mask)\" /t/dev/ai.got.body"
   deny  "and without the original" as dev "grep -qF '$FAKE' /t/dev/ai.got.body"
   rm /t/dev/ai.got.body

@@ -102,6 +102,10 @@ func (w *Writer) Close() error {
 // Hits returns what was replaced so far.
 func (w *Writer) Hits() []Hit { return w.hits }
 
+// Passed returns how many bytes of what was written have been searched to the
+// end and gone out, with a mask in place of every secret in them.
+func (w *Writer) Passed() int { return w.gone }
+
 // note records what kind of bytes p adds to the buffer.
 func (w *Writer) note(p []byte) {
 	for _, c := range p {

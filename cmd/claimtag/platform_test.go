@@ -170,7 +170,7 @@ func TestServiceOptions(t *testing.T) {
 		{"broker", "127.0.0.1:7777", true}, {"broker", "127.0.0.1:0", true}, {"broker", "0.0.0.0:7777", false}, {"broker", "localhost:7777", false},
 		{"broker", "127.0.0.1:80", false}, {"broker", "127.0.0.1:99999", false}, {"broker", "[::1]:7777", false}, {"broker", "7777", false},
 		{"gate", "corp=https://ai.corp.test", true}, {"gate", "corp=http://ai.corp.test", false}, {"gate", "corp", false}, {"gate", "a b=https://x.test", false}, {"gate", "a=https://x.test\" --agent-callers allow", false},
-		{"gate-keys", "vault", true}, {"gate-keys", "", false},
+		{"gate-keys", "vault", true}, {"gate-keys", "", false}, {"gate-web", "off", true}, {"gate-web", "on", true}, {"gate-web", "vault", false},
 	} {
 		if err := serviceOptions[c.option](c.value); (err == nil) != c.right {
 			t.Errorf("--%s %s: %v", c.option, c.value, err)

@@ -11,7 +11,8 @@
 //	                              header, and prints the status code
 //	brokerprobe post URL FILE     posts to URL what an AI tool would send whose
 //	                              user typed the text in FILE, and prints the
-//	                              status code
+//	                              status code. The variable PROBE_KEY holds the
+//	                              tool's key; without it there is a made-up one
 package main
 
 import (
@@ -102,7 +103,11 @@ func post(url, file string) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer FAKE-key-of-the-tool")
+	key, given := os.LookupEnv("PROBE_KEY")
+	if !given {
+		key = "FAKE-key-of-the-tool"
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
 	return send(req)
 }
 

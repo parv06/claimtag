@@ -27,6 +27,7 @@ import (
 	"claimtag/internal/audit"
 	"claimtag/internal/daemon"
 	"claimtag/internal/identity"
+	"claimtag/internal/match"
 	"claimtag/internal/scrub"
 	"claimtag/internal/vault"
 )
@@ -51,12 +52,32 @@ type Config struct {
 	// GateKnownOnly makes the gates take out the originals of the vault and
 	// nothing else; GatePersonal, also the numbers of people.
 	GateKnownOnly, GatePersonal bool
-	// GateVaultKeys makes the gates refuse a request that shows a key which
-	// is not the mask of one in the vault. What goes out then goes to the
-	// owner's account at the service and to no other: a tool that was talked
-	// into it could otherwise send texts to somebody else's account.
-	GateVaultKeys bool
+	// GateKeys says whose keys the gates pass on: one of the constants below.
+	GateKeys string
+	// GateWeb says whether the gates pass on a request that has the service
+	// go out by itself, see scrub.Outside: one of the constants below.
+	GateWeb string
 }
+
+// Whose keys a gate passes on. One that is not from the vault can be anybody's:
+// a tool that was talked into it could send texts to somebody else's account at
+// the service. A program in a container has no other way to get a text out, so
+// there the vault's keys are the rule.
+const (
+	KeysUsual = ""      // any key, and over the socket for containers only the vault's
+	KeysAny   = "any"   // any key, over the socket too
+	KeysVault = "vault" // only the vault's
+)
+
+// Whether an AI service may be asked to go out by itself: to open a web page or
+// a picture's address, to call a server that the request names. On this machine
+// a program has a network of its own, and nothing is won by a refusal. A program
+// in a container has none, and would get one through the service.
+const (
+	WebUsual = ""    // yes, and not over the socket for containers
+	WebOn    = "on"  // yes, over the socket too
+	WebOff   = "off" // no
+)
 
 // Broker is the running broker.
 type Broker struct {
@@ -74,7 +95,8 @@ type Broker struct {
 	gates     map[string]*gate
 	gateSlots chan struct{}
 	scrubber  *scrub.Scrubber
-	vaultKeys bool // Config.GateVaultKeys
+	gateKeys  string // Config.GateKeys
+	gateWeb   string // Config.GateWeb
 	// The gates have clients of their own: a model may take long to answer.
 	// A request with a key from the vault has a pair for itself, which looks
 	// at who listens on this machine before it connects. The other pair does
@@ -441,15 +463,45 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request, entry *audit.Entr
 	if ref := bindingAllows(bd, r, rest); ref != nil {
 		return ref
 	}
+	// An AI service is reached through its gate, which takes the secrets out of
+	// what is sent. For a program in a container that is the only way there, and
+	// for every program where the owner made the gates strict for all: a binding
+	// would be the way around.
+	if g := b.gateTo(bd.Scheme, bd.Host); g != nil && (info.socket || b.gateWeb == WebOff || b.gateKeys == KeysVault) {
+		who := "a program in a container"
+		if !info.socket {
+			who = "with claimtagd --gate-web off or --gate-keys vault every program"
+		}
+		return refused(http.StatusForbidden, who+" reaches "+bd.Host+" through its gate and not through a binding. Its address is http://"+b.self(r)+gatePrefix+g.name+", and it takes the mask as the key")
+	}
 
 	// 4. The mask, in the bound header and nowhere else.
 	if ref := holdsMask(v, meta, r.Header); ref != nil {
 		return ref
 	}
 
-	// 5. The outgoing request, to the bound host only.
+	// 5. The outgoing request, to the bound host only, and without the original
+	// of a secret that is bound elsewhere.
+	ids, ref := b.strayInHead(v, r, bd, rest)
+	entry.SecretIDs = append(entry.SecretIDs, ids...)
+	if ref != nil {
+		return ref
+	}
+	body, looked := r.Body, (*checkedBody)(nil)
+	if r.ContentLength != 0 {
+		var open bool
+		if looked, open = b.checkBody(v, r.Body, bd); !open {
+			return refused(http.StatusServiceUnavailable, "the vault is locked")
+		}
+		first, err := looked.first()
+		if err != nil {
+			entry.SecretIDs = append(entry.SecretIDs, looked.ids...)
+			return bodyRefused(err, "nothing was sent")
+		}
+		body = first
+	}
 	target := url.URL{Scheme: bd.Scheme, Host: bd.Host, Path: rest, RawPath: escapedRest, RawQuery: r.URL.RawQuery}
-	out, err := http.NewRequestWithContext(r.Context(), r.Method, target.String(), r.Body)
+	out, err := http.NewRequestWithContext(r.Context(), r.Method, target.String(), body)
 	if err != nil {
 		return refused(http.StatusBadRequest, "the request could not be built")
 	}
@@ -468,6 +520,10 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request, entry *audit.Entr
 	// the headers after Do has returned, so they are left alone.
 	resp, err := client.Do(out)
 	if err != nil {
+		if errors.Is(err, errStray) {
+			entry.SecretIDs = append(entry.SecretIDs, looked.ids...)
+			return bodyRefused(errStray, "the request was broken off before it")
+		}
 		return &refusal{status: http.StatusBadGateway, reason: upstreamError(err), failed: true}
 	}
 	defer resp.Body.Close()
@@ -488,6 +544,17 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request, entry *audit.Entr
 
 	// 6. The answer, with the original replaced wherever the host echoed it.
 	return b.maskedAnswer(w, resp, entry)
+}
+
+// bodyRefused is the answer to a request whose body could not be passed on.
+func bodyRefused(err error, sent string) *refusal {
+	switch {
+	case errors.Is(err, errStray):
+		return refused(http.StatusUnprocessableEntity, "the body of the request holds "+errStray.Error()+"; "+sent)
+	case errors.Is(err, match.ErrClosed):
+		return refused(http.StatusServiceUnavailable, "the vault locked before the request was read")
+	}
+	return &refusal{status: http.StatusBadRequest, reason: "the request ended before its body was complete", failed: true}
 }
 
 // twoWays refuses a path that the host could read in another way than the

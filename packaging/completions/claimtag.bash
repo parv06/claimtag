@@ -28,7 +28,7 @@ _claimtag() {
         reveal) subs="" flags="--passphrase-fd --allow-pipe" ;;
         run) subs="" flags="--gate --mask --broker-socket" ;;
         scan) subs="" flags="--project --staged --changed --commits --ai-tools --message --pushed --received --hg-commit --svn-commit --tortoise-svn --strict --possible --personal --json --sarif --exclude --require-vault --help" ;;
-        service) subs="install uninstall status" flags="--broker --gate --gate-keys --yes" ;;
+        service) subs="install uninstall status" flags="--broker --gate --gate-keys --gate-web --yes" ;;
         status) subs="" flags="--gates --json" ;;
         tpm) subs="status bind unbind" flags="--json --passphrase-fd --no-recovery-key --allow-pipe" ;;
         unlock) subs="" flags="--passphrase-fd" ;;
