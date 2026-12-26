@@ -234,7 +234,6 @@ func addStrings(doc map[string]any, key1, key2 string, items []string) (added []
 // Code. They also cover what no hook sees, such as a file named with @.
 func claudeDenyRules(p hook.Policy) []string {
 	var rules []string
-	home := filepath.ToSlash(p.Home)
 	for _, path := range p.Protected {
 		// Rules are written with forward slashes on every system.
 		slashed := filepath.ToSlash(path)
@@ -243,10 +242,17 @@ func claudeDenyRules(p hook.Policy) []string {
 			// Windows: C:\Users\x becomes //c/Users/x.
 			pattern = "//" + strings.ToLower(strings.TrimSuffix(vol, ":")) + slashed[len(vol):] + "/**"
 		}
-		if home != "" && strings.HasPrefix(slashed, home+"/") {
-			pattern = "~/" + slashed[len(home)+1:] + "/**"
-		}
 		// A Read rule does not cover notebook edits, so Edit is denied too.
+		if rel, ok := p.HomeRel(path); ok {
+			// In the home folder: written with ~, the way it is named in a
+			// prompt. When the home folder is reached through a link, the
+			// rule for the real path stays as well, since a tool may be
+			// handed either name.
+			if p.HomeIsLink() {
+				rules = append(rules, "Read("+pattern+")", "Edit("+pattern+")")
+			}
+			pattern = "~/" + rel + "/**"
+		}
 		rules = append(rules, "Read("+pattern+")", "Edit("+pattern+")")
 	}
 	return rules
