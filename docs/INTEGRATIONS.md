@@ -233,6 +233,10 @@ The block lists files that hold key material as a whole and cannot be masked (`*
 
 An ignore file is a request that a tool honours. It is not a barrier, and GitHub Copilot has none: its content exclusion is set in the repository or organisation settings.
 
+## Version control
+
+Git, Mercurial and Subversion have hooks of their own, and `claimtag precommit install` writes them. What each one stops, the official pages it rests on, and what gets around it: [VCS.md](VCS.md).
+
 ## Browsers and editors
 
 | Where | Package | Tested how |

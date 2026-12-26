@@ -225,15 +225,15 @@ To guard the clipboard (Linux, X11 and GNOME under Wayland):
 
 A copied secret is then swapped for its mask a moment after the copy. `claimtag clipboard copy NAME` puts an original on the clipboard for one paste when you need one. `CLIPBOARD.md` has the limits.
 
-To check every commit:
+To check what goes into version control:
 
-    claimtag precommit install   # shows the hook, asks, then writes .git/hooks/pre-commit
+    claimtag precommit install   # shows the hooks, asks, then writes them
 
-The hook runs `claimtag scan --staged`, which reads what the commit would record: the staged content of every file, whatever its size. A file can be set aside with a `.claimtagignore` at the top of the repository (one glob per line, a name ending in `/` is a folder), and one line with the words `claimtag:allow` on it. Both speak for strings that only look like secrets. An original the vault knows is reported all the same: in a file that is set aside, on a line that is allowed, and in a file that is not text, such as a picture or a database file.
+In a git repository this sets up three hooks: one for the files of a commit, one for its message, and one for a push, which reads every commit that is about to leave. In a Mercurial repository it sets up one. For Subversion, for a server, and for what gets around a hook, see `VCS.md`.
 
-What the hook cannot do:
+A file can be set aside with a `.claimtagignore` at the top of the repository (one glob per line, a name ending in `/` is a folder), and one line with the words `claimtag:allow` on it. Both speak for strings that only look like secrets. An original the vault knows is reported all the same: in a file that is set aside, on a line that is allowed, and in a file that is not text, such as a picture or a database file.
 
-- With a locked vault, or none, it knows no original. It still stops a commit for the shape of a key or a secret-looking value in a `.env` file, and it prints that originals were not looked for. `claimtag scan --staged --require-vault` fails in that case; put it into the hook by hand if a commit should wait for the vault.
+- With a locked vault, or none, the hooks know no original. They still stop a commit for the shape of a key or a secret-looking value in a `.env` file, and print that originals were not looked for. With `claimtag precommit install --require-vault` they fail in that case.
 - `.claimtagignore` is read from the folder as it is, not from the commit. The report names the staged paths that it set aside, so a line that somebody added is seen there, and it can hide a shape but never a known original.
-- `git commit --no-verify` skips every hook. Whoever can run that can commit anything.
+- `--no-verify` skips every hook. Whoever can run that can commit and push anything.
 - A staged file that git cannot read fails the check. The scan does not call a file clean that it did not read.

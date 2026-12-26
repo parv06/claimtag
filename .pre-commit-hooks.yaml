@@ -2,7 +2,8 @@
 #
 # The hook runs the claimtag command, which must already be installed on the
 # machine: it is not built or downloaded here. Without the framework, the
-# same check is set up with 'claimtag precommit install'.
+# same checks are set up with 'claimtag precommit install', which also checks
+# a push: the framework gives a hook no way to see all of one (docs/VCS.md).
 - id: claimtag-scan
   name: claimtag scan
   description: Stops a commit that holds a secret the vault knows, a string with the shape of a well-known key, or a secret-looking value in a .env file.
@@ -10,3 +11,11 @@
   language: system
   pass_filenames: false
   always_run: true
+  stages: [pre-commit]
+  minimum_pre_commit_version: 3.2.0
+- id: claimtag-message
+  name: claimtag scan of the message
+  description: Stops a commit whose message holds a secret the vault knows, or a string with the shape of a well-known key.
+  entry: claimtag scan --message
+  language: system
+  stages: [commit-msg]
