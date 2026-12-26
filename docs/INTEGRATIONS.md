@@ -12,12 +12,44 @@ Official pages were read on 25 December 2026. Where a page disagreed with the or
 | Prompt submitted | If the prompt holds a known original, the prompt is stopped and the answer names the mask to use |
 | Prompt submitted | If the prompt names a protected path with `@` (`@~/.ssh/id_ed25519`), the prompt is stopped: several tools put such a file into the conversation with no tool call for a hook to see |
 | Before a tool call | Refuses a file tool or shell command that names a protected path: `~/.aws`, `~/.ssh`, `~/.config/gcloud`, paths added with `claimtag protect`, and claimtag's own folders (the vault, the log, the list of protected paths, the socket) |
+| Before a tool call | Refuses a search that starts above a protected path, and a pattern that can name something inside one. See "How a tool call is checked against the protected list" |
 | Before a tool call | Refuses a call whose input holds a known original (a file about to be written, a command about to run, a message about to be sent) |
 | After a tool call | Replaces known originals in the output with masks, where the tool lets a hook do that |
 
 If the vault is locked or not running, the protected paths are still refused, the session note says that masking is off, and nothing else is touched. A broken event gives no output and exit status 0: the hook command never fails on purpose. What happens when the command cannot run at all is each tool's own decision; see "When the hook itself fails".
 
 Every refusal and every masked output is written to the audit log as `hook:<what>`, with the tool's name as a claim.
+
+## How a tool call is checked against the protected list
+
+A protected path is refused whether the call names it or only reaches it. The check works on the call's text and on the folders of this machine; it runs nothing.
+
+| What the call is | How it is read | Refused when |
+| --- | --- | --- |
+| A file tool (`Read`, `Edit`, `Write`, a notebook) | The path as the system would open it: links are followed, and `..` after a link means the folder above the place the link leads to | The path is a protected path or lies inside one |
+| A search for file names (`Glob`) | The pattern, read from the folder the search starts in. `*` stands for any name, also one that starts with a dot; `**` for any number of folders; `{a,b}`, `?` and `[...]` are read as a shell reads them | The pattern can name a protected path or something inside one: `~/.ss*/*`, `*/*.pem` from the home folder, `**/*` from the home folder |
+| A search of file contents (`Grep`) | The folder it starts in. Given none, that is the folder the AI tool works in | The folder is inside a protected path, or a protected path lies below it |
+| A shell command | As a shell reads it: quotes and escapes taken off, `{a,b}` written out, `$HOME`, `$PWD` and variables set on the same line filled in, `cd` followed, a command inside `sh -c '...'` read as a command of its own | A word names a protected path, a pattern can name one, or a program that goes through a whole tree starts above one |
+| A tool whose arguments are not known (an MCP tool, a tool newer than this version) | Every text in its input, however deep, is read as a path. A text under `command`, `cmd`, `script` and the like is read as a shell command, also when it is a list of words. A text under `code` and the like is searched for the protected paths. A tool that is a file search by its name (`search_files`, `directory_tree`) is treated as one | As above |
+
+The programs that count as going through a whole tree: `find`, `bfs`, `fd`, `rg`, `ag`, `ack`, `ug`, `tree`, `du`, `ncdu`, `tar`, `7z`, `rsync`, `git grep`, and with the option that makes them do so `grep -r`, `ls -R`, `cp -r`, `scp -r`, `zip -r`, and on Windows `Get-ChildItem -Recurse`, `Copy-Item -Recurse`, `findstr /s`, `xcopy /s`, `robocopy /s`. The program is looked for where a shell would run it, also after `sudo`, `env`, `xargs`, `timeout` and their like, so `echo find` and `apt install tree` are not searches.
+
+When a search is refused for starting above a protected path, the answer names the folder it started in and the protected path below it, and tells the model to name the folders it needs. Two consequences are worth knowing:
+
+- **An AI tool that works in your home folder cannot search all of it.** `grep -r`, `find .` and `Glob **/*` there are refused, because `~/.ssh` and `~/.aws` lie below. A search of `~/projects` goes through.
+- **A protected path inside a project stops searches of the whole project.** After `claimtag protect ./secrets`, `Grep` without a folder is refused in that project; `Grep` in `src` is not. Where you can, keep such files outside the project.
+
+A link inside a project that leads into a protected path is followed for every path the call names, and for the links a wildcard matches on this machine (`cat inn*/id_ed25519`). A search of a whole tree does not follow the links in it, so `Glob **/*.py` in a project that holds such a link is let through, as the search programs themselves do not follow it either.
+
+What this reading cannot see, and no reading of a command's text can:
+
+- A path that only exists when the command runs: built by a program (`python3 -c "..."`), read from a file, or taken from a variable that was set earlier in the session.
+- A program that goes through a tree and is not in the list above.
+- A file that reaches the model without a tool call. See "Limits that hold for every tool".
+
+On Linux the file-open guard (`claimtag-guard`) is the check that does not depend on reading text: it sees the file being opened, whoever asks. The hook is the layer in front of it.
+
+Limits of the work the hook does for one call: at most 16,384 words of a command are looked up on disk (the rest is still read and compared with the protected list as text), a word longer than 4,096 bytes is not read as a path, 128 folders may be listed to follow wildcards through links, and 512 texts of an unknown tool's input are read as paths.
 
 ## Limits that hold for every tool
 
@@ -72,6 +104,7 @@ Differences from the original design, and limits:
 - **A failed tool call cannot be masked.** A command that exits with an error fires `PostToolUseFailure`, which can only add context. Its output reaches the model unmasked.
 - **A prompt cannot be rewritten**, only stopped.
 - **A file named with `@` in a prompt fires no tool hook.** The prompt hook stops a prompt that names a protected path that way. A file can also arrive as editor context or as a pasted path, which no hook sees: a `Read` deny rule covers those, which is why `claimtag agents install claude-code` proposes rules. `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` (Claude Code 2.1.299 or newer) switches `@` files off altogether.
+- **On Linux, macOS and WSL Claude Code has no `Grep` and `Glob` tools by default.** It searches with `grep` and `find` through `Bash` (tools reference, read 26 December 2026). The two tools come back with `--tools` or `--allowedTools`, in subagents that list them, and when `Bash` is taken away. So on those systems the search check rests on the reading of shell commands, and on Windows on the tools' own arguments: `Glob` takes `pattern` and `path`, `Grep` takes `pattern`, `path`, `glob`, `type` and `output_mode`. A `Grep` is judged by the folder it starts in, whatever its `glob` says about names.
 - **A plugin cannot carry permission rules.** `agents install` shows `Read(...)` and `Edit(...)` deny rules for every protected path and writes them to a settings file only after a yes. Default file: `~/.claude/settings.json`.
 - **Hooks fail closed.** The prompt, tool-call and output hooks carry `"onFailure": "block"`: when the `claimtag` command is missing, crashes or runs out of time (10 seconds; 20 for output), Claude Code stops the prompt or the tool call and says why. Earlier versions of this plugin failed open. Needs Claude Code 2.1.295 or newer; what an older version does with the field was not tried. The session-start hook only adds a note and cannot stop anything.
 - **Not verified:** the plugin was validated but not loaded into a live Claude Code session during the build.
@@ -98,7 +131,7 @@ then install "claimtag" in the Codex app and approve its hooks with `/hooks`.
 Differences from the original design, and limits:
 
 - **Codex cannot rewrite tool output.** A hook can only replace the whole result with a message. The hook does that when the output holds an original, and puts the masked output into the message, so the model keeps the content.
-- **Codex has no file-read tool.** Files are read with shell commands, so the protected list is enforced only by the best-effort reading of commands. Patches (`apply_patch`) are checked by the files they name.
+- **Codex has no file-read tool.** Files are read and searched with shell commands, so the protected list is enforced only by the reading of commands described in "How a tool call is checked against the protected list". Patches (`apply_patch`) are checked by the files they name.
 - **Some tools fire no hook**: hosted tools such as web search, and further input to a running command.
 - **Codex runs no plugin hook until the user has approved it**, and asks again when the hook file changes.
 - **A plugin with hooks is not accepted in the public Codex directory.** It stays a local install.
@@ -119,6 +152,8 @@ None of the five was run against the tool itself during the build. The adapters 
 | Kiro | `kiro` | `.kiro/hooks/claimtag.json` | Yes | Yes | No; a warning |
 
 "A warning" means the secret has already reached the model, and the hook adds a note telling it not to repeat, store or send it. That is a request, not a protection.
+
+The arguments of these tools' own file tools are read by name, as for a tool whose arguments are not known (see "How a tool call is checked against the protected list"). A file search that is given no folder starts in the folder the tool works in, and the hook treats it so when the tool's name is one of `grep`, `glob`, `rg`, `ripgrep`, `find`, `tree`, `search_file_content`, `grep_search`, `file_search`, `codebase_search`, `glob_file_search`, `find_files`, `search_files`, `directory_tree`, `find_by_name` and `semantic_search`. **Not verified:** these names were collected from the tools' pages and from memory, not checked one by one against each tool's current page. A search tool under another name is still refused when the call names a folder above a protected path, as long as its name holds `grep`, `search`, `glob`, `find`, `tree`, `codebase` or `walk`; given no folder, it is let through.
 
 ### GitHub Copilot
 

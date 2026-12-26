@@ -229,7 +229,7 @@ Text that a caller supplies (what it says about itself, and a hook's note) is cu
 
 | Moment | Action |
 | --- | --- |
-| Before a tool call | Deny a read, or a shell command, that would open a path on the protected list. Default list: `~/.aws`, `~/.ssh`, `~/.config/gcloud`, plus registered paths. Shell commands are best effort |
+| Before a tool call | Deny a read, or a shell command, that would open a path on the protected list. Default list: `~/.aws`, `~/.ssh`, `~/.config/gcloud`, plus registered paths. A search that starts above a protected path, and a pattern that can name something inside one, are denied too. Shell commands are read as a shell reads them, which is best effort: a path built when the command runs is not seen. The rules are in `docs/INTEGRATIONS.md`, "How a tool call is checked against the protected list" |
 | Prompt submitted | If it holds a known secret, block it and name the mask to use |
 | After a tool call | Where the tool allows it, replace known secrets in the output with masks |
 | Session start | Add a short note: `ctag_` strings are masks, originals are not available, APIs are called through the broker |
