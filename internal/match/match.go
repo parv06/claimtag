@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"errors"
 	"sort"
+	"strings"
 	"sync"
 
 	"claimtag/internal/secmem"
@@ -34,6 +35,7 @@ type Hit struct {
 type pattern struct {
 	id, mask string
 	value    []byte // lives in locked memory
+	form     []byte // the value as a submitted form writes it, or nil; locked memory too
 }
 
 // Builder collects the secrets a Matcher will look for.
@@ -43,14 +45,49 @@ type Builder struct {
 }
 
 // Add copies value into locked memory. The caller keeps ownership of value.
+// An empty value is refused: it would be found everywhere.
 func (b *Builder) Add(id, mask string, value []byte) error {
+	if len(value) == 0 {
+		return errors.New("an empty value cannot be matched")
+	}
 	buf, err := secmem.From(value)
 	if err != nil {
 		return err
 	}
 	b.bufs = append(b.bufs, buf)
-	b.items = append(b.items, pattern{id: id, mask: mask, value: buf.Bytes()})
+	it := pattern{id: id, mask: mask, value: buf.Bytes()}
+	if inForm(value) {
+		// A submitted form writes a space as "+". When nothing else in the
+		// value needs encoding, that text holds no %XX, and nothing marks it
+		// as encoded. It is searched for as it stands.
+		form, err := secmem.From(value)
+		if err != nil {
+			return err
+		}
+		b.bufs = append(b.bufs, form)
+		it.form = form.Bytes()
+		for i, c := range it.form {
+			if c == ' ' {
+				it.form[i] = '+'
+			}
+		}
+	}
+	b.items = append(b.items, it)
 	return nil
+}
+
+// inForm reports whether a value has a spelling of its own in a submitted
+// form: it holds a space, and no byte that every form encoder writes as %XX.
+// (A value with such a byte is found through the %XX: see peelPercent.)
+func inForm(value []byte) bool {
+	space := false
+	for _, c := range value {
+		if c < ' ' || c > '~' {
+			return false
+		}
+		space = space || c == ' '
+	}
+	return space
 }
 
 // Build returns the matcher. The Builder must not be used afterwards.
@@ -62,9 +99,21 @@ func (b *Builder) Build() *Matcher {
 		m.longest = len(m.items[0].value)
 		m.shortest = len(m.items[len(m.items)-1].value)
 	}
+	for i, it := range m.items {
+		for p, c := range it.value {
+			if c == '\n' && p+1 < len(it.value) {
+				m.tails = append(m.tails, tail{item: i, k: p + 1})
+			}
+		}
+	}
 	b.items, b.bufs = nil, nil
 	return m
 }
+
+// A tail marks a line break inside a secret: the first k bytes of the secret
+// end with it. A stream that ends with those bytes may be in the middle of
+// that secret (see Writer.lineCut).
+type tail struct{ item, k int }
 
 // Matcher replaces known secrets with masks. It is safe for concurrent use
 // until Close.
@@ -76,6 +125,7 @@ type Matcher struct {
 	items             []pattern
 	bufs              []*secmem.Buf
 	longest, shortest int
+	tails             []tail
 	window            int // overrides the stream window; for tests
 }
 
@@ -89,7 +139,7 @@ func (m *Matcher) Close() {
 	for _, b := range m.bufs {
 		b.Free()
 	}
-	m.items, m.bufs = nil, nil
+	m.items, m.bufs, m.tails = nil, nil, nil
 	m.closed = true
 }
 
@@ -140,7 +190,7 @@ func (m *Matcher) mask(text []byte) ([]byte, []Hit) {
 	if len(m.items) == 0 {
 		return append([]byte(nil), text...), nil
 	}
-	spans := resolve(m.find(text, Depth))
+	spans := resolve(m.search(text))
 	if len(spans) == 0 {
 		return append([]byte(nil), text...), nil
 	}
@@ -155,6 +205,19 @@ func (m *Matcher) mask(text []byte) ([]byte, []Hit) {
 	return append(out, text[pos:]...), hits
 }
 
+// index adds a span for every place where value stands in data.
+func index(spans []span, data, value []byte, item int, form string) []span {
+	for from := 0; from+len(value) <= len(data); {
+		j := bytes.Index(data[from:], value)
+		if j < 0 {
+			break
+		}
+		spans = append(spans, span{start: from + j, end: from + j + len(value), items: []int{item}, form: form})
+		from += j + len(value)
+	}
+	return spans
+}
+
 func (m *Matcher) emit(out []byte, hits []Hit, s span) ([]byte, []Hit) {
 	for _, i := range s.items {
 		out = append(out, m.items[i].mask...)
@@ -165,26 +228,28 @@ func (m *Matcher) emit(out []byte, hits []Hit, s span) ([]byte, []Hit) {
 
 // find returns every place in data that gives away a secret, directly or
 // through up to depth encodings. Spans may overlap; resolve sorts that out.
-func (m *Matcher) find(data []byte, depth int) []span {
+// search finds every place in data where a secret stands, plain or encoded.
+func (m *Matcher) search(data []byte) []span {
+	room := maxInflateTotal
+	return m.find(data, Depth, &room)
+}
+
+func (m *Matcher) find(data []byte, depth int, room *int) []span {
 	var spans []span
 	if len(data) < m.shortest {
 		return nil
 	}
 	for i, it := range m.items {
-		for from := 0; from+len(it.value) <= len(data); {
-			j := bytes.Index(data[from:], it.value)
-			if j < 0 {
-				break
-			}
-			spans = append(spans, span{start: from + j, end: from + j + len(it.value), items: []int{i}, form: "plain"})
-			from += j + len(it.value)
+		spans = index(spans, data, it.value, i, "plain")
+		if it.form != nil {
+			spans = index(spans, data, it.form, i, "url")
 		}
 	}
 	if depth == 0 {
 		return spans
 	}
-	peel(data, m.shortest, func(v *view) {
-		for _, s := range m.find(v.data, depth-1) {
+	peel(data, m.shortest, room, func(v *view) {
+		for _, s := range m.find(v.data, depth-1, room) {
 			form := v.form
 			if s.form != "plain" {
 				form += ">" + s.form
@@ -205,7 +270,11 @@ func resolve(spans []span) []span {
 		if spans[i].start != spans[j].start {
 			return spans[i].start < spans[j].start
 		}
-		return spans[i].end > spans[j].end
+		if spans[i].end != spans[j].end {
+			return spans[i].end > spans[j].end
+		}
+		// The same characters, reached in two ways: the shorter way names it.
+		return strings.Count(spans[i].form, ">") < strings.Count(spans[j].form, ">")
 	})
 	out := spans[:1]
 	for _, s := range spans[1:] {
