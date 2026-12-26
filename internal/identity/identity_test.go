@@ -200,3 +200,18 @@ func TestPeerThatHasEnded(t *testing.T) {
 		t.Errorf("what was returned with the error describes some process: %+v", p)
 	}
 }
+
+// The short name stands in for a program file that could not be read. It is
+// never kept beside one: whoever reads the log could not tell which of the
+// two to believe.
+func TestNoProcessIsDescribedByBothAFileAndAName(t *testing.T) {
+	self := Self()
+	if self.Exe == "" {
+		t.Errorf("this process's own program file could not be read: %+v", self)
+	}
+	for _, pr := range append([]Proc{{PID: self.PID, Exe: self.Exe, Name: self.Name}}, self.Parents...) {
+		if pr.Exe != "" && pr.Name != "" {
+			t.Errorf("process %d has the program file %q and the name %q", pr.PID, pr.Exe, pr.Name)
+		}
+	}
+}
