@@ -38,6 +38,7 @@ First public version of the source. No release has been tagged and no package ha
 
 ### Fixed
 
+- `claimtag doctor` called the clipboard guard "ok" as soon as its unit file existed, also when the guard was switched off or had stopped at a fault. It now asks the session's service manager and says which it is. A settings file that is there but cannot be read, or is not valid JSON, was taken for a tool that is not set up; it is now reported as what it is, once, without its content.
 - The clipboard guard took the clipboard over with the display's time after its check. A copy made in the few milliseconds in between was replaced by the mask of the older one. The guard now takes the clipboard as of the time before it read: the display passes the request over when there is a newer copy.
 - A program that sent its copy in pieces without end kept the clipboard guard for good, and no later copy was checked. One copy now has 30 seconds in all. The guard says when it gave up on a copy, also on one whose program did not answer.
 - `claimtag run` added its variables to the environment without taking out ones of the same name. A program reads the first, so an older `CLAIMTAG_BROKER`, or one that somebody else had set, won over the right one. The variables `run` sets now replace what was there, and `CLAIMTAG_URL_` variables of bindings that are gone are taken out.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -48,6 +49,7 @@ type doctor struct {
 	project string
 	lookup  func(string) (string, error) // exec.LookPath; tests replace it
 	run     func(name string, args ...string) string
+	noted   map[string]bool // files already reported as unusable
 }
 
 func (d *doctor) add(level, what, fix string) {
@@ -158,8 +160,10 @@ func (d *doctor) files() {
 	}
 	info, err := os.Stat(p.Vault)
 	switch {
-	case err != nil:
+	case errors.Is(err, fs.ErrNotExist):
 		d.add("info", "no vault file at "+p.Vault, "")
+	case err != nil:
+		d.add("warn", "the vault file could not be looked at, so who can read it is not known: "+err.Error(), "")
 	case runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0:
 		d.add("fail", fmt.Sprintf("%s can be read by other users (mode %04o)", p.Vault, info.Mode().Perm()), "chmod 600 "+p.Vault)
 	default:
@@ -215,26 +219,69 @@ func (d *doctor) hookSelfTest() {
 	d.add("fail", "the hook did not refuse a read of ~/.ssh in the self-test", "This is a bug in claimtag: please report it with the output of 'claimtag doctor --json'.")
 }
 
+// readJSON returns a settings file's content, or nil. A file that is there
+// and cannot be used is reported: the tool it belongs to may read none of it,
+// the claimtag hook and the deny rules included.
 func (d *doctor) readJSON(path string) map[string]any {
-	raw, err := os.ReadFile(path)
-	if err != nil {
+	raw, ok := d.read(path)
+	if !ok {
 		return nil
 	}
 	var doc map[string]any
 	if json.Unmarshal(raw, &doc) != nil {
+		// The parser's own message can quote the file, so it is not shown.
+		d.unusable(path, "is not valid JSON, so the tool that reads it may take none of its settings, the claimtag hook and the deny rules included", "Repair the file, then run 'claimtag doctor' again.")
 		return nil
 	}
 	return doc
 }
 
-func fileHas(path, text string) bool {
-	raw, err := os.ReadFile(path)
-	return err == nil && strings.Contains(string(raw), text)
+// fileHas reports whether the file holds text. A file that is there and
+// cannot be read is reported, and counts as not holding it.
+func (d *doctor) fileHas(path, text string) bool {
+	raw, ok := d.read(path)
+	return ok && strings.Contains(string(raw), text)
 }
 
+// read returns a file's content. A file that is not there is no finding.
+func (d *doctor) read(path string) ([]byte, bool) {
+	raw, err := os.ReadFile(path)
+	if err == nil {
+		return raw, true
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		d.unusable(path, "could not be read ("+reasonOf(err)+"), so what it holds was not checked", "")
+	}
+	return nil, false
+}
+
+// unusable reports a file once, however many checks wanted to read it.
+func (d *doctor) unusable(path, why, fix string) {
+	if d.noted == nil {
+		d.noted = map[string]bool{}
+	}
+	if d.noted[path] {
+		return
+	}
+	d.noted[path] = true
+	d.add("warn", path+" "+why, fix)
+}
+
+// reasonOf is the system's reason for an error, without the path, which the
+// line it goes into names already.
+func reasonOf(err error) string {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return pe.Err.Error()
+	}
+	return err.Error()
+}
+
+// exists reports whether a file or folder is there. One that cannot be
+// looked at counts as there: its checks then say what could not be read.
 func (d *doctor) exists(parts ...string) bool {
 	_, err := os.Stat(filepath.Join(parts...))
-	return err == nil
+	return err == nil || !errors.Is(err, fs.ErrNotExist)
 }
 
 func (d *doctor) onPath(names ...string) bool {
@@ -264,7 +311,7 @@ func (d *doctor) agents() {
 			}
 		}
 		for _, f := range []string{filepath.Join(d.home, ".claude", "settings.json"), filepath.Join(d.project, ".claude", "settings.json"), filepath.Join(d.project, ".claude", "settings.local.json")} {
-			if fileHas(f, "claimtag hook") || fileHas(f, `"claimtag"`) && fileHas(f, `"hook"`) {
+			if d.fileHas(f, "claimtag hook") || d.fileHas(f, `"claimtag"`) && d.fileHas(f, `"hook"`) {
 				enabled = true
 			}
 		}
@@ -313,9 +360,9 @@ func (d *doctor) agents() {
 		found++
 		on := false
 		for _, f := range []string{"hooks.json", "config.toml"} {
-			on = on || fileHas(filepath.Join(d.home, ".codex", f), "claimtag hook")
+			on = on || d.fileHas(filepath.Join(d.home, ".codex", f), "claimtag hook")
 		}
-		on = on || fileHas(filepath.Join(d.project, ".codex", "hooks.json"), "claimtag hook")
+		on = on || d.fileHas(filepath.Join(d.project, ".codex", "hooks.json"), "claimtag hook")
 		if on {
 			d.add("ok", "Codex: the claimtag hooks are set up", "")
 		} else {
@@ -345,7 +392,7 @@ func (d *doctor) agents() {
 			continue
 		}
 		found++
-		if fileHas(filepath.Join(d.project, filepath.FromSlash(t.file)), "claimtag hook") {
+		if d.fileHas(filepath.Join(d.project, filepath.FromSlash(t.file)), "claimtag hook") {
 			d.add("ok", t.title+": hooks are set up in this project ("+t.file+"). "+t.title+" "+t.onFailure, "")
 		} else {
 			d.add("warn", t.title+": no claimtag hooks in this project ("+t.file+")", "Run 'claimtag agents install "+t.name+"' in the project.")
@@ -387,7 +434,7 @@ func (d *doctor) projectChecks() {
 		d.add("info", note, "")
 	}
 	if file, err := hookFile(d.project); err == nil {
-		if fileHas(file, hookBegin) {
+		if d.fileHas(file, hookBegin) {
 			d.add("ok", "commits are checked by a git hook", "")
 		} else {
 			d.add("info", "commits are not checked for secrets", "Run 'claimtag precommit install' in this repository.")
@@ -411,18 +458,50 @@ func (d *doctor) browser() {
 	}
 }
 
-// clipboard says whether copies are guarded. Only the unit file is looked
-// at: the display is not connected to and nothing on it is read.
+// clipboard says whether copies are guarded. The unit file is looked at and
+// the session's service manager is asked whether the guard runs: the display
+// is not connected to and nothing on it is read. A unit file alone says
+// little: the guard may be switched off, or may have stopped at a fault.
 func (d *doctor) clipboard() {
 	if runtime.GOOS != "linux" || os.Getenv("DISPLAY") == "" {
 		return // no guard for this system yet, or no desktop to guard
 	}
 	d.section = "Clipboard"
-	if _, err := os.Stat(clipboardUnitPath(d.home)); err == nil {
-		d.add("ok", "the clipboard guard starts when you sign in: a copied secret is swapped for its mask", "")
+	unguarded := "a secret you copy stays on the clipboard for any program to paste"
+	if _, err := os.Stat(clipboardUnitPath(d.home)); errors.Is(err, fs.ErrNotExist) {
+		d.add("info", "the clipboard is not guarded: "+unguarded, "Run 'claimtag clipboard install' (or 'claimtag clipboard watch' for this session only).")
+		return
+	} else if err != nil {
+		d.add("warn", "the clipboard guard's unit could not be looked at: "+err.Error(), "")
 		return
 	}
-	d.add("info", "the clipboard is not guarded: a secret you copy stays on it for any program to paste", "Run 'claimtag clipboard install' (or 'claimtag clipboard watch' for this session only).")
+	active := strings.TrimSpace(d.run("systemctl", "--user", "is-active", clipboardUnit))
+	enabled := strings.TrimSpace(d.run("systemctl", "--user", "is-enabled", clipboardUnit))
+	switch {
+	case active == "active" && enabled != "enabled":
+		d.add("warn", "the clipboard guard is running now, but is not set to start when you sign in", "systemctl --user enable "+clipboardUnit)
+	case active == "active":
+		d.add("ok", "the clipboard guard is running and starts when you sign in: a copied secret is swapped for its mask", "")
+	case active == "" && enabled == "":
+		// No answer: no service manager for this session, as in a
+		// container, or one that cannot be reached from here.
+		d.add("info", "the clipboard guard's unit is installed; whether the guard is running could not be asked (systemctl --user gave no answer)", "Run 'claimtag clipboard status' in your desktop session.")
+	case enabled != "enabled":
+		d.add("warn", "the clipboard guard is installed but not switched on: "+unguarded, "systemctl --user enable --now "+clipboardUnit)
+	default:
+		d.add("warn", "the clipboard guard is installed but not running (state: "+oneWord(active)+"): "+unguarded,
+			"systemctl --user status "+clipboardUnit+" shows why; systemctl --user restart "+clipboardUnit+" starts it again.")
+	}
+}
+
+// oneWord keeps a program's answer to what a state's name can be.
+func oneWord(s string) string {
+	for i, r := range s {
+		if !(r >= 'a' && r <= 'z' || r == '-') || i >= 24 {
+			return s[:i]
+		}
+	}
+	return s
 }
 
 // chip says what ties the vault to this machine. It asks the security chip
@@ -510,7 +589,10 @@ func cmdDoctor(args []string) error {
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}
-	home, _ := os.UserHomeDir()
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return fmt.Errorf("your home folder is not known, so the tools' settings cannot be found: %v", err)
+	}
 	dir, err := filepath.Abs(*project)
 	if err != nil {
 		return err

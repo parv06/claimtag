@@ -87,12 +87,48 @@ func TestDoctor(t *testing.T) {
 	if r, res = w.doctor(t, proj); r.find("the clipboard is not guarded") != "info" {
 		t.Errorf("a desktop without the guard:\n%s", res.stdout)
 	}
+	// A unit file alone does not make a guard: it may be switched off, or
+	// have stopped at a fault. The session's service manager is asked, and
+	// here a stand-in answers for it from two files.
 	unit := filepath.Join(w.home, ".config", "systemd", "user", "claimtag-clipboard.service")
 	os.MkdirAll(filepath.Dir(unit), 0o700)
 	os.WriteFile(unit, []byte("[Unit]\n"), 0o600)
-	if r, res = w.doctor(t, proj); r.find("the clipboard guard starts when you sign in") != "ok" {
-		t.Errorf("a desktop with the guard's unit:\n%s", res.stdout)
+	os.WriteFile(filepath.Join(tools, "systemctl"), []byte(`#!/bin/sh
+[ "$1" = --user ] && [ "$3" = claimtag-clipboard.service ] || exit 64
+case "$2" in
+  is-active)  cat "$(dirname "$0")/active" 2>/dev/null ;;
+  is-enabled) cat "$(dirname "$0")/enabled" 2>/dev/null ;;
+  *) exit 64 ;;
+esac
+`), 0o755)
+	answers := func(active, enabled string) {
+		for name, text := range map[string]string{"active": active, "enabled": enabled} {
+			if text == "" {
+				os.Remove(filepath.Join(tools, name))
+			} else {
+				os.WriteFile(filepath.Join(tools, name), []byte(text+"\n"), 0o644)
+			}
+		}
 	}
+	for _, c := range []struct{ active, enabled, level, says string }{
+		{"", "", "info", "whether the guard is running could not be asked"},
+		{"active", "enabled", "ok", "the clipboard guard is running and starts when you sign in"},
+		{"failed", "enabled", "warn", "installed but not running (state: failed)"},
+		{"inactive", "enabled", "warn", "installed but not running (state: inactive)"},
+		{"inactive", "disabled", "warn", "installed but not switched on"},
+		{"active", "disabled", "warn", "running now, but is not set to start when you sign in"},
+	} {
+		answers(c.active, c.enabled)
+		if r, res = w.doctor(t, proj); r.find(c.says) != c.level || res.code != 0 {
+			t.Errorf("the guard's unit with the service manager saying %q and %q: want %s %q, exit %d\n%s", c.active, c.enabled, c.level, c.says, res.code, res.stdout)
+		}
+		if c.level != "ok" && r.find("a copied secret is swapped") == "ok" {
+			t.Errorf("the guard is called ok although the service manager says %q and %q:\n%s", c.active, c.enabled, res.stdout)
+		}
+	}
+	answers("", "")
+	os.Remove(filepath.Join(tools, "systemctl"))
+	os.Remove(unit)
 	w.extraEnv = nil
 
 	// The file-open guard is spoken of only where it is installed, and
@@ -169,6 +205,40 @@ func TestDoctor(t *testing.T) {
 	if r.find("Claude Code", "switched on") != "ok" || r.find("Claude Code", "deny rules cover every protected path") != "ok" ||
 		r.find("Claude Code 2.1.358 stops the action") != "ok" || r.Warnings != 0 {
 		t.Errorf("Claude Code set up: \n%s", res.stdout)
+	}
+
+	// A settings file that is there and cannot be used is said, and is not
+	// taken for a tool that is not set up. Its content is not shown.
+	good, _ := os.ReadFile(settings)
+	os.WriteFile(settings, []byte(`{"permissions": {"deny": ["Read(~/.ssh/**)"], "note": "FAKE-doctor-settings-token" `), 0o600)
+	r, res = w.doctor(t, proj)
+	if r.find("settings.json", "is not valid JSON") != "warn" || res.code != 0 {
+		t.Errorf("a settings file that is not JSON: exit %d\n%s", res.code, res.stdout)
+	}
+	if strings.Contains(res.stdout+res.stderr, "FAKE-doctor-settings-token") {
+		t.Error("the report shows content of the settings file")
+	}
+	if os.Getuid() != 0 { // root reads any file
+		os.WriteFile(settings, good, 0o600)
+		os.Chmod(settings, 0)
+		r, res = w.doctor(t, proj)
+		if r.find("settings.json", "could not be read (permission denied)") != "warn" {
+			t.Errorf("a settings file that cannot be read:\n%s", res.stdout)
+		}
+		n := 0
+		for _, c := range r.Checks {
+			if strings.Contains(c.What, "could not be read") {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("the unreadable file is reported %d times, want once:\n%s", n, res.stdout)
+		}
+		os.Chmod(settings, 0o600)
+	}
+	os.WriteFile(settings, good, 0o600)
+	if r, res = w.doctor(t, proj); r.Warnings != 0 {
+		t.Errorf("the settings file put back:\n%s", res.stdout)
 	}
 
 	// A tool that is set up per project.
