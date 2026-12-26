@@ -16,7 +16,17 @@ type files struct {
 	dir string
 }
 
-func newFiles(t *testing.T) files { return files{t, t.TempDir()} }
+// The folder is named the way the system itself names it: on macOS the
+// temporary folder is reached through a link (/var is /private/var), and a
+// test that compares a path with the one a link leads to needs both written
+// the same way.
+func newFiles(t *testing.T) files {
+	dir := t.TempDir()
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = r
+	}
+	return files{t, dir}
+}
 
 func (f files) path(parts ...string) string {
 	return filepath.Join(append([]string{f.dir}, parts...)...)
