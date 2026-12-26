@@ -101,6 +101,7 @@ The package:
 - creates the system user `claimtag`;
 - installs and starts the service `claimtagd.service`;
 - writes your login name into `/etc/claimtag/owner`. The vault answers that one user and refuses everyone else;
+- puts `/etc/claimtag/service.conf` there, for options of the service. None is set (see below);
 - installs the file-open guard, `claimtag-guard.service`, and leaves it **off** (see below).
 
 Then, as yourself:
@@ -118,9 +119,17 @@ If the install was not run with `sudo` by the person who will use the vault, or 
 
 A file that names two users is refused when the service starts, with a message that says so. The vault never picks between them.
 
+### Options of the service
+
+The service reads its options from `/etc/claimtag/service.conf`, which only root may change: a program that runs as you must not be able to open a way out of its own. A broker that keeps its port, for example, is what an address in an AI tool's settings needs ([GATE.md](GATE.md)):
+
+    OPTIONS="--broker 127.0.0.1:7777"
+
+`claimtagd --help` lists them all. They hold from the next start: `sudo systemctl restart claimtagd`, and then `claimtag unlock`.
+
 ### What the service may do
 
-The unit file (`/usr/lib/systemd/system/claimtagd.service`) gives the service no capabilities, a read-only view of the system, no access to home folders, and write access to two folders only: `/run/claimtag` (its socket) and `/var/lib/claimtag` (the vault file and the audit log).
+The unit file (`/usr/lib/systemd/system/claimtagd.service`) gives the service no capabilities, a read-only view of the system, no access to home folders, and write access to two folders only: `/run/claimtag` (its sockets) and `/var/lib/claimtag` (the vault file and the audit log).
 
 Because the service cannot see home folders, the list of protected paths (`claimtag protect`) and every file that `claimtag mask-file` changes are handled by the `claimtag` command, which runs as you.
 

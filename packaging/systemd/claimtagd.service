@@ -17,13 +17,20 @@ ExecStart=/usr/bin/claimtagd \
     --socket /run/claimtag/claimtagd.sock \
     --vault /var/lib/claimtag/vault.json \
     --audit /var/lib/claimtag/audit.jsonl \
-    --owner-file /etc/claimtag/owner
+    --owner-file /etc/claimtag/owner \
+    $OPTIONS
+# OPTIONS stands in a file that only root may change: a program that runs as
+# the owner must not be able to add a way out of its own.
+EnvironmentFile=-/etc/claimtag/service.conf
 Restart=on-failure
 RestartSec=2
 
 # Folders the service may write to. systemd creates them with these modes.
 RuntimeDirectory=claimtag
 RuntimeDirectoryMode=0755
+# The folder stays when the service starts again. A container that was given
+# /run/claimtag/share would otherwise be left with one that is gone.
+RuntimeDirectoryPreserve=restart
 StateDirectory=claimtag
 StateDirectoryMode=0700
 UMask=0077

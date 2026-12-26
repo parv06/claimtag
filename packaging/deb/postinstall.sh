@@ -22,11 +22,14 @@ fi
 chown root:root /etc/claimtag /etc/claimtag/owner
 chmod 0755 /etc/claimtag
 chmod 0644 /etc/claimtag/owner
-# The guard's settings say which files are protected: only root may change them.
-if [ -f /etc/claimtag/guard.conf ]; then
-    chown root:root /etc/claimtag/guard.conf
-    chmod 0644 /etc/claimtag/guard.conf
-fi
+# The guard's settings say which files are protected, and the service's where
+# its gates lead: only root may change them.
+for conf in /etc/claimtag/guard.conf /etc/claimtag/service.conf; do
+    if [ -f "$conf" ]; then
+        chown root:root "$conf"
+        chmod 0644 "$conf"
+    fi
+done
 
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload || true

@@ -4,14 +4,21 @@
 //
 //	brokerprobe serve ADDR FILE   listens on ADDR, answers every request with
 //	                              200, and writes the Authorization header of
-//	                              each request to FILE
+//	                              each request to FILE and its body to
+//	                              FILE.body
 //	brokerprobe get URL FILE      sends a GET to URL with "Bearer " and the
 //	                              first word in FILE as its Authorization
 //	                              header, and prints the status code
+//	brokerprobe post URL FILE     posts to URL what an AI tool would send whose
+//	                              user typed the text in FILE, and prints the
+//	                              status code
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -20,7 +27,7 @@ import (
 
 func main() {
 	if len(os.Args) != 4 {
-		fmt.Fprintln(os.Stderr, "usage: brokerprobe serve ADDR FILE | brokerprobe get URL FILE")
+		fmt.Fprintln(os.Stderr, "usage: brokerprobe serve ADDR FILE | brokerprobe get URL FILE | brokerprobe post URL FILE")
 		os.Exit(2)
 	}
 	var err error
@@ -29,6 +36,8 @@ func main() {
 		err = serve(os.Args[2], os.Args[3])
 	case "get":
 		err = get(os.Args[2], os.Args[3])
+	case "post":
+		err = post(os.Args[2], os.Args[3])
 	default:
 		err = fmt.Errorf("%q is not understood", os.Args[1])
 	}
@@ -45,7 +54,14 @@ func serve(addr, file string) error {
 		Addr:              addr,
 		ReadHeaderTimeout: 5 * time.Second,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if err := os.WriteFile(file, []byte(r.Header.Get("Authorization")+"\n"), 0o600); err != nil {
+			body, err := io.ReadAll(r.Body)
+			if err == nil {
+				err = os.WriteFile(file, []byte(r.Header.Get("Authorization")+"\n"), 0o600)
+			}
+			if err == nil {
+				err = os.WriteFile(file+".body", body, 0o600)
+			}
+			if err != nil {
 				http.Error(w, "could not write", http.StatusInternalServerError)
 				return
 			}
@@ -69,6 +85,28 @@ func get(url, file string) error {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+words[0])
+	return send(req)
+}
+
+func post(url, file string) error {
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	body, err := json.Marshal(map[string]any{"messages": []any{map[string]any{"role": "user", "content": string(raw)}}})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer FAKE-key-of-the-tool")
+	return send(req)
+}
+
+func send(req *http.Request) error {
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {

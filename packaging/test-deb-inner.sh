@@ -39,6 +39,8 @@ check "the drop-in for the security chip is there, and not in force" sh -c 'test
 check "the completion scripts are installed, and are what the program prints" sh -c 'claimtag completion bash | cmp -s - /usr/share/bash-completion/completions/claimtag && claimtag completion zsh | cmp -s - /usr/share/zsh/vendor-completions/_claimtag'
 check "the guard is installed" sh -c 'command -v claimtag-guard && test -f /usr/lib/systemd/system/claimtag-guard.service'
 check "the guard's settings are root 0644" sh -c '[ "$(stat -c "%U %a" /etc/claimtag/guard.conf)" = "root 644" ]'
+check "the service's options are root 0644" sh -c '[ "$(stat -c "%U %a" /etc/claimtag/service.conf)" = "root 644" ]'
+check "and none is set" grep -qx 'OPTIONS=""' /etc/claimtag/service.conf
 deny  "the guard is not turned on by the install" sh -c 'ls /etc/systemd/system/*.wants/claimtag-guard.service'
 check "the install says how to turn the guard on" grep -q "systemctl enable --now claimtag-guard" /t/install.log
 check "the guard's settings are valid, with ~ as the owner's home" sh -c 'claimtag-guard check | grep -q "/home/dev/.ssh/id_\*"'

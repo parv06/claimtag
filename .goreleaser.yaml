@@ -115,6 +115,11 @@ nfpms:
         dst: /etc/claimtag/owner
         type: config|noreplace
         file_info: { mode: 0644, owner: root, group: root }
+      # Options for the service, all of them off.
+      - src: packaging/deb/service.conf
+        dst: /etc/claimtag/service.conf
+        type: config|noreplace
+        file_info: { mode: 0644, owner: root, group: root }
       # For the owner who binds the vault to the security chip: not in force
       # until it is copied into place.
       - src: packaging/systemd/claimtagd-tpm.conf

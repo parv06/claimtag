@@ -101,6 +101,58 @@ else
   echo "skip  the helper /probe/brokerprobe is not there"
 fi
 
+echo "== the gates, through the packaged service"
+# What an AI tool sends goes through claimtag. The options stand in a file of
+# root's; the stand-in API takes the place of the AI service.
+if [ -x /probe/brokerprobe ]; then
+  deny  "the owner cannot change the service's options" as dev 'echo x >> /etc/claimtag/service.conf'
+  as dev '/probe/brokerprobe serve 127.0.0.1:18082 /t/dev/ai.got >/dev/null 2>&1 &'
+  share=/run/claimtag/share
+  check "the folder for containers is there, and others may enter it" sh -c "[ \"\$(stat -c '%U %a' $share)\" = 'claimtag 755' ]"
+  check "it holds the broker's socket and nothing else" sh -c "[ \"\$(ls -A $share)\" = broker.sock ]"
+  before=$(stat -c %i $share)
+  printf 'OPTIONS="--broker 127.0.0.1:17777 --gate standin=http://127.0.0.1:18082"\nCLAIMTAG_PERSONAL=on\n' > /etc/claimtag/service.conf
+  systemctl restart claimtagd
+  check "the service starts with options from the file" systemctl is-active --quiet claimtagd
+  [ "$(stat -c %i $share)" = "$before" ] && ok "the folder for containers is the same after a restart" || bad "the folder for containers is the same after a restart"
+  gate=http://127.0.0.1:17777/gate/standin/v1/messages
+  printf 'the key %s is refused, the other one is %s, the card 4000 1234 5678 9017\n' "$FAKE" "ghp_""FAKEunitTEST7xKq2ZmW4pLr9QsT3uVyB1nC" > /t/typed; chown dev /t/typed
+  code=$(as dev "/probe/brokerprobe post $gate /t/typed" 2>/dev/null)
+  [ "$code" = 423 ] && ok "with a locked vault nothing is sent" || bad "with a locked vault nothing is sent (answer: ${code:-none})"
+  as dev 'claimtag unlock --passphrase-fd 3 3</t/pass' >/dev/null
+  code=$(as dev "/probe/brokerprobe post $gate /t/typed" 2>/dev/null)
+  [ "$code" = 200 ] && ok "a request goes through the gate" || bad "a request goes through the gate (answer: ${code:-none})"
+  check "what arrived has the mask" as dev "grep -qF \"\$(cat /t/mask)\" /t/dev/ai.got.body"
+  deny  "and not the original" as dev "grep -qF '$FAKE' /t/dev/ai.got.body"
+  check "the key that the vault does not know is hidden, and so is the card number" sh -c '[ "$(grep -o "hidden by claimtag" /t/dev/ai.got.body | wc -l)" = 2 ] && ! grep -q "ghp_\|9017" /t/dev/ai.got.body'
+  check "the tool's own key passed" as dev "grep -qx 'Bearer FAKE-key-of-the-tool' /t/dev/ai.got"
+  rm /t/dev/ai.got.body
+  cp /t/typed /t/typed2; chown claimtag /t/typed2
+  deny  "another user's request is refused" sh -c "[ \"\$(runuser -u claimtag -- /probe/brokerprobe post $gate /t/typed2 2>/dev/null)\" = 200 ]"
+  # Through the socket, as a container has it: CLAIMTAG_HOME leads nowhere.
+  inside="CLAIMTAG_HOME=/nowhere claimtag run --broker-socket $share --gate -- sh -c '/probe/brokerprobe post \$CLAIMTAG_GATE_STANDIN/v1/messages"
+  code=$(as dev "$inside /t/typed'" 2>/t/inside.err)
+  if [ "$code" = 200 ]; then ok "the same through the socket for containers"; else bad "the same through the socket for containers (answer: ${code:-none})"; cat /t/inside.err; fi
+  check "with the mask in it" as dev "grep -qF \"\$(cat /t/mask)\" /t/dev/ai.got.body"
+  deny  "and without the original" as dev "grep -qF '$FAKE' /t/dev/ai.got.body"
+  rm /t/dev/ai.got.body
+  runuser -u claimtag -- sh -c "$inside /t/typed2'" > /t/other.out 2>&1
+  deny  "another user gets nothing through the socket" test -e /t/dev/ai.got.body
+  as dev 'claimtag log -n 50' > /t/log3.txt 2>&1
+  check "the log has the requests with the gate's name and their caller" sh -c "grep -q 'gate standin  *ok .*(user $(id -u dev)).*UNIT_TEST_KEY' /t/log3.txt"
+  check "a request through the socket has its program in the log" grep -q 'gate standin  *ok .*\[claimtag\]' /t/log3.txt
+  deny  "no original is in the log" grep -qF "$FAKE" /var/lib/claimtag/audit.jsonl
+  printf 'OPTIONS="--gate standin=http://192.0.2.1"\n' > /etc/claimtag/service.conf
+  systemctl restart claimtagd 2>/dev/null
+  deny  "a gate in clear text to another machine: the service does not start" systemctl is-active --quiet claimtagd
+  printf 'OPTIONS=""\n' > /etc/claimtag/service.conf
+  systemctl reset-failed claimtagd; systemctl restart claimtagd
+  check "without the options it starts again" as dev 'claimtag unlock --passphrase-fd 3 3</t/pass'
+  pkill -u dev brokerprobe 2>/dev/null
+else
+  echo "skip  the helper /probe/brokerprobe is not there"
+fi
+
 echo "== the vault and the security chip"
 # The service sees no device until the owner copies the drop-in into place.
 check "without the drop-in the service sees no chip" sh -c "runuser -u dev -- claimtag tpm status | grep -q 'not usable'"
