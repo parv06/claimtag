@@ -80,6 +80,17 @@ type finding struct {
 	Form string `json:"form,omitempty"`
 	// Tool is the AI tool that writes this file, when it is one of theirs.
 	Tool string `json:"ai_tool,omitempty"`
+	// Commit is the start of the id of the commit that brought this version
+	// of the file, or that the message belongs to, in a scan of commits.
+	Commit string `json:"commit,omitempty"`
+}
+
+// place is the file as a report for people names it.
+func (f finding) place() string {
+	if f.Commit != "" {
+		return f.Path + " (commit " + f.Commit + ")"
+	}
+	return f.Path
 }
 
 func (f finding) sentence() string {
@@ -109,6 +120,11 @@ type scanner struct {
 	// ignored are the paths that .claimtagignore or --exclude names. A
 	// file among them is still checked for originals the vault knows.
 	ignored []string
+	// commitCount is how many commits a scan of commits read.
+	commitCount int
+	// stopped says why a scan of commits ended before it had seen all of
+	// them. Such a scan cannot say that the commits are clean.
+	stopped string
 }
 
 // how says how much of a file's content is checked.
@@ -993,10 +1009,10 @@ func (s *scanner) print(whole bool) {
 	byPath := map[string][]finding{}
 	var order []string
 	for _, f := range s.sorted() {
-		if byPath[f.Path] == nil {
-			order = append(order, f.Path)
+		if byPath[f.place()] == nil {
+			order = append(order, f.place())
 		}
-		byPath[f.Path] = append(byPath[f.Path], f)
+		byPath[f.place()] = append(byPath[f.place()], f)
 	}
 	for _, p := range order {
 		count := map[string]int{}
@@ -1054,8 +1070,12 @@ func (s *scanner) print(whole bool) {
 		}
 		fmt.Fprintf(os.Stderr, "note: set aside by .claimtagignore or --exclude: %s%s. %s\n", strings.Join(shown, ", "), more, known)
 	}
-	fmt.Printf("%d file(s) checked: %d original(s), %d string(s) that look like secrets.\n",
-		s.files, s.count("original"), len(s.findings)-s.count("original"))
+	what := fmt.Sprintf("%d file(s)", s.files)
+	if s.commitCount > 0 {
+		what = fmt.Sprintf("%d commit(s) and the %d version(s) of files they bring", s.commitCount, s.files)
+	}
+	fmt.Printf("%s checked: %d original(s), %d string(s) that look like secrets.\n",
+		what, s.count("original"), len(s.findings)-s.count("original"))
 }
 
 // warnUnknownKeys prints one warning for every place in masked text that has
