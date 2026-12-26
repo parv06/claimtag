@@ -30,6 +30,25 @@ func ReadIgnore(dir string) Ignore {
 	return out
 }
 
+// SetAside says whether a file, by its full path, is named in the nearest list
+// above it. That speaks for guesses only: an original that the vault knows
+// counts wherever it is.
+func SetAside(file string) bool {
+	file = filepath.Clean(file)
+	for dir, n := filepath.Dir(file), 0; n < 64; n++ {
+		if ig := ReadIgnore(dir); ig != nil {
+			rel, err := filepath.Rel(dir, file)
+			return err == nil && ig.Match(filepath.ToSlash(rel))
+		}
+		up := filepath.Dir(dir)
+		if up == dir {
+			return false
+		}
+		dir = up
+	}
+	return false
+}
+
 // Match reports whether rel, a path with forward slashes below the folder of
 // the list, is set aside.
 func (ig Ignore) Match(rel string) bool {

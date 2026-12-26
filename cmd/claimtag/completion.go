@@ -31,6 +31,7 @@ var completions = map[string]struct{ subs, flags string }{
 	"list":       {"", "--json"},
 	"lock":       {"", ""},
 	"log":        {"", "-n --json"},
+	"lsp":        {"", "--mask-on-save --stdio"},
 	"mask-file":  {"", "--shape --check --whole-blocks"},
 	"mcp":        {"", ""},
 	"passphrase": {"", "--passphrase-fd --new-passphrase-fd --allow-pipe"},

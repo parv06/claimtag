@@ -3,7 +3,7 @@ _claimtag() {
     local cur=${COMP_WORDS[COMP_CWORD]} subs= flags=
     COMPREPLY=()
     if [ "$COMP_CWORD" -eq 1 ]; then
-        COMPREPLY=($(compgen -W "add agents bind browser clipboard completion doctor filter hook ignore import init list lock log mask-file mcp passphrase precommit protect recover remove reveal run scan service status tpm unlock unprotect version help" -- "$cur"))
+        COMPREPLY=($(compgen -W "add agents bind browser clipboard completion doctor filter hook ignore import init list lock log lsp mask-file mcp passphrase precommit protect recover remove reveal run scan service status tpm unlock unprotect version help" -- "$cur"))
         return
     fi
     case "${COMP_WORDS[1]}" in
@@ -21,6 +21,7 @@ _claimtag() {
         init) subs="" flags="--tpm --no-recovery-key --passphrase-fd --allow-pipe" ;;
         list) subs="" flags="--json" ;;
         log) subs="" flags="-n --json" ;;
+        lsp) subs="" flags="--mask-on-save --stdio" ;;
         mask-file) subs="" flags="--shape --check --whole-blocks" ;;
         passphrase) subs="" flags="--passphrase-fd --new-passphrase-fd --allow-pipe" ;;
         precommit) subs="install uninstall status" flags="--project --hooks --require-vault --yes" ;;

@@ -18,6 +18,7 @@ _claimtag() {
     'list:show names, masks and bindings, never values'
     'lock:lock the vault now'
     'log:show the audit log'
+    'lsp:run the language server for editors on standard input and output (docs/EDITORS.md)'
     'mask-file:replace known originals in files with masks'
     'mcp:run the MCP server on standard input and output'
     'passphrase:change the vault'\''s passphrase'
@@ -54,6 +55,7 @@ _claimtag() {
     init) subs=(); flags=(--tpm --no-recovery-key --passphrase-fd --allow-pipe) ;;
     list) subs=(); flags=(--json) ;;
     log) subs=(); flags=(-n --json) ;;
+    lsp) subs=(); flags=(--mask-on-save --stdio) ;;
     mask-file) subs=(); flags=(--shape --check --whole-blocks) ;;
     passphrase) subs=(); flags=(--passphrase-fd --new-passphrase-fd --allow-pipe) ;;
     precommit) subs=(install uninstall status); flags=(--project --hooks --require-vault --yes) ;;

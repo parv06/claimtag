@@ -180,19 +180,7 @@ func setAside(ev Event, file string) bool {
 		}
 		file = filepath.Join(ev.Cwd, file)
 	}
-	file = filepath.Clean(file)
-	for dir, n := filepath.Dir(file), 0; n < 64; n++ {
-		if ig := detect.ReadIgnore(dir); ig != nil {
-			rel, err := filepath.Rel(dir, file)
-			return err == nil && ig.Match(filepath.ToSlash(rel))
-		}
-		up := filepath.Dir(dir)
-		if up == dir {
-			return false
-		}
-		dir = up
-	}
-	return false
+	return detect.SetAside(file)
 }
 
 // kinds lists what was hidden, for the log and for messages. The names are

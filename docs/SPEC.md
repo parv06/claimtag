@@ -17,6 +17,7 @@ Project files hold masks. Originals live in one local vault and leave it only in
 | Browser helper | `claimtag-host` | No. It relays text between the extension and the vault | Built |
 | Browser extension | `extension/` | No. It carries the search for unknown secrets, and asks the bridge about the ones in the vault | Built |
 | Editor plugins | `editors/` | No | Built |
+| Language server for editors | `claimtag lsp` | No | Built |
 | Clipboard guard (Linux) | `claimtag clipboard watch` | No. It sends copied text to the vault and gets masked text back | Built |
 | File-open guard (Linux, optional) | `claimtag-guard` | No. It never reads the files it guards, and it does not talk to the vault | Built |
 
@@ -148,6 +149,7 @@ Known weakness, stated on purpose: `lock` needs nothing, and a locked vault cann
 | `claimtag agents install <tool>` | Proposes the plugin or hook setup for an AI tool and shows every change before writing. `--system` does it for every user of the machine (Claude Code, Codex); without the rights for that it prints the command to run |
 | `claimtag ignore sync` | Writes the ignore files that AI tools read, after showing the change |
 | `claimtag hook --agent <name>` | Agent adapter, section 11 |
+| `claimtag lsp [--mask-on-save]` | Language server for editors, on standard input and output: `docs/EDITORS.md` |
 | `claimtag mcp` | MCP server, section 12 |
 | `claimtag filter` | Copies standard input to standard output with known originals masked |
 | `claimtag bind <name> …` | Says where the broker may send a secret: an alias, a host, and either a path prefix, a header and methods, or a PostgreSQL database with `--scheme postgres`. Asks for the passphrase again and says what it is for. Section 9 |
