@@ -4,9 +4,6 @@
 # Made-up values that the tests need in clear.
 fixtures/
 
-# The list of key formats: it carries a made-up example of each.
-rules/formats.json
+# A made-up key of each known format, for the tests.
+rules/examples.json
 
-# Build output. The extension's bundle carries the made-up example of every
-# key format.
-extension/.output/

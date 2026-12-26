@@ -47,7 +47,6 @@ type Format struct {
 	ID      string         `json:"id"`
 	Name    string         `json:"name"`
 	Pattern string         `json:"pattern"`
-	Example string         `json:"example"`
 	re      *regexp.Regexp // finds the key anywhere in a text
 
 	// The three below are set when every match begins with one of a few

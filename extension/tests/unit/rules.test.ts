@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
+import samples from '../../../rules/examples.json';
 import data from '../../../rules/formats.json';
 import { apply } from '../../lib/edits';
 import { applyRules } from '../../lib/rules';
 import { AI_SITES } from '../../lib/sites';
 
-const formats = (data as { formats: { id: string; name: string; pattern: string; example: string }[] }).formats;
+const formats = (data as { formats: { id: string; name: string; pattern: string }[] }).formats.map((f) => ({
+  ...f,
+  example: (samples.examples as Record<string, string>)[f.id]!,
+}));
 const note = (name: string, n = 1) => `[hidden by claimtag: ${name} (${n})]`;
 
 describe('key formats, for a browser that does not run the search', () => {

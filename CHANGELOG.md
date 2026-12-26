@@ -89,6 +89,7 @@ First public version of the source. No release has been tagged and no package ha
 
 ### Changed
 
+- The programs and the browser extension no longer carry a made-up example of every known key format. The examples are in `rules/examples.json`, which only the tests read: a repository with claimtag in it does not set off anybody's scanner.
 - `claimtag import` stores the password of an address (`postgres://user:PASSWORD@host/db`) as `NAME_PASSWORD` and leaves the address in the file with the mask in it. It stored the whole address before, which no program could use.
 - `claimtag import` leaves stand-ins and words that every example uses (`changeme`, `postgres`) alone, as `claimtag scan` does, and says which. Stored as secrets they would be replaced by masks in every text.
 - `claimtag import` ends with exit status 1 when a value was not imported, and can be run again after it was stopped half way.

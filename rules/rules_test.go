@@ -1,7 +1,9 @@
 package rules
 
 import (
+	"encoding/json"
 	"math/rand"
+	"os"
 	"reflect"
 	"regexp"
 	"slices"
@@ -10,15 +12,36 @@ import (
 	"time"
 )
 
+// examples holds a made-up key for each format. Only tests read it: a program
+// that carried the examples would look like one with keys in it.
+var examples = func() map[string]string {
+	raw, err := os.ReadFile("examples.json")
+	if err != nil {
+		panic(err)
+	}
+	var d struct{ Examples map[string]string }
+	if err := json.Unmarshal(raw, &d); err != nil {
+		panic(err)
+	}
+	return d.Examples
+}()
+
 func TestEveryFormatMatchesItsExample(t *testing.T) {
+	if len(examples) != len(Formats()) {
+		t.Errorf("%d examples for %d formats", len(examples), len(Formats()))
+	}
+	if got := DetectJoined(formatsJSON); len(got) != 0 {
+		t.Errorf("the list that every program carries looks like it holds keys: %+v", got)
+	}
 	if len(Formats()) == 0 {
 		t.Fatal("no formats loaded")
 	}
 	for _, f := range Formats() {
-		if !strings.Contains(f.Example, "FAKE") && f.ID != "jwt" && f.ID != "private-key" {
+		example := examples[f.ID]
+		if !strings.Contains(example, "FAKE") && f.ID != "jwt" && f.ID != "private-key" {
 			t.Errorf("%s: the example does not say FAKE", f.ID)
 		}
-		got := Detect([]byte("first line\nkey = " + f.Example + "\nlast line"))
+		got := Detect([]byte("first line\nkey = " + example + "\nlast line"))
 		if len(got) != 1 || got[0].ID != f.ID || got[0].Line != 2 {
 			t.Errorf("%s: findings %+v", f.ID, got)
 		}
@@ -130,7 +153,7 @@ func TestFormatsAndTheirNeeds(t *testing.T) {
 	starts, needs := 0, 0
 	var all strings.Builder
 	for _, f := range Formats() {
-		m := f.re.FindString("key = " + f.Example)
+		m := f.re.FindString("key = " + examples[f.ID])
 		if f.starts != nil {
 			starts++
 			if !slices.ContainsFunc(f.starts, func(s string) bool { return strings.HasPrefix(m, s) }) {
@@ -143,7 +166,7 @@ func TestFormatsAndTheirNeeds(t *testing.T) {
 				t.Errorf("%s: its own example holds none of %q", f.ID, f.needs)
 			}
 		}
-		all.WriteString("x = " + f.Example + "\n")
+		all.WriteString("x = " + examples[f.ID] + "\n")
 	}
 	if n := len(Formats()); starts < n*9/10 || starts+needs < n {
 		t.Errorf("of %d formats, %d have a known beginning and %d more a text they need", n, starts, needs)
@@ -188,7 +211,7 @@ func TestDetectMissesNothing(t *testing.T) {
 	for round := 0; round < 3000; round++ {
 		var b strings.Builder
 		for i := 0; i < 1+rng.Intn(14); i++ {
-			e := formats[rng.Intn(len(formats))].Example
+			e := examples[formats[rng.Intn(len(formats))].ID]
 			switch rng.Intn(6) { // most stay whole
 			case 0: // the beginning of a key
 				e = e[:rng.Intn(len(e)+1)]
