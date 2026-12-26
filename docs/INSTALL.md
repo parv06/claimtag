@@ -2,7 +2,7 @@
 
 claimtag runs on Linux, macOS and Windows. Linux is the tested system. **macOS and Windows support is experimental**: it compiles and its unit tests pass, but it has not been run on a real Mac or Windows machine by the author. [PLATFORMS.md](PLATFORMS.md) says what differs and what is weaker.
 
-No package has been published yet, so every install below builds from the source. You need [Go](https://go.dev/dl/) 1.26 or newer and git.
+No package has been published yet, so every install below builds from the source. You need [Go](https://go.dev/dl/) and git: Go 1.27.5 or newer, or an older one from 1.21 on, which fetches that version by itself.
 
 | System | Install | Starts at sign-in through |
 | --- | --- | --- |

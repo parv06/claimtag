@@ -45,6 +45,15 @@ def main() -> int:
     print(f"{'ok   ' if have == base else 'WRONG'} {gradle}: {have}")
     if have != base:
         wrong.append(gradle)
+    # The programs carry the version with "-dev" in the source; the release
+    # build sets the number. The source must be the source of this release.
+    for name, pattern in [("internal/daemon/daemon.go", r'^var Version = "([^"]*)"$'),
+                          ("cmd/claimtag-guard/main_linux.go", r'^var version = "([^"]*)"$')]:
+        line = re.search(pattern, (ROOT / name).read_text(), re.M)
+        have = line.group(1) if line else None
+        print(f"{'ok   ' if have == base + '-dev' else 'WRONG'} {name}: {have}")
+        if have != base + "-dev":
+            wrong.append(name)
     heading = re.search(rf"^## \[?{re.escape(base)}\]?(\s|$)", (ROOT / "CHANGELOG.md").read_text(), re.M)
     print(f"{'ok   ' if heading else 'WRONG'} CHANGELOG.md: {'has' if heading else 'has no'} section \"## {base}\"")
     if not heading:

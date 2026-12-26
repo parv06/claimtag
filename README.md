@@ -101,7 +101,7 @@ An AI tool that reads this file, a commit that includes it, or a paste into a ch
 
 ## Install
 
-No package has been published yet, so each install builds from this repository. You need [Go](https://go.dev/dl/) 1.26 or newer and git. None of the installs asks for admin rights.
+No package has been published yet, so each install builds from this repository. You need [Go](https://go.dev/dl/) and git: Go 1.27.5 or newer, or an older one from 1.21 on, which fetches that version by itself. None of the installs asks for admin rights.
 
 ### Linux
 

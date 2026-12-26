@@ -64,16 +64,17 @@ func TestEveryPartCarriesTheSameVersion(t *testing.T) {
 			t.Errorf("%s carries %q, the programs carry %q", name, got, want+"-dev")
 		}
 	}
-	// The scripts that build from source name the Go that go.mod asks for.
+	// Whatever tells somebody which Go to install names the one go.mod asks for.
 	goVersion := find(`(?m)^go (\d+\.\d+(?:\.\d+)?)$`, "go.mod")
-	for _, script := range []string{"install.sh", "install.ps1"} {
-		for _, m := range regexp.MustCompile(`Go (\d+\.\d+\.\d+) or newer`).FindAllStringSubmatch(read("scripts", script), -1) {
-			if m[1] != goVersion {
-				t.Errorf("scripts/%s asks for Go %s, go.mod for %s", script, m[1], goVersion)
-			}
+	for _, file := range [][]string{{"scripts", "install.sh"}, {"scripts", "install.ps1"}, {"README.md"}, {"docs", "INSTALL.md"}} {
+		said := regexp.MustCompile(`Go (\d+\.\d+(?:\.\d+)?) or newer`).FindAllStringSubmatch(read(file...), -1)
+		if len(said) == 0 {
+			t.Errorf("%s no longer says which Go is needed", filepath.Join(file...))
 		}
-		if !regexp.MustCompile(`Go (is needed|\d)`).MatchString(read("scripts", script)) {
-			t.Errorf("scripts/%s no longer says which Go it needs", script)
+		for _, m := range said {
+			if m[1] != goVersion {
+				t.Errorf("%s asks for Go %s, go.mod for %s", filepath.Join(file...), m[1], goVersion)
+			}
 		}
 	}
 	// The npm package's file in the tree is a form: the build fills in the
