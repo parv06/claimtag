@@ -5,9 +5,11 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"claimtag/internal/audit"
@@ -159,17 +161,33 @@ func clipboardCopy(name string, limit time.Duration, fd int) error {
 	if err != nil {
 		return err
 	}
-	defer value.Free()
-	r := &clip.Release{Display: d, Value: value.Bytes(), For: limit, Ready: func() {
+	// Told to stop, by Ctrl-C or by the terminal closing, the clipboard is
+	// cleared before this program ends.
+	stop, told := make(chan struct{}), make(chan os.Signal, 1)
+	signal.Notify(told, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	var by os.Signal
+	go func() {
+		by = <-told
+		close(stop)
+	}()
+	r := &clip.Release{Display: d, Value: value.Bytes(), For: limit, Stop: stop, Ready: func() {
 		fmt.Fprintf(os.Stderr, "%s is on the clipboard for one paste, or %d seconds at most.\n", name, int(limit.Seconds()))
 	}}
 	pasted, err := r.Run()
-	if err != nil {
+	value.Free()
+	switch {
+	case errors.Is(err, clip.ErrStopped):
+		fmt.Fprintln(os.Stderr, "Stopped. The clipboard no longer holds it.")
+		code := 1
+		if n, ok := by.(syscall.Signal); ok {
+			code = 128 + int(n) // as a shell reports a program that a signal ended
+		}
+		os.Exit(code)
+	case err != nil:
 		return err
-	}
-	if pasted {
+	case pasted:
 		fmt.Fprintln(os.Stderr, "Pasted once. The clipboard no longer holds it.")
-	} else {
+	default:
 		fmt.Fprintln(os.Stderr, "Not pasted. The clipboard no longer holds it.")
 	}
 	return nil

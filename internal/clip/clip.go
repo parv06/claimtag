@@ -5,7 +5,9 @@
 // was in it, takes the clipboard over with the masked text.
 //
 // A Release does the opposite, once, when the owner asks: it puts an
-// original on the clipboard, serves it to one paste, and clears it.
+// original on the clipboard, serves it to one paste, and clears it. It does
+// not serve the program that asks in the very first moment: that is the
+// desktop's own keeper of the clipboard, not a paste.
 //
 // Both work on any X11 display. On a Wayland desktop they work through
 // XWayland where the compositor keeps the two clipboards in step, as GNOME's
@@ -199,6 +201,8 @@ type offer struct {
 	text  []byte            // UTF-8
 	at    uint32            // since when
 	marks map[uint32][]byte // further forms with a fixed answer
+	// notYet lists the text among the forms and refuses the text itself.
+	notYet bool
 }
 
 // answer serves one request for a selection this client owns. An offer of
@@ -222,6 +226,8 @@ func (s *session) answer(ev x11.Event, o *offer) (gaveText bool) {
 			err = s.x.ChangeProperty(ev.Requestor, property, x11.AtomAtom, 32, x11.Words(forms...))
 		case t == s.a.timestamp:
 			err = s.x.ChangeProperty(ev.Requestor, property, x11.AtomInteger, 32, x11.Words(o.at))
+		case o.notYet && (t == s.a.utf8 || t == s.a.plainUTF8 || t == s.a.plainUTF8Caps || t == s.a.plain || t == s.a.text || t == x11.AtomString):
+			// refused: err stays as it is
 		case t == s.a.utf8 || t == s.a.plainUTF8 || t == s.a.plainUTF8Caps || t == s.a.plain:
 			err = s.give(ev.Requestor, property, t, o.text)
 			gaveText = err == nil
@@ -525,17 +531,38 @@ type Release struct {
 	Value []byte
 	// For is how long the original stays at most.
 	For time.Duration
-	// Ready is called once the clipboard holds the value.
+	// Ready is called once the clipboard gives the value to a paste.
 	Ready func()
+	// Stop, when closed, ends Run: the clipboard is given up first.
+	Stop <-chan struct{}
 }
+
+// ErrStopped is what Run returns when Stop ended it.
+var ErrStopped = errors.New("stopped")
 
 // How long after the first paste the same program may ask again. Some ask
 // twice for one paste, in two forms.
 const pasteGrace = 400 * time.Millisecond
 
-// Run serves the value until it was pasted once, the time is over, or
-// another program took the clipboard. Then the clipboard is cleared, unless
-// it already belongs to someone else. It reports whether a paste happened.
+// How long after taking the clipboard a request for the text itself is
+// refused. A desktop's keeper of the clipboard reads a new clipboard at once,
+// to offer it again when the program that owned it has gone. GNOME's window
+// manager does this 1 to 2 ms after the copy, and takes no notice of the
+// hint for history tools. Served, that read would use up the one paste, and
+// the keeper would put the original back on the clipboard if this program
+// were killed. Refused, the keeper has nothing to keep. A person needs far
+// longer than this to paste, and is told only afterwards that it can be done.
+const settle = 250 * time.Millisecond
+
+// How often Run looks whether it was told to stop.
+const stopCheck = 100 * time.Millisecond
+
+var errTaken = errors.New("another program took the clipboard in the same moment; nothing was put on it")
+
+// Run serves the value until it was pasted once, the time is over, Stop was
+// closed, or another program took the clipboard. Then the clipboard is
+// cleared, unless it already belongs to someone else. It reports whether a
+// paste happened.
 func (r *Release) Run() (pasted bool, err error) {
 	s, err := open(r.Display, r.AuthFile)
 	if err != nil {
@@ -547,36 +574,66 @@ func (r *Release) Run() (pasted bool, err error) {
 		return false, err
 	}
 	if !ok {
-		return false, errors.New("another program took the clipboard in the same moment; nothing was put on it")
+		return false, errTaken
 	}
-	o := &offer{text: r.Value, at: at, marks: map[uint32][]byte{
+	// Give the clipboard up: it then holds nothing. The time is the one
+	// this client took it at, so the server does nothing if another program
+	// has taken the clipboard since. The question after it makes sure the
+	// server has acted before the connection closes. Giving it up in so
+	// many words matters: a keeper offers again what it holds of a program
+	// that just went away, and not what a program took back itself.
+	giveUp := func() {
+		s.x.SetSelectionOwner(x11.None, s.a.clipboard, at)
+		s.x.SelectionOwner(s.a.clipboard)
+	}
+	o := &offer{text: r.Value, at: at, notYet: true, marks: map[uint32][]byte{
 		s.a.released: []byte("1"),
 		s.a.hint:     []byte("secret"),
 	}}
-	if r.Ready != nil {
-		r.Ready()
-	}
-	end := time.Now().Add(r.For)
+	from := time.Now().Add(settle) // from when a paste gets the text
+	end := from.Add(r.For)
 	var first uint32
 	for {
+		select {
+		case <-r.Stop:
+			giveUp()
+			return pasted, ErrStopped
+		default:
+		}
 		wait := time.Until(end)
+		if o.notYet {
+			if wait = time.Until(from); wait <= 0 {
+				o.notYet = false
+				if r.Ready != nil {
+					r.Ready()
+				}
+				continue
+			}
+		}
 		if wait <= 0 {
 			break
 		}
-		ev, err := s.x.Next(wait)
+		ev, err := s.x.Next(min(wait, stopCheck))
 		if errors.Is(err, x11.ErrTimeout) {
-			break
+			continue
 		}
 		if err != nil {
 			return pasted, err
 		}
 		switch ev.Kind {
 		case x11.SelectionClear:
-			if ev.Selection == s.a.clipboard {
-				return pasted, nil // somebody copied something else: nothing to clear
+			if ev.Selection != s.a.clipboard {
+				continue
 			}
+			if o.notYet {
+				return false, errTaken
+			}
+			return pasted, nil // somebody copied something else: nothing to clear
 		case x11.SelectionRequest:
-			if ev.Selection != s.a.clipboard || pasted && ev.Requestor != first {
+			// One paste is one program: it may ask again for a moment,
+			// from the same window or, as a desktop does that passes a
+			// paste on for other programs, from a new one each time.
+			if ev.Selection != s.a.clipboard || pasted && !s.x.SameClient(ev.Requestor, first) {
 				s.answer(ev, nil)
 				continue
 			}
@@ -588,11 +645,6 @@ func (r *Release) Run() (pasted bool, err error) {
 			}
 		}
 	}
-	// Give the clipboard up: it then holds nothing. The time is the one
-	// this client took it at, so the server does nothing if another program
-	// has taken the clipboard since. The question after it makes sure the
-	// server has acted before the connection closes.
-	s.x.SetSelectionOwner(x11.None, s.a.clipboard, at)
-	s.x.SelectionOwner(s.a.clipboard)
+	giveUp()
 	return pasted, nil
 }
