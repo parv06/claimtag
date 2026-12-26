@@ -1,0 +1,56 @@
+name: platforms
+# macOS and Windows support is experimental: the author has no such machine,
+# so these jobs are the only place where the code runs on those systems.
+#
+# They are kept apart from "ci", so that the ci result says how Linux, the
+# tested system, is doing, and this one says how the other two are. A red job
+# here is a real failure on that system and does not block a change.
+#
+# A job that GitHub ends with "The job was not acquired by Runner" never ran:
+# all of GitHub's machines of that kind were taken. That happened to the macOS
+# job on ARM in December 2026, which is why macOS is asked for on both
+# processors. Start the workflow again by hand to give it another try.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: go (macOS ${{ matrix.processor }}, experimental)
+    runs-on: ${{ matrix.machine }}
+    continue-on-error: true
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - machine: macos-latest
+            processor: ARM64
+          - machine: macos-15-intel
+            processor: x86-64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: go test -race -tags e2e ./e2e/
+
+  windows:
+    name: go (Windows, experimental)
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test ./...
