@@ -126,15 +126,57 @@ func TestBindNeedsThePassphrase(t *testing.T) {
 	w.assertClean()
 }
 
+// Creating the vault means choosing its passphrase. A program that an AI
+// tool started is not let do that: the tool would know the passphrase, and
+// with it everything that the passphrase guards afterwards.
+func TestAnAIToolCannotCreateTheVault(t *testing.T) {
+	tool := fakeTool(t, "claude")
+	w := startStrict(t)
+	if probe := w.viaTool(tool, "", "doctor", "--project", t.TempDir()); !strings.Contains(probe.stdout, "this command was started by Claude Code") {
+		if runtime.GOOS == "linux" {
+			t.Fatalf("a command started by a program named claude was not seen as such:\n%s", probe.stdout)
+		}
+		t.Skip("this system does not show who started a caller")
+	}
+	res := w.viaTool(tool, fx.Passphrase, "init")
+	if res.code == 0 || !strings.Contains(res.stderr, "Claude Code") || !strings.Contains(res.stderr, "yourself") {
+		t.Fatalf("init from a program the tool started: exit %d, %s", res.code, res.stderr)
+	}
+	if _, err := os.Stat(w.path("vault.json")); err == nil {
+		t.Fatal("a refused init made a vault file")
+	}
+	if st := w.ok("", "", "status").stdout; !strings.Contains(st, "no vault") && !strings.Contains(st, "not created") && !strings.Contains(st, "claimtag init") {
+		t.Fatalf("status after a refused init:\n%s", st)
+	}
+	refused := 0
+	for _, e := range w.auditLog() {
+		if e.Op == "init" && e.Result == "refused" && strings.Contains(e.Reason, "Claude Code") {
+			refused++
+		}
+	}
+	if refused != 1 {
+		t.Errorf("the log shows %d refused init, want 1", refused)
+	}
+	// The passphrase that came with the refused request is in no file.
+	if log, _ := os.ReadFile(w.path("audit.jsonl")); strings.Contains(string(log), fx.Passphrase) || strings.Contains(string(w.dout.Bytes()), fx.Passphrase) {
+		t.Fatal("the passphrase of a refused init is in the log or in the service's output")
+	}
+}
+
 // A program that an AI tool started is refused what only the owner may ask,
 // even when it has the passphrase.
 func TestProgramsStartedByAnAIToolAreRefused(t *testing.T) {
 	tool := fakeTool(t, "claude")
-	w := startStrict(t)
-	// Creating the vault and adding a secret are open to every program of
-	// the owner, so they work even when an AI tool runs this test.
+	// Creating the vault is the owner's, and an AI tool may be what runs
+	// this test. So the vault is made while the service answers every
+	// caller, and the service is then started again as it is installed.
+	w := start(t)
 	secret := fx.Secrets[0]
 	w.ok("", fx.Passphrase, "init")
+	w.restart()
+	// Unlocking and adding a secret are open to every program of the
+	// owner, so they work even when an AI tool runs this test.
+	w.ok("", fx.Passphrase, "unlock")
 	w.ok(secret.Value+"\n", "", "add", secret.Name)
 
 	// Whether the vault can see who started a caller depends on the system.

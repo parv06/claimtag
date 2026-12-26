@@ -80,6 +80,16 @@ type Server struct {
 	pass passGate         // guarded by mu
 	now  func() time.Time // tests replace it
 
+	strangers strangerLog
+	// accept takes the next connection. Tests replace it.
+	accept func() (*net.UnixConn, error)
+	// beforeSearch, when set, runs just before a text is searched, outside
+	// the lock. Tests set it.
+	beforeSearch func()
+	// slots bounds how many requests of the owner's programs are read and
+	// answered at one time: each may be 16 MiB long.
+	slots chan struct{}
+
 	// openChip connects to the security chip. Tests replace it.
 	openChip func() (*tpm.Chip, error)
 }
@@ -91,6 +101,13 @@ type Server struct {
 const (
 	freeTries   = 3
 	maxPassWait = 30 * time.Second
+)
+
+const (
+	// maxRequests is how many requests are handled at one time.
+	maxRequests = 32
+	// readWait is how long a caller has to send its request.
+	readWait = 10 * time.Second
 )
 
 type passGate struct {
@@ -150,6 +167,7 @@ func (s *Server) tryPass(check func() error) error {
 // ownerOnly are the requests that only the owner may make: they let an
 // original out, say where one may go, or destroy one.
 var ownerOnly = map[string]string{
+	ipc.OpInit:    "creating the vault and choosing its passphrase",
 	ipc.OpReveal:  "seeing an original",
 	ipc.OpBind:    "saying where a secret may be sent",
 	ipc.OpRemove:  "deleting a secret",
@@ -174,7 +192,8 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{cfg: cfg, uid: identity.CurrentUID(), log: log, aiTool: identity.AITool, now: time.Now}
+	s := &Server{cfg: cfg, uid: identity.CurrentUID(), log: log, aiTool: identity.AITool, now: time.Now,
+		slots: make(chan struct{}, maxRequests)}
 	s.openChip = func() (*tpm.Chip, error) { return tpm.Open(cfg.Chip) }
 	// A folder that was there before is not changed, only reported.
 	if dir := filepath.Dir(cfg.Paths.Vault); paths.PrivateProblem(dir) != "" {
@@ -220,13 +239,17 @@ func (s *Server) Listen() error {
 	}
 	ln.SetUnlinkOnClose(true)
 	s.ln = ln
+	if s.accept == nil {
+		s.accept = ln.AcceptUnix
+	}
 	return nil
 }
 
 // Serve answers requests until Close.
 func (s *Server) Serve() error {
+	var wait time.Duration
 	for {
-		conn, err := s.ln.AcceptUnix()
+		conn, err := s.accept()
 		if err != nil {
 			s.mu.Lock()
 			closed := s.closed
@@ -234,8 +257,17 @@ func (s *Server) Serve() error {
 			if closed {
 				return nil
 			}
-			return err
+			if errors.Is(err, net.ErrClosed) {
+				return err
+			}
+			// Out of file descriptors, or a caller that went away while it
+			// waited: that passes. The service does not end because of what
+			// its callers do.
+			wait = min(max(2*wait, 5*time.Millisecond), time.Second)
+			time.Sleep(wait)
+			continue
 		}
+		wait = 0
 		s.wg.Add(1)
 		go func() {
 			defer s.wg.Done()
@@ -383,26 +415,33 @@ func (s *Server) rebuild() error {
 
 func (s *Server) handle(conn *net.UnixConn) {
 	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(60 * time.Second))
+	// Who is calling comes first, and from the operating system. Nothing is
+	// read from a caller that is not the owner.
 	peer, perr := identity.FromConn(conn)
+	if perr != nil || peer.UID != s.uid {
+		s.turnAway(conn, &peer, perr)
+		return
+	}
+	s.slots <- struct{}{}
+	defer func() { <-s.slots }()
+	conn.SetDeadline(time.Now().Add(readWait))
 	var req ipc.Request
 	if err := ipc.Read(conn, &req); err != nil {
 		s.log.Write(audit.Entry{Op: "unreadable-request", Result: audit.Refused, Reason: "the request could not be read", Caller: &peer})
 		ipc.Write(conn, &ipc.Response{Code: ipc.CodeBadRequest, Error: "the request could not be read"})
 		return
 	}
+	conn.SetDeadline(time.Now().Add(60 * time.Second))
 	var (
 		resp  *ipc.Response
 		entry audit.Entry
 	)
 	switch {
-	case perr != nil:
-		resp, entry = refuse(ipc.CodeRefused, "the caller could not be identified")
-	case peer.UID != s.uid:
-		resp, entry = refuse(ipc.CodeRefused, "this vault belongs to another user")
 	case ownerOnly[req.Op] != "" && !s.cfg.AllowAgentCallers && s.aiTool(peer) != "":
 		// Best effort, and a second line only: see identity.AITool.
 		resp, entry = refuse(ipc.CodeRefused, fmt.Sprintf("this request comes from a program that %s started, and %s is for the owner alone. Run the command yourself, in a terminal that no AI tool controls.", s.aiTool(peer), ownerOnly[req.Op]))
+	case req.Op == ipc.OpMaskText:
+		resp, entry = s.maskText(&req)
 	default:
 		resp, entry = s.dispatch(&req)
 	}
@@ -410,29 +449,58 @@ func (s *Server) handle(conn *net.UnixConn) {
 	secmem.Wipe(req.Passphrase)
 	secmem.Wipe(req.NewPassphrase)
 	secmem.Wipe(req.Recovery)
+	secmem.Wipe(req.Text) // it may hold originals: it came to have them masked
 	if entry.Op == "" {
-		entry.Op = req.Op
+		entry.Op = opName(req.Op)
 	}
 	entry.Caller = &peer
 	entry.Claimed = limitClaim(req.Claimed)
-	s.log.Write(entry)
+	if err := s.log.Write(entry); err != nil && len(resp.Value) > 0 {
+		// No original leaves without a line in the log.
+		secmem.Wipe(resp.Value)
+		resp = &ipc.Response{Code: ipc.CodeError, Error: "the request could not be written to the log, so the original was not given out"}
+	}
 	ipc.Write(conn, resp)
 	secmem.Wipe(resp.Value)
 	secmem.Wipe(resp.Recovery)
+}
+
+// maskText replaces known originals in a text. The search runs outside the
+// service's lock: a long text must not hold up every other request.
+func (s *Server) maskText(req *ipc.Request) (*ipc.Response, audit.Entry) {
+	for try := 0; try < 2; try++ {
+		s.mu.Lock()
+		m, none := s.m, s.v == nil
+		if req.Shape {
+			m = s.mShape
+		}
+		s.mu.Unlock()
+		if none {
+			return refuse(ipc.CodeNotInitialized, "no vault yet: run 'claimtag init'")
+		}
+		if m == nil {
+			break
+		}
+		if s.beforeSearch != nil {
+			s.beforeSearch()
+		}
+		out, hits, ok := m.TryMask(req.Text)
+		if !ok {
+			continue // the vault's contents changed just now, or it locked: look again
+		}
+		s.mu.Lock()
+		s.touch()
+		s.mu.Unlock()
+		return &ipc.Response{OK: true, Text: out, Hits: hits}, okEntry(audit.GotMasked, uniqueIDs(hits)...)
+	}
+	return refuse(ipc.CodeLocked, "the vault is locked")
 }
 
 func limitClaim(c *audit.Claimed) *audit.Claimed {
 	if c == nil {
 		return nil
 	}
-	return &audit.Claimed{Agent: short(c.Agent), Event: short(c.Event), PID: c.PID, Exe: short(c.Exe)}
-}
-
-func short(s string) string {
-	if len(s) > 200 {
-		return s[:200]
-	}
-	return s
+	return &audit.Claimed{Agent: clean(c.Agent), Event: clean(c.Event), PID: c.PID, Exe: clean(c.Exe)}
 }
 
 func refuse(code, msg string) (*ipc.Response, audit.Entry) {
@@ -447,8 +515,8 @@ func okEntry(received string, ids ...string) audit.Entry {
 	return audit.Entry{Result: audit.OK, Received: received, SecretIDs: ids}
 }
 
-// fromVaultErr turns a vault error into a response. Vault errors never hold a value.
-func fromVaultErr(err error) (*ipc.Response, audit.Entry) {
+// vaultErr turns a vault error into a response. Vault errors never hold a value.
+func (s *Server) vaultErr(err error) (*ipc.Response, audit.Entry) {
 	var wait errTooManyTries
 	switch {
 	case errors.As(err, &wait):
@@ -461,8 +529,19 @@ func fromVaultErr(err error) (*ipc.Response, audit.Entry) {
 		return refuse(ipc.CodeWrongPass, "wrong passphrase or recovery key")
 	case errors.Is(err, keyseal.ErrWrongKey):
 		return refuse(ipc.CodeWrongPass, "wrong passphrase")
-	case errors.Is(err, keyseal.ErrNoChip), errors.Is(err, keyseal.ErrOtherChip):
-		return refuse(ipc.CodeError, err.Error()+". With the recovery key the vault still opens: claimtag recover")
+	case errors.Is(err, keyseal.ErrNoChip):
+		// The chip may only be out of reach for now. Opening the vault with
+		// the recovery key is for a chip that is gone for good.
+		msg := err.Error() + ". See what the chip says: claimtag tpm status"
+		if s.v != nil && s.v.HasRecovery() {
+			msg += ". If the chip is gone for good, the vault still opens with the recovery key: claimtag recover"
+		}
+		return refuse(ipc.CodeError, msg)
+	case errors.Is(err, keyseal.ErrOtherChip):
+		if s.v != nil && s.v.HasRecovery() {
+			return refuse(ipc.CodeError, err.Error()+". With the recovery key the vault still opens: claimtag recover")
+		}
+		return refuse(ipc.CodeError, err.Error()+". No recovery key was made for this vault: without the chip it was bound to, it cannot be opened")
 	case errors.Is(err, vault.ErrTampered):
 		return refuse(ipc.CodeError, err.Error())
 	}
@@ -518,11 +597,11 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 	switch req.Op {
 	case ipc.OpUnlock:
 		if err := s.tryPass(func() error { return s.v.Unlock(s.sealer(req.Passphrase)) }); err != nil {
-			return fromVaultErr(err)
+			return s.vaultErr(err)
 		}
 		if err := s.rebuild(); err != nil {
 			s.lockNow()
-			return fromVaultErr(err)
+			return s.vaultErr(err)
 		}
 		s.touch()
 		return &ipc.Response{OK: true}, okEntry(audit.GotNothing)
@@ -550,7 +629,7 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 			return refuse(ipc.CodeBadRequest, err.Error())
 		}
 		if err := s.tryPass(func() error { return s.v.Check(s.sealer(req.Passphrase)) }); err != nil {
-			return fromVaultErr(err)
+			return s.vaultErr(err)
 		}
 		if err := s.v.Rekey(sealer); err != nil {
 			return refuse(ipc.CodeError, "nothing was changed: "+err.Error())
@@ -583,7 +662,7 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 			}
 			return s.v.Check(with)
 		}); err != nil {
-			return fromVaultErr(err)
+			return s.vaultErr(err)
 		}
 		if err := s.v.Rekey(sealer); err != nil {
 			if wasLocked {
@@ -593,7 +672,7 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 		}
 		if err := s.rebuild(); err != nil {
 			s.lockNow()
-			return fromVaultErr(err)
+			return s.vaultErr(err)
 		}
 		s.touch()
 		return &ipc.Response{OK: true, Recovery: issued()}, okEntry(audit.GotNothing)
@@ -633,10 +712,10 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 		}
 		m, err := s.v.Add(req.Name, req.Value, keep)
 		if err != nil {
-			return fromVaultErr(err)
+			return s.vaultErr(err)
 		}
 		if err := s.rebuild(); err != nil {
-			return fromVaultErr(err)
+			return s.vaultErr(err)
 		}
 		s.touch()
 		return &ipc.Response{OK: true, Secret: &m}, okEntry(audit.GotMask, m.ID)
@@ -644,10 +723,10 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 	case ipc.OpRemove:
 		m, err := s.v.Remove(req.Name)
 		if err != nil {
-			return fromVaultErr(err)
+			return s.vaultErr(err)
 		}
 		if err := s.rebuild(); err != nil {
-			return fromVaultErr(err)
+			return s.vaultErr(err)
 		}
 		s.touch()
 		return &ipc.Response{OK: true, Secret: &m}, okEntry(audit.GotNothing, m.ID)
@@ -668,32 +747,17 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 			return refuse(ipc.CodeWrongPass, "changing where a secret may be sent needs the passphrase again")
 		}
 		if err := s.tryPass(func() error { return s.v.Check(s.sealer(req.Passphrase)) }); err != nil {
-			return fromVaultErr(err)
+			return s.vaultErr(err)
 		}
 		m, err := s.v.SetBinding(req.Name, req.Binding)
 		if err != nil {
-			return fromVaultErr(err)
+			return s.vaultErr(err)
 		}
 		if err := s.rebuild(); err != nil {
-			return fromVaultErr(err)
+			return s.vaultErr(err)
 		}
 		s.touch()
 		return &ipc.Response{OK: true, Secret: &m}, okEntry(audit.GotMetadata, m.ID)
-
-	case ipc.OpMaskText:
-		m := s.m
-		if req.Shape {
-			m = s.mShape
-		}
-		if m == nil {
-			return refuse(ipc.CodeLocked, "the vault is locked")
-		}
-		out, hits, ok := m.TryMask(req.Text)
-		if !ok {
-			return refuse(ipc.CodeLocked, "the vault is locked")
-		}
-		s.touch()
-		return &ipc.Response{OK: true, Text: out, Hits: hits}, okEntry(audit.GotMasked, uniqueIDs(hits)...)
 
 	case ipc.OpReveal:
 		if s.v.Locked() {
@@ -701,7 +765,7 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 		}
 		// The passphrase is asked for again: an unlocked vault is not enough to see an original.
 		if err := s.tryPass(func() error { return s.v.Check(s.sealer(req.Passphrase)) }); err != nil {
-			return fromVaultErr(err)
+			return s.vaultErr(err)
 		}
 		resp := &ipc.Response{OK: true}
 		var id string
@@ -711,7 +775,7 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 			return nil
 		})
 		if err != nil {
-			return fromVaultErr(err)
+			return s.vaultErr(err)
 		}
 		s.touch()
 		return resp, okEntry(audit.GotOriginal, id)
@@ -800,8 +864,8 @@ func (s *Server) note(req *ipc.Request) (*ipc.Response, audit.Entry) {
 	if result != audit.OK && result != audit.Refused && result != audit.Failed {
 		return refuse(ipc.CodeBadRequest, "unknown result in note")
 	}
-	return &ipc.Response{OK: true}, audit.Entry{Op: "hook:" + short(req.Note.Op), Result: result,
-		Reason: short(req.Note.Reason), Received: audit.GotNothing}
+	return &ipc.Response{OK: true}, audit.Entry{Op: "hook:" + clean(req.Note.Op), Result: result,
+		Reason: clean(req.Note.Reason), Received: audit.GotNothing}
 }
 
 func uniqueIDs(hits []match.Hit) []string {

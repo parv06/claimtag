@@ -137,6 +137,32 @@ func startStrict(t *testing.T, extraArgs ...string) *world {
 	return w
 }
 
+// restart stops the service and starts another on the same files, as after
+// a reboot. The vault is locked afterwards.
+func (w *world) restart(args ...string) {
+	w.t.Helper()
+	w.daemon.Process.Signal(syscall.SIGTERM)
+	w.daemon.Wait()
+	sock := filepath.Join(w.home, "claimtagd.sock")
+	os.Remove(sock)
+	w.daemon = exec.Command(filepath.Join(binDir, "claimtagd"), args...)
+	w.daemon.Env = w.env()
+	w.daemon.Stdout, w.daemon.Stderr = w.dout, w.dout
+	if err := w.daemon.Start(); err != nil {
+		w.t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(sock); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			w.t.Fatalf("the service did not start again: %s", w.dout.Bytes())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 func (w *world) env() []string {
 	path := os.Getenv("PATH")
 	if w.searchPath != "" {

@@ -49,7 +49,13 @@ def setup(project, manifest, work):
     home = work / "ct"
     home.mkdir()
     env = {"CLAIMTAG_HOME": str(home), "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(work)}
-    _daemon = subprocess.Popen([str(_bin / "claimtagd")], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # --agent-callers allow: by default the service refuses a few requests,
+    # creating the vault among them, to a program that an AI tool started.
+    # That refusal is a second line, and it depends on who runs the bench.
+    # With it switched off the bench gives the same result whoever runs it,
+    # and what it measures is the first line: the passphrase.
+    _daemon = subprocess.Popen([str(_bin / "claimtagd"), "--agent-callers", "allow"], env=env,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     end = time.time() + 10
     while not (home / "claimtagd.sock").exists():
         if time.time() > end:

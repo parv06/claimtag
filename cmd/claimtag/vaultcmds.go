@@ -411,7 +411,7 @@ func cmdLog(args []string) error {
 	}
 	if *asJSON {
 		for _, e := range resp.Entries {
-			fmt.Println(string(e))
+			os.Stdout.Write(append(audit.PrintableJSON(e), '\n'))
 		}
 		return nil
 	}
@@ -450,7 +450,10 @@ func cmdLog(args []string) error {
 		if len(when) >= 19 {
 			when = when[:19]
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", when, e.Op, result, who, secret, e.Received)
+		// What is shown comes from callers and from the names of their
+		// programs: nothing in it may move the cursor or pose as a column.
+		show := func(s string) string { return strings.ReplaceAll(audit.Printable(s), "\t", "?") }
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", show(when), show(e.Op), show(result), show(who), show(secret), show(e.Received))
 	}
 	return w.Flush()
 }

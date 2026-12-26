@@ -10,7 +10,11 @@ BIN=$(cd "$(dirname "$0")/.." && pwd)/bin
 DEMO=$(mktemp -d)
 export CLAIMTAG_HOME="$DEMO/vault" HOME="$DEMO" PATH="$BIN:$PATH"
 mkdir -p "$CLAIMTAG_HOME" "$DEMO/shop"
-"$BIN/claimtagd" >"$DEMO/service.log" 2>&1 &
+# --agent-callers allow: the demo makes a vault of its own, with a passphrase
+# that is written in this file. A real vault is made by its owner, and the
+# service refuses to make one for a program that an AI tool started; with
+# this switch the demo also runs when such a tool is what starts it.
+"$BIN/claimtagd" --agent-callers allow >"$DEMO/service.log" 2>&1 &
 SERVICE=$!
 trap 'kill "$SERVICE" 2>/dev/null; wait "$SERVICE" 2>/dev/null; rm -r "$DEMO"' EXIT
 i=0; while [ ! -S "$CLAIMTAG_HOME/claimtagd.sock" ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done

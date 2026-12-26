@@ -70,7 +70,9 @@ export async function start(opts: { vault: boolean }): Promise<World> {
 
   if (opts.vault) {
     mkdirSync(env.CLAIMTAG_HOME!);
-    daemon = spawn(join(bin, 'claimtagd'), ['--broker', 'off'], { env, stdio: 'ignore' });
+    // --agent-callers allow: creating a vault is refused to a program that an
+    // AI tool started, and an AI tool may be what runs these tests.
+    daemon = spawn(join(bin, 'claimtagd'), ['--broker', 'off', '--agent-callers', 'allow'], { env, stdio: 'ignore' });
     const until = Date.now() + 10_000;
     while (!existsSync(join(env.CLAIMTAG_HOME!, 'claimtagd.sock'))) {
       if (Date.now() > until) throw new Error('claimtagd did not start');

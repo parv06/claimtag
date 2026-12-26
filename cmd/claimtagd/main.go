@@ -41,7 +41,7 @@ func main() {
 	fs.Bool("foreground", true, "run in the foreground (the only mode)")
 	background := fs.Bool("background", false, "Windows: let go of the console window; used when the service starts at sign-in")
 	chip := fs.String("tpm-device", "", "where the machine's security chip is found (default "+orNone(tpm.DefaultDevice)+"); 'unix:PATH' is the socket of a software chip, for tests")
-	agentCallers := fs.String("agent-callers", "refuse", "'refuse' or 'allow' reveal, bind and remove from a program that an AI tool started; the passphrase is asked for either way")
+	agentCallers := fs.String("agent-callers", "refuse", "'refuse' or 'allow' what is for the owner alone (creating the vault, seeing an original, approving a destination, removing a secret, changing what opens the vault) when the request comes from a program that an AI tool started; the passphrase is asked for either way")
 	version := fs.Bool("version", false, "print the version and exit")
 	fs.Parse(os.Args[1:])
 	if *version {
