@@ -466,6 +466,11 @@ func FuzzMask(f *testing.F) {
 		if bytes.Contains(got, []byte(testSecrets[0].value)) {
 			t.Fatalf("a plain secret survived in the stream")
 		}
+		// Text shorter than the stream's limit is cut only at line breaks,
+		// and that cut changes nothing: the result is the one-shot result.
+		if len(with) < 2*m.window && !bytes.Equal(got, out) {
+			t.Fatalf("in pieces of %d bytes the stream gave %q, the one-shot call %q", int(chunk)+1, got, out)
+		}
 	})
 }
 
@@ -552,5 +557,31 @@ func BenchmarkMaskPlainLog(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		m.Mask(doc)
+	}
+}
+
+// Text that is mostly base64, as a file of certificates or a JSON document
+// with attachments is: the decoders have the most to do here.
+func BenchmarkMaskBase64Text(b *testing.B) {
+	raw := make([]byte, 3<<18)
+	state := uint64(20261226)
+	for i := range raw {
+		state = state*6364136223846793005 + 1442695040888963407
+		raw[i] = byte(state >> 56)
+	}
+	enc := base64.StdEncoding.EncodeToString(raw)
+	for name, doc := range map[string]string{
+		"wrapped at 64": wrap(enc, 64),
+		"one line":      `{"attachment":"` + enc + `"}`,
+	} {
+		b.Run(name, func(b *testing.B) {
+			m := benchMatcher(b, 10)
+			defer m.Close()
+			b.SetBytes(int64(len(doc)))
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				m.Mask([]byte(doc))
+			}
+		})
 	}
 }
