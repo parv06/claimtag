@@ -22,8 +22,12 @@ echo "== install under systemd"
 SUDO_USER=dev dpkg -i /pkg/claimtag.deb > /t/install.log 2>&1 && ok "dpkg -i" || { bad "dpkg -i"; cat /t/install.log; }
 
 echo "== the vault, as systemd starts it"
-i=0; while ! systemctl is-active --quiet claimtagd && [ $i -lt 50 ]; do sleep 0.2; i=$((i+1)); done
+# The package's script has started the service and waited for it. The vault
+# tells systemd when its socket is there, so from here on it answers: no
+# waiting, and nothing below is asked of a service that is half started.
+check "it answers as soon as the installation returns" as dev claimtag status
 check "claimtagd.service is active" systemctl is-active --quiet claimtagd
+check "systemd waits for the vault to say that it is ready" sh -c '[ "$(systemctl show -p Type --value claimtagd)" = notify ]'
 check "it is enabled for the next start" systemctl is-enabled --quiet claimtagd
 vp=$(mainpid claimtagd)
 check "it runs as the user claimtag" sh -c "[ \"\$(stat -c %U /proc/$vp)\" = claimtag ]"
@@ -49,7 +53,7 @@ case "$out" in *"$FAKE"*) bad "filter output is free of the original";; *) ok "f
 check "the vault keeps its memory locked" sh -c "awk '/^VmLck:/ {exit !(\$2 > 0)}' /proc/$vp/status"
 deny  "the original is not in the journal" sh -c "journalctl -u claimtagd --no-pager | grep -qF '$FAKE'"
 systemctl restart claimtagd
-i=0; while ! as dev 'claimtag status' >/dev/null 2>&1 && [ $i -lt 50 ]; do sleep 0.2; i=$((i+1)); done
+check "after a restart it answers as soon as systemctl returns" as dev claimtag status
 check "after a restart the owner unlocks and finds the secret" as dev 'claimtag unlock --passphrase-fd 3 3</t/pass && claimtag list | grep -q UNIT_TEST_KEY'
 
 echo "== the vault and the security chip"

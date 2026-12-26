@@ -6,7 +6,11 @@ After=network.target
 ConditionPathExists=/etc/claimtag/owner
 
 [Service]
-Type=simple
+# The vault tells systemd when its socket is there. Until then the service
+# does not count as started: "systemctl start" waits, and so does whatever
+# is ordered after it.
+Type=notify
+NotifyAccess=main
 User=claimtag
 Group=claimtag
 ExecStart=/usr/bin/claimtagd \

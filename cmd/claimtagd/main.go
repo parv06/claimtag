@@ -157,6 +157,7 @@ func run(p paths.Paths, idle time.Duration, brokerAddr, pgAddr string, owner *in
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "claimtagd %s listening on %s\n", daemon.Version, p.Socket)
+	ready()
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
