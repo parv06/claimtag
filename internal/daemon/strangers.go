@@ -3,6 +3,7 @@ package daemon
 import (
 	"fmt"
 	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -83,4 +84,26 @@ func clean(s string) string {
 		s = s[:200]
 	}
 	return audit.Printable(s)
+}
+
+// sealOp is the name in the log of a request that sealed the vault anew:
+// binding, releasing and a new passphrase must not look alike there.
+func sealOp(was, now string, newPass bool) string {
+	var parts []string
+	if newPass {
+		parts = append(parts, "passphrase-change")
+	}
+	switch {
+	case was == now:
+	case now == ipc.SealChip:
+		parts = append(parts, "tpm-bind")
+	default:
+		parts = append(parts, "tpm-unbind")
+	}
+	if len(parts) == 0 {
+		// The same passphrase and the same kind: a bound vault that was
+		// bound again, which gives it a new seal and a new recovery key.
+		parts = append(parts, "seal-again")
+	}
+	return strings.Join(parts, "+")
 }

@@ -6,6 +6,7 @@ import (
 	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base32"
 	"encoding/binary"
 	"encoding/json"
@@ -80,7 +81,8 @@ type Chip struct {
 	open     func() (*tpm.Chip, error)
 	recovery []byte // set: open with the recovery key, and never ask a chip
 	issue    bool
-	issued   []byte
+	issued   []byte // the recovery key that Seal made
+	given    []byte // the recovery key that the caller made
 }
 
 // NewChip returns a sealer that uses the chip that open connects to. It
@@ -99,6 +101,55 @@ func NewChipRecovery(pass, recovery []byte) *Chip {
 func (c *Chip) WithRecoveryKey() *Chip {
 	c.issue = true
 	return c
+}
+
+// NewRecoveryKey makes a recovery key.
+func NewRecoveryKey() ([]byte, error) {
+	key := make([]byte, RecoveryLen)
+	if _, err := rand.Read(key); err != nil {
+		return nil, err
+	}
+	return key, nil
+}
+
+// WithRecovery makes Seal add a second way to open the vault, with a
+// recovery key that the caller made. The owner can then be shown the key
+// before the vault is changed: a key that is made here and handed out
+// afterwards is lost when the answer does not arrive. The caller keeps the
+// key and wipes it.
+func (c *Chip) WithRecovery(key []byte) *Chip {
+	c.given = key
+	return c
+}
+
+// Verify opens what Seal has just made, through the chip and, where there
+// is one, with the recovery key, and compares each result with the key that
+// was sealed. A vault must never be handed to a seal that does not open.
+func (c *Chip) Verify(wrapped, context, dataKey []byte) error {
+	buf := make([]byte, 0, 64)
+	defer func() { clear(buf[:cap(buf)]) }()
+	got, err := c.Unseal(wrapped, context, buf)
+	if err != nil {
+		return fmt.Errorf("the new seal does not open with the chip: %w", err)
+	}
+	if subtle.ConstantTimeCompare(got, dataKey) != 1 {
+		return errors.New("the new seal opens to another key")
+	}
+	key := c.given
+	if key == nil {
+		key = c.issued
+	}
+	if key == nil {
+		return nil
+	}
+	got, err = NewChipRecovery(c.pass, key).Unseal(wrapped, context, buf[:0])
+	if err != nil {
+		return fmt.Errorf("the new seal does not open with the recovery key: %w", err)
+	}
+	if subtle.ConstantTimeCompare(got, dataKey) != 1 {
+		return errors.New("the recovery key opens the new seal to another key")
+	}
+	return nil
 }
 
 // RecoveryKey returns the key that the last Seal created, or nil. It is
@@ -165,6 +216,9 @@ func (c *Chip) Seal(dataKey, context []byte) ([]byte, error) {
 	if c.recovery != nil {
 		return nil, errors.New("a vault cannot be sealed with a recovery key")
 	}
+	if c.given != nil && len(c.given) != RecoveryLen {
+		return nil, fmt.Errorf("a recovery key has %d bytes", RecoveryLen)
+	}
 	c.issued = nil
 	b := chipBlob{Time: DefaultTime, MemoryKiB: DefaultMemoryKiB, Threads: DefaultThreads,
 		Salt: make([]byte, saltLen), Parent: tpm.ParentV1}
@@ -207,19 +261,35 @@ func (c *Chip) Seal(dataKey, context []byte) ([]byte, error) {
 	if b.Chip, err = wrap(machine, infoChipWrap, "chip"); err != nil {
 		return nil, err
 	}
-	if c.issue {
-		recovery := make([]byte, RecoveryLen)
-		if _, err := rand.Read(recovery); err != nil {
-			return nil, err
+	if c.issue || c.given != nil {
+		recovery := c.given
+		if recovery == nil {
+			recovery = make([]byte, RecoveryLen)
+			if _, err := rand.Read(recovery); err != nil {
+				return nil, err
+			}
 		}
 		s, err := wrap(recovery, infoRecoveryWrap, "recovery")
 		if err != nil {
-			clear(recovery)
+			if c.given == nil {
+				clear(recovery)
+			}
 			return nil, err
 		}
-		b.Recovery, c.issued = &s, recovery
+		b.Recovery = &s
+		if c.given == nil {
+			c.issued = recovery
+		}
 	}
-	return json.Marshal(&b)
+	out, err := json.Marshal(&b)
+	if err != nil {
+		return nil, err
+	}
+	// What Unseal would refuse to read must not be written.
+	if _, err := parseChip(out); err != nil {
+		return nil, fmt.Errorf("the chip gave back a sealed object that cannot be stored: %w", err)
+	}
+	return out, nil
 }
 
 func parseChip(wrapped []byte) (*chipBlob, error) {
@@ -333,21 +403,25 @@ var ErrRecoveryTyped = errors.New("that is not a recovery key: a recovery key ha
 
 // ParseRecovery reads a recovery key as a person types it: in any case,
 // with or without the dashes and spaces.
-func ParseRecovery(text string) ([]byte, error) {
+func ParseRecovery(text []byte) ([]byte, error) {
 	clean := make([]byte, 0, 36)
-	defer func() { clear(clean) }()
-	for _, r := range strings.ToUpper(text) {
-		if len(clean) == cap(clean) && r != '-' && r != ' ' && r != '\t' && r != '\r' && r != '\n' {
+	defer func() { clear(clean[:cap(clean)]) }()
+	for _, c := range text {
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		gap := c == '-' || c == ' ' || c == '\t' || c == '\r' || c == '\n'
+		if len(clean) == cap(clean) && !gap {
 			return nil, ErrRecoveryTyped // too long
 		}
 		switch {
-		case r == '-' || r == ' ' || r == '\t' || r == '\r' || r == '\n':
-		case r == 'O':
+		case gap:
+		case c == 'O':
 			clean = append(clean, '0')
-		case r == 'I' || r == 'L':
+		case c == 'I' || c == 'L':
 			clean = append(clean, '1')
-		case r < 128 && strings.ContainsRune(recoveryAlphabet, r):
-			clean = append(clean, byte(r))
+		case strings.IndexByte(recoveryAlphabet, c) >= 0:
+			clean = append(clean, c)
 		default:
 			return nil, ErrRecoveryTyped
 		}
@@ -355,8 +429,9 @@ func ParseRecovery(text string) ([]byte, error) {
 	if len(clean) != 36 {
 		return nil, ErrRecoveryTyped
 	}
-	key, err := recoveryText.DecodeString(string(clean[:32]))
-	if err != nil || len(key) != RecoveryLen || recoveryCheck(key) != string(clean[32:]) {
+	key := make([]byte, RecoveryLen)
+	n, err := recoveryText.Decode(key, clean[:32])
+	if err != nil || n != RecoveryLen || recoveryCheck(key) != string(clean[32:]) {
 		clear(key)
 		return nil, ErrRecoveryTyped
 	}

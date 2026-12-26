@@ -82,17 +82,16 @@ func cmdInit(args []string) error {
 	}
 	defer secmem.Wipe(pass)
 	req.Passphrase = pass
-	resp, err := call(req)
-	if err != nil {
+	if err := sealCall(req, *chip && !*noKey); err != nil {
 		return err
 	}
+	fmt.Println()
 	fmt.Println("The vault is created and unlocked. There is no way to recover a lost passphrase.")
 	if *chip {
 		fmt.Println("It is bound to this machine's security chip: a copy of the vault file opens nowhere else.")
 		if *noKey {
 			fmt.Println("No recovery key was made: when the chip is gone, reset or replaced, the vault is lost.")
 		}
-		showRecovery(resp.Recovery)
 	}
 	return nil
 }

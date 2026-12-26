@@ -449,9 +449,13 @@ func (s *Server) handle(conn *net.UnixConn) {
 	secmem.Wipe(req.Passphrase)
 	secmem.Wipe(req.NewPassphrase)
 	secmem.Wipe(req.Recovery)
+	secmem.Wipe(req.NewRecovery)
 	secmem.Wipe(req.Text) // it may hold originals: it came to have them masked
 	if entry.Op == "" {
 		entry.Op = opName(req.Op)
+		if req.Check && (req.Op == ipc.OpInit || req.Op == ipc.OpSeal || req.Op == ipc.OpRecover) {
+			entry.Op += "-check" // a question that was refused is still only a question
+		}
 	}
 	entry.Caller = &peer
 	entry.Claimed = limitClaim(req.Claimed)
@@ -568,9 +572,13 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 		if len(req.Passphrase) < MinPassphraseLen {
 			return refuse(ipc.CodeBadRequest, fmt.Sprintf("the passphrase must have at least %d characters", MinPassphraseLen))
 		}
-		sealer, issued, err := s.newSealer(req.Seal, req.Passphrase, !req.NoRecovery)
+		sealer, issued, err := s.newSealer(req.Seal, req.Passphrase, !req.NoRecovery, req.NewRecovery)
 		if err != nil {
 			return refuse(ipc.CodeBadRequest, err.Error())
+		}
+		defer issued.wipe()
+		if req.Check {
+			return s.checked(ipc.OpInit, req.Seal)
 		}
 		v, err := vault.Create(s.cfg.Paths.Vault, sealer)
 		if err != nil {
@@ -581,7 +589,10 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 			return refuse(ipc.CodeError, err.Error())
 		}
 		s.touch()
-		return &ipc.Response{OK: true, Recovery: issued()}, okEntry(audit.GotNothing)
+		if sealName(v.SealKind()) == ipc.SealChip {
+			return issued.answer("init+tpm-bind")
+		}
+		return issued.answer(ipc.OpInit)
 
 	case ipc.OpChip:
 		return &ipc.Response{OK: true, Chip: s.chip()}, okEntry(audit.GotMetadata)
@@ -624,18 +635,25 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 		if kind == "" {
 			kind = sealName(s.v.SealKind())
 		}
-		sealer, issued, err := s.newSealer(kind, pass, !req.NoRecovery)
+		sealer, issued, err := s.newSealer(kind, pass, !req.NoRecovery, req.NewRecovery)
 		if err != nil {
 			return refuse(ipc.CodeBadRequest, err.Error())
 		}
+		defer issued.wipe()
 		if err := s.tryPass(func() error { return s.v.Check(s.sealer(req.Passphrase)) }); err != nil {
 			return s.vaultErr(err)
 		}
+		if req.Check {
+			return s.checked(ipc.OpSeal, kind)
+		}
+		was := sealName(s.v.SealKind())
 		if err := s.v.Rekey(sealer); err != nil {
 			return refuse(ipc.CodeError, "nothing was changed: "+err.Error())
 		}
 		s.touch()
-		return &ipc.Response{OK: true, Recovery: issued()}, okEntry(audit.GotNothing)
+		// The log says what the vault opened with before and what it opens
+		// with now: binding and releasing must not look alike there.
+		return issued.answer(sealOp(was, kind, len(req.NewPassphrase) > 0))
 
 	case ipc.OpRecover:
 		// The chip that the vault is bound to is gone. The recovery key
@@ -645,16 +663,23 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 		if s.v.SealKind() != keyseal.KindChip {
 			return refuse(ipc.CodeBadRequest, "this vault is not bound to a security chip: it opens with the passphrase alone")
 		}
-		key, err := keyseal.ParseRecovery(string(req.Recovery))
+		key, err := keyseal.ParseRecovery(req.Recovery)
 		if err != nil {
 			return refuse(ipc.CodeBadRequest, err.Error())
 		}
 		defer secmem.Wipe(key)
-		sealer, issued, err := s.newSealer(req.Seal, req.Passphrase, !req.NoRecovery)
+		sealer, issued, err := s.newSealer(req.Seal, req.Passphrase, !req.NoRecovery, req.NewRecovery)
 		if err != nil {
 			return refuse(ipc.CodeBadRequest, err.Error())
 		}
+		defer issued.wipe()
 		with := keyseal.NewChipRecovery(req.Passphrase, key)
+		if req.Check {
+			if err := s.tryPass(func() error { return s.v.Probe(with) }); err != nil {
+				return s.vaultErr(err)
+			}
+			return s.checked(ipc.OpRecover, req.Seal)
+		}
 		wasLocked := s.v.Locked()
 		if err := s.tryPass(func() error {
 			if wasLocked {
@@ -675,7 +700,10 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 			return s.vaultErr(err)
 		}
 		s.touch()
-		return &ipc.Response{OK: true, Recovery: issued()}, okEntry(audit.GotNothing)
+		if sealName(s.v.SealKind()) == ipc.SealChip {
+			return issued.answer("recover+tpm-bind")
+		}
+		return issued.answer("recover+tpm-unbind")
 
 	case ipc.OpLock:
 		s.lockNow()
@@ -798,26 +826,81 @@ func sealName(kind string) string {
 	return ipc.SealPassphrase
 }
 
-// newSealer returns what a vault is to be sealed with from now on, and a
-// function that gives the recovery key it made, as text, once the sealer was
-// used.
-func (s *Server) newSealer(seal string, passphrase []byte, recovery bool) (keyseal.Sealer, func() []byte, error) {
+// checked answers a request that only asked whether it would be accepted.
+// What could be looked at without changing anything was: the last thing is
+// the chip, when the vault is to be bound to it.
+func (s *Server) checked(op, seal string) (*ipc.Response, audit.Entry) {
+	if seal == ipc.SealChip {
+		if c := s.chip(); !c.Usable {
+			return refuse(ipc.CodeError, "this machine's security chip cannot be used: "+c.Problem)
+		}
+	}
+	entry := okEntry(audit.GotNothing)
+	entry.Op = op + "-check"
+	return &ipc.Response{OK: true}, entry
+}
+
+// newKey is the recovery key that belongs to a new seal.
+type newKey struct {
+	chip  *keyseal.Chip // nil: the new seal has no recovery key
+	given []byte        // the key the caller made, parsed; nil when the service makes it
+}
+
+// answer is the response to a request that sealed the vault anew, and its
+// line in the log, which says whether a recovery key now exists. A key that
+// the caller made is not sent back: the caller has it.
+func (k *newKey) answer(op string) (*ipc.Response, audit.Entry) {
+	resp, entry := &ipc.Response{OK: true}, okEntry(audit.GotNothing)
+	entry.Op = op
+	switch {
+	case k.chip == nil:
+	case k.given != nil:
+		entry.Op += "+recovery-key"
+	case k.chip.RecoveryKey() != nil:
+		entry.Op += "+recovery-key"
+		entry.Received = audit.GotRecovery
+		resp.Recovery = []byte(keyseal.FormatRecovery(k.chip.RecoveryKey()))
+	}
+	return resp, entry
+}
+
+func (k *newKey) wipe() {
+	secmem.Wipe(k.given)
+	if k.chip != nil {
+		secmem.Wipe(k.chip.RecoveryKey())
+	}
+}
+
+// newSealer returns what a vault is to be sealed with from now on. given is
+// a recovery key that the caller made and has shown to the owner already;
+// without one, and with recovery set, the sealer makes a key itself.
+func (s *Server) newSealer(seal string, passphrase []byte, recovery bool, given []byte) (keyseal.Sealer, *newKey, error) {
 	switch seal {
 	case "", ipc.SealPassphrase:
-		return keyseal.NewPassphrase(passphrase), func() []byte { return nil }, nil
-	case ipc.SealChip:
-		c := keyseal.NewChip(passphrase, s.openChip)
-		if recovery {
-			c.WithRecoveryKey()
+		if len(given) > 0 {
+			// The owner was shown a key that would open nothing.
+			return nil, nil, errors.New("a recovery key belongs to a vault that is bound to the security chip, and this one will not be")
 		}
-		return c, func() []byte {
-			key := c.RecoveryKey()
-			if key == nil {
-				return nil
+		return keyseal.NewPassphrase(passphrase), &newKey{}, nil
+	case ipc.SealChip:
+		if len(given) > 0 && !recovery {
+			return nil, nil, errors.New("the request asks for no recovery key and brings one")
+		}
+		c := keyseal.NewChip(passphrase, s.openChip)
+		k := &newKey{}
+		switch {
+		case len(given) > 0:
+			key, err := keyseal.ParseRecovery(given)
+			if err != nil {
+				return nil, nil, err
 			}
-			defer secmem.Wipe(key)
-			return []byte(keyseal.FormatRecovery(key))
-		}, nil
+			c.WithRecovery(key)
+			k.chip, k.given = c, key
+		case recovery:
+			c.WithRecoveryKey()
+			k.chip = c
+		}
+		return c, k, nil
 	}
 	return nil, nil, fmt.Errorf("a vault can be sealed with %q or %q", ipc.SealPassphrase, ipc.SealChip)
 }

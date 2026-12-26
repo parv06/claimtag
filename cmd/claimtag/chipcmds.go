@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 
 	"claimtag/internal/daemon"
 	"claimtag/internal/ipc"
+	"claimtag/internal/keyseal"
 	"claimtag/internal/secmem"
 )
 
@@ -34,20 +36,70 @@ func canShow(allowPipe bool) error {
 	return errors.New("this makes a recovery key and shows it once, and standard output is not a terminal. Run it in a terminal, or use --allow-pipe if you mean it")
 }
 
-// showRecovery prints a new recovery key and wipes it.
-func showRecovery(key []byte) {
-	if len(key) == 0 {
-		return
+// newRecovery makes a recovery key, shows it, and returns it as it was
+// shown. It runs before the vault is changed: were the key made by the
+// service and sent back afterwards, a terminal that went away in between
+// would leave the vault sealed with a key that nobody has seen.
+//
+// At a terminal the owner is asked to say that the key is written down. In
+// a script (--allow-pipe) nobody is asked.
+func newRecovery() ([]byte, error) {
+	key, err := keyseal.NewRecoveryKey()
+	if err != nil {
+		return nil, err
 	}
 	defer secmem.Wipe(key)
+	text := []byte(keyseal.FormatRecovery(key))
 	fmt.Println()
 	fmt.Println("Recovery key. Write it down now: it is shown this once and stored nowhere.")
 	fmt.Println()
-	os.Stdout.Write(append(append([]byte("    "), key...), '\n'))
+	os.Stdout.Write(append(append([]byte("    "), text...), '\n'))
 	fmt.Println()
 	fmt.Println("Together with the passphrase it opens the vault when this machine's security chip")
 	fmt.Println("is gone, reset or replaced ('claimtag recover'). Keep it away from this machine.")
 	fmt.Println("Without the chip and without this key, the vault cannot be opened by anyone.")
+	if stdinIsTerminal() && stdoutIsTerminal() {
+		fmt.Print("\nNothing is changed yet. Type yes when the key is written down: ")
+		answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		if a := strings.ToLower(strings.TrimSpace(answer)); a != "yes" && a != "y" {
+			secmem.Wipe(text)
+			return nil, errors.New("nothing was changed. The key shown above was not put to use")
+		}
+	}
+	return text, nil
+}
+
+// sealCall sends a request that seals the vault anew. With a recovery key
+// to make, it first asks the service whether the request would be accepted,
+// which changes nothing: the passphrase, an old recovery key and the chip
+// are looked at. Only then is the new key made and shown, so that a command
+// that fails for any of those reasons shows no key. When the request fails
+// after that all the same, the owner is told what that means for the key on
+// the screen.
+func sealCall(req *ipc.Request, withKey bool) error {
+	if !withKey {
+		_, err := call(req)
+		return err
+	}
+	probe := *req
+	probe.Check = true
+	if _, err := call(&probe); err != nil {
+		return err
+	}
+	key, err := newRecovery()
+	if err != nil {
+		return err
+	}
+	defer secmem.Wipe(key)
+	req.NewRecovery = key
+	_, err = call(req)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, ipc.ErrNoAnswer):
+		return fmt.Errorf("%w.\nIt is not known whether the vault was changed. Run 'claimtag tpm status': if the vault is bound and a recovery key was made, the key shown above is that key, so keep it", err)
+	}
+	return fmt.Errorf("%w.\nNothing was changed. The recovery key shown above was not put to use", err)
 }
 
 func cmdTPM(args []string) error {
@@ -158,16 +210,17 @@ func tpmBind(args []string) error {
 		return err
 	}
 	defer secmem.Wipe(pass)
-	resp, err := call(&ipc.Request{Op: ipc.OpSeal, Seal: ipc.SealChip, Passphrase: pass, NoRecovery: *noKey})
-	if err != nil {
+	if err := sealCall(&ipc.Request{Op: ipc.OpSeal, Seal: ipc.SealChip, Passphrase: pass, NoRecovery: *noKey}, !*noKey); err != nil {
 		return err
 	}
+	fmt.Println()
 	fmt.Println("The vault is bound to this machine's security chip. It opens with the passphrase, on this machine.")
-	fmt.Println("A copy of the vault file opens nowhere else, whatever passphrase is tried.")
+	fmt.Println("A copy of the vault file made from now on opens nowhere else, whatever passphrase is tried.")
+	fmt.Println("A copy made before now still opens with the passphrase alone, on any machine: delete old")
+	fmt.Println("copies and backups, or give the vault a new passphrase with 'claimtag passphrase'.")
 	if *noKey {
 		fmt.Println("No recovery key was made: when the chip is gone, reset or replaced, the vault is lost.")
 	}
-	showRecovery(resp.Recovery)
 	return nil
 }
 
@@ -233,10 +286,18 @@ func cmdPassphrase(args []string) error {
 	if !st.Status.Initialized {
 		return errors.New("there is no vault yet. Run: claimtag init")
 	}
-	bound := st.Status.Seal == ipc.SealChip
-	if bound {
-		// A bound vault gets a new recovery key with a new passphrase: the
-		// old key belongs to the old passphrase.
+	// A bound vault that has a recovery key gets a new one with a new
+	// passphrase: the old key belongs to the old passphrase. A vault that
+	// was bound without a key stays without one.
+	withKey := false
+	if st.Status.Seal == ipc.SealChip {
+		chip, err := call(&ipc.Request{Op: ipc.OpChip})
+		if err != nil {
+			return err
+		}
+		withKey = chip.Chip.HasRecovery
+	}
+	if withKey {
 		if err := canShow(*allowPipe); err != nil {
 			return err
 		}
@@ -251,16 +312,15 @@ func cmdPassphrase(args []string) error {
 		return err
 	}
 	defer secmem.Wipe(next)
-	resp, err := call(&ipc.Request{Op: ipc.OpSeal, Passphrase: pass, NewPassphrase: next})
-	if err != nil {
+	if err := sealCall(&ipc.Request{Op: ipc.OpSeal, Passphrase: pass, NewPassphrase: next, NoRecovery: !withKey}, withKey); err != nil {
 		return err
 	}
+	fmt.Println()
 	fmt.Println("The passphrase is changed, and every secret was encrypted again under a new key.")
 	fmt.Println("A copy of the vault file from before still opens with the old passphrase: delete old copies.")
-	if bound {
+	if withKey {
 		fmt.Println("The old recovery key is of no use any more.")
 	}
-	showRecovery(resp.Recovery)
 	return nil
 }
 
@@ -311,11 +371,11 @@ func cmdRecover(args []string) error {
 		return err
 	}
 	defer secmem.Wipe(key)
-	resp, err := call(&ipc.Request{Op: ipc.OpRecover, Passphrase: pass, Recovery: key, Seal: seal, NoRecovery: *noKey})
-	if err != nil {
+	if err := sealCall(&ipc.Request{Op: ipc.OpRecover, Passphrase: pass, Recovery: key, Seal: seal, NoRecovery: *noKey}, seal == ipc.SealChip && !*noKey); err != nil {
 		return err
 	}
-	fmt.Println("The vault is unlocked. The recovery key that was just used is of no use any more.")
+	fmt.Println()
+	fmt.Println("The vault is unlocked. The recovery key that was typed in is of no use any more.")
 	if seal == ipc.SealChip {
 		fmt.Println("The vault is now bound to this machine's security chip.")
 		if *noKey {
@@ -324,6 +384,5 @@ func cmdRecover(args []string) error {
 	} else {
 		fmt.Println("From now on it opens with the passphrase alone, on any machine.")
 	}
-	showRecovery(resp.Recovery)
 	return nil
 }

@@ -183,6 +183,9 @@ func Create(path string, sealer keyseal.Sealer) (*Vault, error) {
 	}
 	v := &Vault{path: path, f: fileData{Format: Format, VaultID: hex.EncodeToString(id), SealKind: sealer.Kind(), Records: []record{}}}
 	v.f.Seal, err = sealer.Seal(dk.Bytes(), sealContext(v.f.VaultID))
+	if err == nil {
+		err = verifySeal(sealer, v.f.Seal, sealContext(v.f.VaultID), dk.Bytes())
+	}
 	if err != nil {
 		dk.Free()
 		return nil, err
@@ -275,6 +278,18 @@ func (v *Vault) HasRecovery() bool {
 //
 // The vault must be unlocked. If anything fails, the file and the vault in
 // memory stay as they were.
+// verifySeal lets a sealer that depends on hardware open what it has just
+// sealed, before a vault file is written with it. A seal in software is the
+// same computation both ways and needs no such check.
+func verifySeal(sealer keyseal.Sealer, wrapped, context, dataKey []byte) error {
+	if v, ok := sealer.(interface {
+		Verify(wrapped, context, dataKey []byte) error
+	}); ok {
+		return v.Verify(wrapped, context, dataKey)
+	}
+	return nil
+}
+
 func (v *Vault) Rekey(sealer keyseal.Sealer) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -292,6 +307,9 @@ func (v *Vault) Rekey(sealer keyseal.Sealer) error {
 	next := &Vault{path: v.path, f: fileData{Format: Format, VaultID: v.f.VaultID, SealKind: sealer.Kind(),
 		Records: make([]record, len(v.f.Records))}}
 	next.f.Seal, err = sealer.Seal(dk.Bytes(), sealContext(v.f.VaultID))
+	if err == nil {
+		err = verifySeal(sealer, next.f.Seal, sealContext(v.f.VaultID), dk.Bytes())
+	}
 	if err != nil {
 		dk.Free()
 		return err
@@ -365,6 +383,32 @@ func (v *Vault) Unlock(sealer keyseal.Sealer) error {
 
 // Check reports whether sealer opens this vault. It is used to ask for the
 // passphrase again before an original is revealed.
+// Probe reports whether the sealer opens the vault, and changes nothing:
+// a locked vault stays locked.
+func (v *Vault) Probe(sealer keyseal.Sealer) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if sealer.Kind() != v.f.SealKind {
+		return fmt.Errorf("this vault is sealed with %q", v.f.SealKind)
+	}
+	if v.aead != nil {
+		return v.check(sealer)
+	}
+	tmp, err := secmem.New(64)
+	if err != nil {
+		return err
+	}
+	defer tmp.Free()
+	key, err := sealer.Unseal(v.f.Seal, sealContext(v.f.VaultID), tmp.Bytes()[:0])
+	if err != nil {
+		return err
+	}
+	if len(key) != 32 {
+		return ErrTampered
+	}
+	return nil
+}
+
 func (v *Vault) Check(sealer keyseal.Sealer) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -374,6 +418,7 @@ func (v *Vault) Check(sealer keyseal.Sealer) error {
 	return v.check(sealer)
 }
 
+// check is Check for an unlocked vault. The caller holds mu.
 func (v *Vault) check(sealer keyseal.Sealer) error {
 	tmp, err := secmem.New(64)
 	if err != nil {

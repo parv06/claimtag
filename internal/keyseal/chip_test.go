@@ -209,7 +209,7 @@ func TestRecoveryKeyAsText(t *testing.T) {
 	}
 	for _, typed := range []string{text, strings.ToLower(text), strings.ReplaceAll(text, "-", ""), strings.ReplaceAll(text, "-", " "), "  " + text + "\n",
 		strings.NewReplacer("0", "O", "1", "l").Replace(text), strings.NewReplacer("0", "o", "1", "I").Replace(text)} {
-		got, err := ParseRecovery(typed)
+		got, err := ParseRecovery([]byte(typed))
 		if err != nil || !bytes.Equal(got, key) {
 			t.Errorf("%q: %x, %v", typed, got, err)
 		}
@@ -222,7 +222,7 @@ func TestRecoveryKeyAsText(t *testing.T) {
 			if byte(c) == plain[i] {
 				continue
 			}
-			if _, err := ParseRecovery(plain[:i] + string(c) + plain[i+1:]); err == nil {
+			if _, err := ParseRecovery([]byte(plain[:i] + string(c) + plain[i+1:])); err == nil {
 				missed++
 			}
 		}
@@ -238,12 +238,12 @@ func TestRecoveryKeyAsText(t *testing.T) {
 			continue
 		}
 		swapped := plain[:i] + string(plain[i+1]) + string(plain[i]) + plain[i+2:]
-		if _, err := ParseRecovery(swapped); err == nil {
+		if _, err := ParseRecovery([]byte(swapped)); err == nil {
 			t.Errorf("two swapped characters at %d were not caught", i)
 		}
 	}
 	for _, bad := range []string{"", "0000", plain[:35], plain + "0", strings.Replace(plain, plain[:1], "U", 1), strings.Replace(plain, plain[:1], "!", 1), strings.Replace(plain, plain[:1], "é", 1)} {
-		if _, err := ParseRecovery(bad); !errors.Is(err, ErrRecoveryTyped) {
+		if _, err := ParseRecovery([]byte(bad)); !errors.Is(err, ErrRecoveryTyped) {
 			t.Errorf("%q: %v", bad, err)
 		}
 	}
@@ -254,12 +254,119 @@ func TestRecoveryKeyAsText(t *testing.T) {
 		k[i%RecoveryLen] = byte(i)
 		k[(i*7)%RecoveryLen] ^= byte(i >> 3)
 		s := FormatRecovery(k)
-		if got, err := ParseRecovery(s); err != nil || !bytes.Equal(got, k) {
+		if got, err := ParseRecovery([]byte(s)); err != nil || !bytes.Equal(got, k) {
 			t.Fatalf("%x: %v", k, err)
 		}
 		seen[s] = true
 	}
 	if len(seen) < 400 {
 		t.Errorf("only %d different texts for 500 keys", len(seen))
+	}
+}
+
+// A recovery key that the caller made is the one the record opens with, it
+// is not handed back, and the sealer does not keep or wipe what is not its
+// own.
+func TestSealWithARecoveryKeyThatTheCallerMade(t *testing.T) {
+	fake := tpmtest.New()
+	ctx := []byte("vault-1")
+	key, err := NewRecoveryKey()
+	if err != nil || len(key) != RecoveryLen {
+		t.Fatalf("a new key: %d bytes, %v", len(key), err)
+	}
+	other, _ := NewRecoveryKey()
+	if bytes.Equal(key, other) || bytes.Equal(key, make([]byte, RecoveryLen)) {
+		t.Fatal("two new keys are equal, or a key is all zeros")
+	}
+	kept := append([]byte(nil), key...)
+	c := NewChip([]byte(chipPass), onFake(fake)).WithRecovery(key)
+	w, err := c.Seal(testKey, ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.RecoveryKey() != nil {
+		t.Error("a key that the caller made was handed back as a new one")
+	}
+	if !bytes.Equal(key, kept) {
+		t.Error("the caller's key was changed")
+	}
+	if !HasRecovery(w) || bytes.Contains(w, key) {
+		t.Fatal("the record has no recovery slot, or holds the key in clear")
+	}
+	dst := make([]byte, 0, 64)
+	if got, err := NewChipRecovery([]byte(chipPass), key).Unseal(w, ctx, dst); err != nil || !bytes.Equal(got, testKey) {
+		t.Fatalf("with the caller's key: %v", err)
+	}
+	if _, err := NewChipRecovery([]byte(chipPass), other).Unseal(w, ctx, dst); !errors.Is(err, ErrWrongRecovery) {
+		t.Fatalf("with another key: %v", err)
+	}
+	if err := c.Verify(w, ctx, testKey); err != nil {
+		t.Fatalf("Verify of a good record: %v", err)
+	}
+	// A key of another length is refused.
+	for _, n := range []int{1, RecoveryLen - 1, RecoveryLen + 1, 64} {
+		if _, err := NewChip([]byte(chipPass), onFake(fake)).WithRecovery(make([]byte, n)).Seal(testKey, ctx); err == nil {
+			t.Errorf("a recovery key of %d bytes was accepted", n)
+		}
+	}
+	if w, err := NewChip([]byte(chipPass), onFake(fake)).WithRecovery(nil).Seal(testKey, ctx); err != nil || HasRecovery(w) {
+		t.Errorf("without a key: recovery slot %v, %v", HasRecovery(w), err)
+	}
+	if fake.Loaded() != 0 {
+		t.Error("objects were left loaded in the chip")
+	}
+}
+
+// Verify opens what Seal made, by both ways, and says so when either does
+// not give back the key that was sealed.
+func TestVerify(t *testing.T) {
+	fake, otherChip := tpmtest.New(), tpmtest.New()
+	ctx := []byte("vault-1")
+	for _, withKey := range []bool{false, true} {
+		c := NewChip([]byte(chipPass), onFake(fake))
+		if withKey {
+			c.WithRecoveryKey()
+		}
+		w, err := c.Seal(testKey, ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Verify(w, ctx, testKey); err != nil {
+			t.Fatalf("recovery key %v: a good record: %v", withKey, err)
+		}
+		wrongKey := append([]byte(nil), testKey...)
+		wrongKey[0] ^= 1
+		if err := c.Verify(w, ctx, wrongKey); err == nil || !strings.Contains(err.Error(), "another key") {
+			t.Errorf("recovery key %v: a record that opens to another key: %v", withKey, err)
+		}
+		if err := c.Verify(w, []byte("vault-2"), testKey); err == nil {
+			t.Errorf("recovery key %v: a record for another vault passed", withKey)
+		}
+		// The chip is another one when the record is opened.
+		late := NewChip([]byte(chipPass), onFake(otherChip))
+		late.issued, late.given = c.issued, c.given
+		if err := late.Verify(w, ctx, testKey); err == nil || !strings.Contains(err.Error(), "does not open with the chip") {
+			t.Errorf("recovery key %v: opened by another chip: %v", withKey, err)
+		}
+		if !withKey {
+			continue
+		}
+		// The recovery slot is damaged: the chip's way still works, and
+		// Verify must notice the other one.
+		var b chipBlob
+		if err := json.Unmarshal(w, &b); err != nil {
+			t.Fatal(err)
+		}
+		b.Recovery.Wrapped[0] ^= 1
+		damaged, _ := json.Marshal(&b)
+		if _, err := NewChip([]byte(chipPass), onFake(fake)).Unseal(damaged, ctx, make([]byte, 0, 64)); err != nil {
+			t.Fatalf("the chip's way on a record with a damaged recovery slot: %v", err)
+		}
+		if err := c.Verify(damaged, ctx, testKey); err == nil || !strings.Contains(err.Error(), "recovery key") {
+			t.Errorf("a damaged recovery slot: %v", err)
+		}
+	}
+	if fake.Loaded() != 0 || otherChip.Loaded() != 0 {
+		t.Error("objects were left loaded in a chip")
 	}
 }
