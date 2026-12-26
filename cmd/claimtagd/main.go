@@ -106,7 +106,8 @@ func resolveOwner(owner, file string) (*int, error) {
 			return nil, fmt.Errorf("the owner %q is not a user on this machine", owner)
 		}
 		if uid, err = strconv.Atoi(u.Uid); err != nil {
-			return nil, err
+			// Windows knows its users by other marks than a number.
+			return nil, errors.New("an owner can be named only on Linux and macOS: on this system the service answers the user who runs it")
 		}
 	}
 	if uid <= 0 {

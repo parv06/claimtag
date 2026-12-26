@@ -23,6 +23,15 @@ func TestResolveOwnerFromFile(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if os.Getuid() < 0 {
+		// Windows: a user has no number, so no owner can be named, and the
+		// service says so in words of its own.
+		write(me.Username + "\n")
+		if uid, err := resolveOwner("", file); err == nil || uid != nil || !strings.Contains(err.Error(), "the service answers the user who runs it") {
+			t.Errorf("a name where users have no numbers: %v, %v", uid, err)
+		}
+		return
+	}
 	write("# the one user\n" + me.Username + "\n")
 	if uid, err := resolveOwner("", file); err != nil || uid == nil || *uid != os.Getuid() {
 		t.Fatalf("one name: %v, %v", uid, err)
