@@ -1,0 +1,44 @@
+#!/bin/sh
+# Runs real AI coding tools with claimtag's hooks and looks at what they send.
+#
+#   sh packaging/test-agents.sh claude|codex|gemini [SCENARIO...]
+#
+# The tool has to be installed on this machine: its program is put into a
+# container, for reading only. The container has no network. A stand-in for the
+# model's provider runs inside it, so nothing is sent to anybody, no account is
+# used, and the tool sees neither your home folder nor your login. All
+# secrets are made up.
+set -eu
+cd "$(dirname "$0")/.."
+image=${AGENTS_IMAGE:-node:22-bookworm}
+tool=${1:-claude}
+[ $# -gt 0 ] && shift
+case $tool in
+claude)
+    bin=$(command -v claude || true)
+    [ -n "$bin" ] || { echo "Claude Code is not installed here: nothing was tested."; exit 0; }
+    bin=$(readlink -f "$bin")
+    set -- -v "$bin":/usr/local/bin/claude:ro "$image" sh /agents/inside.sh claude "$@"
+    ;;
+codex)
+    bin=$(command -v codex || true)
+    [ -n "$bin" ] || { echo "Codex is not installed here: nothing was tested."; exit 0; }
+    # The program looks for the rest of its package beside itself.
+    bin=$(dirname "$(dirname "$(readlink -f "$bin")")")
+    [ -x "$bin/bin/codex" ] || { echo "this test needs the packaged Codex (bin/codex in a folder of its own)" >&2; exit 2; }
+    set -- -v "$bin":/opt/codex:ro "$image" sh /agents/inside.sh codex "$@"
+    ;;
+gemini)
+    bin=$(command -v gemini || true)
+    [ -n "$bin" ] || { echo "Gemini CLI is not installed here: nothing was tested."; exit 0; }
+    bin=$(dirname "$(dirname "$(readlink -f "$bin")")")
+    [ -f "$bin/bundle/gemini.js" ] || { echo "this test needs Gemini CLI as npm installs it (bundle/gemini.js)" >&2; exit 2; }
+    set -- -v "$bin":/opt/gemini:ro "$image" sh /agents/inside.sh gemini "$@"
+    ;;
+*) echo "usage: sh packaging/test-agents.sh claude|codex|gemini [SCENARIO...]" >&2; exit 2 ;;
+esac
+ct=$(mktemp -d)
+trap 'rm -r "$ct"' EXIT
+CGO_ENABLED=0 go build -o "$ct/" ./cmd/claimtag ./cmd/claimtagd
+chmod 755 "$ct"
+docker run --rm --network none -v "$ct":/ct:ro -v "$PWD/packaging/agents":/agents:ro -v "$PWD/plugins":/plugins:ro -v "$PWD/plugins":/repo/plugins:ro -v "$PWD/.agents":/repo/.agents:ro -e PYTHONDONTWRITEBYTECODE=1 "$@"

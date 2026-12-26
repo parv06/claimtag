@@ -1,0 +1,18 @@
+#!/bin/sh
+# Runs as root inside the container that test-agents.sh starts.
+set -eu
+export PATH=/usr/local/bin:$PATH
+[ ! -d /opt/codex ] || ln -s /opt/codex/bin/codex /usr/local/bin/codex
+usermod -l dev -d /home/dev node 2>/dev/null || true
+mkdir -p /home/dev/.ssh /run/dev
+install -m 755 /ct/claimtag /ct/claimtagd /usr/bin/
+echo "FAKE EXAMPLE key file, not a key" > /home/dev/.ssh/id_ed25519
+chown -R 1000:1000 /home/dev /run/dev
+chmod 700 /home/dev/.ssh /run/dev
+dev() { setpriv --reuid 1000 --regid 1000 --clear-groups env HOME=/home/dev XDG_RUNTIME_DIR=/run/dev PATH="$PATH" "$@"; }
+dev claimtagd > /tmp/service.log 2>&1 &
+for i in 1 2 3 4 5 6 7 8 9 10; do dev claimtag status > /dev/null 2>&1 && break; sleep 0.2; done
+echo 'FAKE passphrase of a test, not a real one' > /tmp/pass
+dev claimtag init --passphrase-fd 3 3< /tmp/pass > /dev/null
+printf %s FAKE-known-Xw9Rt4Vn8Pc3Bh6 | dev claimtag add PAYMENT_KEY > /dev/null
+exec python3 /agents/check.py "$@"
