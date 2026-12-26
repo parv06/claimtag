@@ -308,18 +308,23 @@ func (s *scanner) one(show, tool string, data []byte) error {
 		s.findings = append(s.findings, finding{Path: show, Line: f.Line, Kind: "key-shape", What: f.Name, Tool: tool})
 	}
 	if env, real := envFile(show); env && real {
-		for i, raw := range strings.Split(string(text), "\n") {
-			line := i + 1
-			m := envLine.FindStringSubmatch(strings.TrimRight(raw, "\r"))
-			if m == nil || reported[line] || strings.HasPrefix(strings.TrimSpace(raw), "#") || strings.Contains(raw, string(allowWord)) {
+		for _, e := range parseEnv(text).Entries {
+			// A value may run over several lines: a finding on any of
+			// them, or the word that allows one, speaks for the whole value.
+			told, allowed := false, false
+			for l := e.Line; l < e.Line+e.Lines; l++ {
+				told = told || reported[l]
+				allowed = allowed || bytes.Contains(lineText(text, l), allowWord)
+			}
+			if told || allowed {
 				continue
 			}
-			v := strings.Trim(m[2], `"'`)
-			what, yes := envSecret(m[1], v)
+			v := string(e.Value)
+			what, yes := envSecret(e.Name, v)
 			if !yes || isMask(v, s.vault != "absent") {
 				continue
 			}
-			s.findings = append(s.findings, finding{Path: show, Line: line, Kind: "secret-name", What: what, Tool: tool})
+			s.findings = append(s.findings, finding{Path: show, Line: e.Line, Kind: "secret-name", What: what, Tool: tool})
 		}
 	}
 	return nil

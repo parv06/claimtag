@@ -261,6 +261,40 @@ func cmdMaskFile(args []string) error {
 	return nil
 }
 
+// replaceFile puts content in the place of a file in one step: a reader sees
+// the old content or the new, never half of either. No copy of the old
+// content is kept.
+func replaceFile(real string, mode os.FileMode, content []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(real), ".claimtag-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	fail := func(err error) error {
+		tmp.Close()
+		os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		return fail(err)
+	}
+	if _, err := tmp.Write(content); err != nil {
+		return fail(err)
+	}
+	if err := tmp.Sync(); err != nil {
+		return fail(err)
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, real); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	return nil
+}
+
 func maskOneFile(path string, shape, check bool, names map[string]string) (int, error) {
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
@@ -295,32 +329,7 @@ func maskOneFile(path string, shape, check bool, names map[string]string) (int, 
 		fmt.Printf("%s: holds %d original(s): %s\n", path, len(resp.Hits), summary)
 		return len(resp.Hits), nil
 	}
-	// The masked text replaces the file in one step. No copy of the old content is kept.
-	tmp, err := os.CreateTemp(filepath.Dir(real), ".claimtag-*.tmp")
-	if err != nil {
-		return 0, err
-	}
-	tmpName := tmp.Name()
-	fail := func(err error) (int, error) {
-		tmp.Close()
-		os.Remove(tmpName)
-		return 0, err
-	}
-	if err := tmp.Chmod(info.Mode().Perm()); err != nil {
-		return fail(err)
-	}
-	if _, err := tmp.Write(resp.Text); err != nil {
-		return fail(err)
-	}
-	if err := tmp.Sync(); err != nil {
-		return fail(err)
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
-		return 0, err
-	}
-	if err := os.Rename(tmpName, real); err != nil {
-		os.Remove(tmpName)
+	if err := replaceFile(real, info.Mode().Perm(), resp.Text); err != nil {
 		return 0, err
 	}
 	fmt.Printf("%s: masked %d original(s): %s\n", path, len(resp.Hits), summary)
