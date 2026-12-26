@@ -93,7 +93,7 @@ In the daemon: the process is marked non-dumpable, core dumps are disabled and k
 
 - Unix stream socket at `$XDG_RUNTIME_DIR/claimtag/claimtagd.sock` in development, mode `0600` inside a `0700` folder.
 - Framing: a 4-byte length, then one JSON object. A size limit applies to every message. Written out in `docs/PROTOCOL.md`.
-- **Identity.** For every connection the daemon reads the kernel's peer credentials (`SO_PEERCRED`) and a process handle (`SO_PEERPIDFD`), then resolves the program file from `/proc` and confirms through the handle that the process is still the same one. Nothing the caller says about itself is used. A self-reported label, such as the AI tool's name from a hook, is stored in a separate log field marked as claimed.
+- **Identity.** For every connection the daemon reads the kernel's peer credentials (`SO_PEERCRED`) and a process handle (`SO_PEERPIDFD`), then resolves the program file from `/proc` and confirms through the handle that the process is still the same one. The handle is asked whether its process has ended, which needs no right over the process: the packaged service runs as a user of its own, and every caller belongs to somebody else. A caller that cannot be looked at, because it has ended, has hung up, or is hidden from the service, is turned away before its request is read: with nothing known about it, it would pass for a program that no AI tool started. Nothing the caller says about itself is used. A self-reported label, such as the AI tool's name from a hook, is stored in a separate log field marked as claimed.
 
 | Operation | Returns | Needs |
 | --- | --- | --- |
