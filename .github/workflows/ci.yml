@@ -7,6 +7,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request ends the run of the push before it. Runs for
+# main are never ended early: each commit there keeps its own result.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   go:
     runs-on: ubuntu-24.04

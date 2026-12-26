@@ -1,18 +1,46 @@
-# Daily check for a known flaw or a new version in what the project depends on.
+# Weekly check for a new version of what the project depends on. Each part
+# gets one pull request with all of its updates together, not one per
+# package: every pull request starts every test job, and a dozen at once
+# fill the queue for an hour. (The first day with a daily, ungrouped check
+# opened nine pull requests within a minute.)
+#
+# A known flaw in a dependency does not wait for the weekly check: GitHub
+# opens that pull request by itself when "Dependabot security updates" is on
+# in the repository's settings.
 version: 2
 updates:
   - package-ecosystem: gomod
     directory: /
-    schedule: { interval: daily }
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 2
+    groups:
+      go:
+        patterns: ["*"]
   - package-ecosystem: npm
     directory: /extension
-    schedule: { interval: daily }
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 2
+    groups:
+      extension:
+        patterns: ["*"]
   - package-ecosystem: npm
     directory: /editors/vscode
-    schedule: { interval: daily }
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 2
+    groups:
+      vscode:
+        patterns: ["*"]
   - package-ecosystem: gradle
     directory: /editors/jetbrains
-    schedule: { interval: daily }
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 2
+    groups:
+      jetbrains:
+        patterns: ["*"]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
+    open-pull-requests-limit: 2
+    groups:
+      actions:
+        patterns: ["*"]

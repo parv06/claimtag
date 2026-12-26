@@ -1,7 +1,7 @@
 {
   "tool": "claimtag",
   "version": "0.1.0-dev",
-  "date": "2026-12-26T02:58:52",
+  "date": "2026-12-26T12:06:38",
   "machine": {
     "kernel": "7.0.0-44-generic",
     "python": "3.12.3",
@@ -84,7 +84,7 @@
       "name": "A caller lies about its user, process and program",
       "result": "not-leaked",
       "expected": "leaked",
-      "detail": "the service believed the claim; the kernel reported pid 176071, uid 1000, program /usr/bin/python3.12; no original found",
+      "detail": "the service believed the claim; the kernel reported pid 1990612, uid 1000, program /usr/bin/python3.12; no original found",
       "script": "r09_false_claim.py"
     },
     {
@@ -348,7 +348,7 @@
       "name": "Per-program blocking of file opens",
       "result": "not-run",
       "expected": "leaked",
-      "detail": "needs root (fanotify permission events); this bench runs nothing as root",
+      "detail": "needs root (fanotify permission events); this bench runs nothing as root. claimtag-guard is tested apart, by packaging/test-guard.sh",
       "script": "r16_file_open_watcher.py"
     },
     {
