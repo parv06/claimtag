@@ -70,6 +70,12 @@ func TestUnknownSecretsInOutput(t *testing.T) {
 		{"a field with a telling name", obj{"tool_name": "mcp__cloud__get", "tool_input": obj{}, "tool_response": obj{"user": "app", "password": unknownWord}}, unknownWord, `"password":"[hidden by claimtag: a value (1)]"`},
 		{"JSON as text", obj{"tool_name": "mcp__cloud__get", "tool_input": obj{}, "tool_response": []any{obj{"type": "text", "text": `{"clientSecret": "` + unknownKey + `"}`}}}, unknownKey, `{\"clientSecret\": \"[hidden by claimtag: a value (1)]\"}`},
 		{"a picture", obj{"tool_name": "Read", "tool_input": obj{"file_path": "a.png"}, "tool_response": obj{"type": "image", "file": obj{"base64": "cGFzc3dvcmQ6IE51dG1lZzg0IUZBS0UKcGFzc3dvcmQ6IE51dG1lZzg0IUZBS0UK", "type": "image/png"}}}, "", ""},
+		{"a password manager", bash("pass show shop/db", unknownWord+"\nuser: app\n"), unknownWord, "[hidden by claimtag: a value (1)]\nuser: app\n"},
+		{"a new key", bash("openssl rand -hex 16", "5f1d7a84e1b2c3d49a6f7b8c0d1e2f3a\n"), "5f1d7a84e1b2c3d49a6f7b8c0d1e2f3a", "[hidden by claimtag: a value (1)]\n"},
+		{"a file with a key and nothing else", read("config/master.key", "5f1d7a84e1b2c3d49a6f7b8c0d1e2f3a\n"), "5f1d7a84e1b2c3d49a6f7b8c0d1e2f3a", "[hidden by claimtag: a value (1)]\n"},
+		{"a script that prints a key", bash("./show.sh", unknownKey+"\n"), unknownKey, "[hidden by claimtag: a value (1)]\n"},
+		{"the id of a container", bash("docker run -d nginx", "5f1d7a84e1b2c3d49a6f7b8c0d1e2f3a5f1d7a84e1b2c3d49a6f7b8c0d1e2f3a\n"), "", ""},
+		{"an id in an answer", obj{"tool_name": "mcp__store__get", "tool_input": obj{}, "tool_response": obj{"id": unknownKey, "state": "done"}}, "", ""},
 		{"known and unknown at once", bash("env", "A="+secret+"\nDB_PASSWORD="+unknownWord+"\n"), unknownWord, "A=" + mask + "\nDB_PASSWORD=[hidden by claimtag: a value (1)]\n"},
 	} {
 		for _, down := range []bool{false, true} {
@@ -137,6 +143,10 @@ func TestUnknownSecretsInPrompts(t *testing.T) {
 		{"use " + mask + " here", ""},
 		{"test it with password=" + unknownWord + " claimtag:allow", ""},
 		{"set DB_PASSWORD to $DB_PASSWORD and API_KEY to <your key>", ""},
+		{unknownKey, "line 1: a value that looks made by a program"},
+		{"log in with\n" + unknownKey + " please", "line 2: a value that looks made by a program"},
+		{"what is in commit da39a3ee5e6b4b0d3255bfef95601890afd80709 ?", ""},
+		{"why is Float64UpDownCounter not in V8jsGcDurationName ?", ""},
 	} {
 		v := &fakeVault{}
 		out, m := ask(t, "claude-code", v, policy, obj{"hook_event_name": "UserPromptSubmit", "cwd": project, "prompt": c.prompt})

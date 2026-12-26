@@ -24,8 +24,16 @@ func newMasking(ev Event, v Vault, p Policy) *masking {
 	file := outputFile(ev)
 	m.off = p.KnownOnly || setAside(ev, file)
 	m.opt = detect.Options{Name: file, Depth: detect.DefaultDepth}
+	if m.is = detect.Whole; detect.PrintsSecret(ev.Command) {
+		m.is = detect.Secret
+	}
 	return m
 }
+
+// wholeField are the names under which AI tools give all of what a command or a
+// tool printed. Under any other name stands a part of an answer.
+var wholeField = map[string]bool{"stdout": true, "output": true, "content": true, "text": true, "result": true, "llmContent": true,
+	"returnDisplay": true, "textResultForLlm": true, "aggregated_output": true}
 
 // look goes through an output that was masked already and notes what looks
 // like a secret in it. name is the field that v is the value of, or "".
@@ -45,6 +53,9 @@ func (m *masking) look(v any, name string, depth int) {
 		opt := m.opt
 		if opt.Name == "" {
 			opt.Name = listedFile(t)
+		}
+		if wholeField[name] || name == "" && depth == 0 {
+			opt.Is = m.is
 		}
 		if name == "" {
 			m.hider.Look(t, opt)
@@ -221,7 +232,7 @@ func promptGuess(prompt string, v Vault, p Policy) Decision {
 	allowed := detect.Allowed(text)
 	var places, seen []string
 	n := 0
-	for _, f := range detect.Search(text, detect.Options{Depth: detect.DefaultDepth}) {
+	for _, f := range detect.Search(text, detect.Options{Depth: detect.DefaultDepth, Is: detect.Message}) {
 		if f.Sure < detect.Likely || allowed(f) || v.IsMask(prompt[f.Start:f.End]) {
 			continue
 		}

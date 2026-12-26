@@ -30,6 +30,7 @@ Reports name the file, the line, the rule and the name the value stands under. T
 | `aws-secret` | A secret access key next to its access key id |
 | `web-key`, `putty-key` | The private part of a JSON Web Key, and of a key file of PuTTY |
 | `password-hash` | The hash of a password (bcrypt, Argon2, crypt). Always only possible |
+| `bare-value` | A value with no name beside it, where the place says enough: see below |
 
 Names are read word by word, so `awsSecretAccessKey`, `AWS_SECRET_ACCESS_KEY` and `aws-secret-access-key` are the same. The words for password, key and secret are known in more than 40 languages. Names that only sound alike are left alone: `PASSWORD_MIN_LENGTH`, `TOKEN_URL`, `PUBLIC_KEY`, `RECAPTCHA_SITE_KEY`, `NEXT_PUBLIC_…`, `cache_key`, `monkey`.
 
@@ -55,6 +56,7 @@ One archive may cost at most 256 MiB unpacked and 20,000 files, because a small 
 - **Made by a program:** the mix of letters and digits, and for letters alone the order of the letters: `qzxkjvbp` follows no language. This is measured letter pair by letter pair, not by entropy alone, which takes long words for keys.
 - **Made by a person:** words with capitals, digits or signs in them, such as `Word84!`.
 - **In a real `.env` file, and in others made for logins** (`.npmrc`, `.netrc`, `credentials`, `terraform.tfvars` …) nearly any value under a secret name is likely. A bad password opens the door as well as a good one, so `supersecret` and `password123` are reported there. Only what was plainly never filled in is passed over. An example (`.env.example`) is judged like any other file.
+- **With no name beside it** a value is likely when it is all there is and looks made by a program: large and small letters and digits in no order. That is a key pasted by itself, or printed by a command. In a message of up to 1,500 characters it is likely in the middle of a sentence too, unless the word before it says something else ("commit", "id"). Nothing but hexadecimal digits is at most possible, because commits, digests and ids look like that. Two things settle it for any value: a file named for it (`master.key`, `db_password.txt`, `/run/secrets/…`), and a command that is made to print a secret (`pass show`, `op read`, `kubectl get secret`, `aws secretsmanager get-secret-value`, `openssl rand` and about 30 others). The first line is the secret there, whatever it looks like.
 - **In tests, examples and templates** a value under a name is at most possible, unless it has the shape of a well-known key.
 
 ## Measured
@@ -71,7 +73,15 @@ On 27 December 2026, with the tests in `internal/detect` (`go test -v -run 'HowM
 | 20 small letters in random order | 87 % |
 | A password of two plain words, `wordword` | 5.5 %, and 42 % more as possible |
 
-Without the last kind that is 22,671 of 22,920, or 98.9 %. In a `.env` file it was all of them. The names of 405 secret settings and 119 other settings of widely used programs are a test of their own: all of the first are found in a `.env` file, and none of the others is taken for one.
+Without the last kind of the table that is 22,671 of 22,920, or 98.9 %. In a `.env` file it was all of them. The names of 405 secret settings and 119 other settings of widely used programs are a test of their own: all of the first are found in a `.env` file, and none of the others is taken for one.
+
+Values of letters and digits with no name beside them:
+
+| Length | Alone | In a sentence |
+| --- | --- | --- |
+| 16 | 93 % | 85 % |
+| 24 | 98 % | 95 % |
+| 32 | 99.6 % | 97 % |
 
 **These numbers are no promise for your files.** The same person wrote the rules and the texts of the test. They show what kind of thing is missed, and they keep a later change from making it worse.
 
@@ -79,11 +89,13 @@ Without the last kind that is 22,671 of 22,920, or 98.9 %. In a `.env` file it w
 
 In 74,553 files that are not plain text, or came out of an archive (507 MiB: programs, jars, a browser, a compiler), there were 6 likely finds. Each was a real key or token that somebody had left there or made for a test.
 
+A value with no name beside it was likely in none of these files. To see what a person's message would do, 113,019 paragraphs of documentation (29 MiB) were judged as if each were one: 28 finds, most of them signatures and hashes in examples.
+
 **Speed.** 5 to 7 MB per second on one core of a Ryzen 5 7530U. The time grows with the length of the text and not faster, also for texts made to be slow; a test holds it to that.
 
 ## What is not found
 
-- **A secret that looks like nothing.** Random text with no telling name beside it is left alone, because hashes, ids and pieces of data look the same. A password that is a plain word is at most possible outside files made for logins.
+- **A secret that looks like nothing.** In a program, a log, a long text or a field of an answer, random text with no telling name beside it is left alone, because hashes, ids and pieces of data look the same. A password that is a plain word is at most possible outside files made for logins.
 - **A key put together by a program** from pieces under names that say nothing, or turned around, or shifted.
 - **A picture, a scan of a page, sound.** Nothing is read in them.
 - **What is encrypted or in a format that is not opened,** as named above. An original the vault knows is still looked for in the bytes of such a file as they are. In the packed pages of a PDF that finds nothing.

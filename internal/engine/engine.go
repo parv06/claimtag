@@ -18,7 +18,11 @@ import (
 // Look says what to put in the place of everything in text that looks like a
 // secret. The places are counted as JavaScript counts them.
 func Look(text, name string) []edits.Edit {
-	return look(text, detect.Options{Name: name, Depth: detect.DefaultDepth})
+	is := detect.Message
+	if name != "" {
+		is = detect.Whole // a file
+	}
+	return look(text, detect.Options{Name: name, Depth: detect.DefaultDepth, Is: is})
 }
 
 func look(text string, opt detect.Options) []edits.Edit {
@@ -57,7 +61,7 @@ func Open(data []byte, name string) Opened {
 	out := Opened{Files: []File{}, Left: []string{}}
 	room := maxText
 	add := func(path string, body []byte) {
-		opt := detect.Options{Name: path, Depth: detect.DefaultDepth}
+		opt := detect.Options{Name: path, Depth: detect.DefaultDepth, Is: detect.Whole}
 		text, ok := plain(body)
 		if !ok {
 			opt.Scraps = true

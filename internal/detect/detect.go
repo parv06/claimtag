@@ -89,7 +89,27 @@ type Options struct {
 	// well-known key, a private key, an address with a login. A name next to
 	// a value says little among the scraps of a program.
 	Scraps bool
+	// Is says what the text is: with no name beside a value, that decides
+	// how the value is judged.
+	Is Extent
 }
+
+// Extent says of a text whether it is all there is.
+type Extent int
+
+const (
+	// Piece is a part of something, such as a field of a larger answer. A
+	// value that stands alone in it is as often an id.
+	Piece Extent = iota
+	// Whole is a file, or all that a command printed.
+	Whole
+	// Message is what a person writes or pastes for somebody to read.
+	Message
+	// Secret is what a program printed that was asked for a secret, such as
+	// a password manager. A file's name can say the same, and is looked at
+	// in any case.
+	Secret
+)
 
 // DefaultDepth is how deep encodings are opened by the callers that have no
 // reason to choose.
@@ -119,6 +139,8 @@ func searchAll(text []byte, opt Options) (out []Find, more bool) {
 	in := placeOf(opt.Name)
 	if opt.Scraps {
 		in = place{practice: in.practice, joined: true}
+	} else if in.is = opt.Is; in.is != Piece && secretFile(opt.Name) {
+		in.is = Secret
 	}
 	out = look(text, in, false, opt.Depth, &left)
 	more = len(out) >= maxFinds
@@ -223,6 +245,9 @@ func look(text []byte, p place, decoded bool, depth int, left *int) []Find {
 	}
 	if texty(text) {
 		s.structure()
+		if s.is != Piece && s.kind != kindLock {
+			s.alone()
+		}
 	}
 	if depth <= 0 {
 		return s.out

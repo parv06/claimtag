@@ -243,6 +243,21 @@ test.describe('a secret that the vault does not know', () => {
     await expect(w.page.locator('#box')).toHaveValue('DB_HOST=db\nDB_PASSWORD=[hidden by claimtag: a value (1)]\n');
   });
 
+  test('a key with nothing beside it', async () => {
+    const key = 'Zq7Lk2' + 'FAKE' + 'Xw9Rt4Vn8Pc3Bh6Md';
+    for (const [text, after] of [[key, ''], [`log in with ${key} please`, ' please']]) {
+      await w.page.goto(w.url);
+      await paste(w.page, '#box', text!);
+      await expect(notice(w)).toContainText('a value that looks made by a program');
+      await answer(w, 'Insert masked');
+      await expect(w.page.locator('#box')).toHaveValue(new RegExp(`\\[hidden by claimtag: a value \\(1\\)\\]${after}$`));
+      expect(JSON.stringify(await got(w.page))).not.toContain(key);
+    }
+    await w.page.goto(w.url);
+    await paste(w.page, '#box', '3dc9f34a7be1c09d5f2e88a4b6f1d2c3e4f5a6b7');
+    await expect(w.page.locator('#box')).toHaveValue('3dc9f34a7be1c09d5f2e88a4b6f1d2c3e4f5a6b7');
+  });
+
   test('all of a private key goes, not only its first line', async () => {
     await paste(w.page, '#box', `my key:\n${pem}thanks`);
     await answer(w, 'Insert masked');

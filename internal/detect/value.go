@@ -364,11 +364,13 @@ func manySigns(v string) bool {
 // machineMade says whether v looks as if a program made it: long enough, and
 // without the order that words and names have.
 func machineMade(v string) bool {
+	return manySigns(v) || len(v) >= 16 && unordered(v)
+}
+
+// unordered is the part of machineMade that looks at the order of the characters.
+func unordered(v string) bool {
 	n := len(v)
-	if manySigns(v) {
-		return true
-	}
-	if n < 16 || strings.ContainsAny(v, " \t") {
+	if strings.ContainsAny(v, " \t") {
 		return false
 	}
 	var count [256]int

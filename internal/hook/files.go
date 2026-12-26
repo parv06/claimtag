@@ -463,7 +463,7 @@ func (r *fileCheck) file(name string) (what string, d Decision) {
 	if !r.p.KnownOnly && !setAside(Event{Cwd: r.ev.Cwd}, name) && bytes.IndexByte(raw[:min(len(raw), 8192)], 0) < 0 {
 		allowed := detect.Allowed([]byte(text))
 		more := 0
-		for _, f := range detect.Search([]byte(text), detect.Options{Name: name, Depth: detect.DefaultDepth}) {
+		for _, f := range detect.Search([]byte(text), detect.Options{Name: name, Depth: detect.DefaultDepth, Is: detect.Whole}) {
 			if f.Sure < detect.Likely || allowed(f) || r.v.IsMask(text[f.Start:f.End]) {
 				continue
 			}

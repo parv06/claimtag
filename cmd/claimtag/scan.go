@@ -170,8 +170,14 @@ type unknown struct {
 // unknowns searches text, which is masked already where there is a vault, for
 // secrets nobody has told the vault about. A line that holds the allow word
 // is passed over, and so is a mask that has the shape of a key on purpose.
-func unknowns(name string, text []byte, askVault bool) []unknown {
-	return known(text, askVault, detect.Search(text, detect.Options{Name: name, Depth: detect.DefaultDepth}))
+//
+// whole says that text is a whole file and not a piece of one.
+func unknowns(name string, text []byte, askVault, whole bool) []unknown {
+	opt := detect.Options{Name: name, Depth: detect.DefaultDepth}
+	if whole {
+		opt.Is = detect.Whole
+	}
+	return known(text, askVault, detect.Search(text, opt))
 }
 
 func known(text []byte, askVault bool, finds []detect.Find) []unknown {
@@ -540,7 +546,7 @@ func (s *scanner) part(show, tool string, data []byte, depth how, pc *pieces) er
 	if depth == notText {
 		found = known(text, s.vault != "absent", detect.SearchBinary(text, detect.Options{Name: show, Depth: detect.DefaultDepth}))
 	} else {
-		found = unknowns(show, text, s.vault != "absent")
+		found = unknowns(show, text, s.vault != "absent", pc == nil)
 	}
 	for _, u := range found {
 		if u.Sure == detect.Possible {
@@ -1414,7 +1420,7 @@ func (s *scanner) maybe() {
 // yet.
 func warnUnknownKeys(path string, masked []byte) int {
 	n := 0
-	for _, u := range unknowns(path, masked, true) {
+	for _, u := range unknowns(path, masked, true, true) {
 		if u.Sure < detect.Likely {
 			continue
 		}

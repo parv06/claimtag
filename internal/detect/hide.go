@@ -240,8 +240,8 @@ func (h *Hider) note(f Find, text string, start, end int) {
 	n, met := h.number[key]
 	if !met {
 		one := Hidden{Name: f.Name, What: f.Name}
-		if f.Rule == "secret-name" || f.Rule == "table-column" {
-			one.Name = "a value" // the name stands beside it
+		if f.Rule == "secret-name" || f.Rule == "table-column" || f.Rule == "bare-value" {
+			one.Name = "a value" // the name stands beside it, or there is none
 		}
 		n = h.next(one)
 		h.number[key] = n

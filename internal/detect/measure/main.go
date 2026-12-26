@@ -70,7 +70,7 @@ func main() {
 			return
 		}
 		start := time.Now()
-		opt := detect.Options{Name: path, Depth: *depth}
+		opt := detect.Options{Name: path, Depth: *depth, Is: detect.Whole}
 		var finds []detect.Find
 		if notText(data) {
 			finds = detect.SearchBinary(data, opt)

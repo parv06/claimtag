@@ -848,6 +848,7 @@ type masking struct {
 	// what file the text is from, and left how much more text is looked at.
 	hider *detect.Hider
 	opt   detect.Options
+	is    detect.Extent // what a text is that a command printed
 	left  int
 	off   bool // the owner does not want that, or not for this file
 }
