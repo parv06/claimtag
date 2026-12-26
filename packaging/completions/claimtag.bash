@@ -26,9 +26,10 @@ _claimtag() {
         precommit) subs="install uninstall status" flags="--project --hooks --require-vault --yes" ;;
         recover) subs="" flags="--passphrase-fd --recovery-key-fd --passphrase-only --no-recovery-key --allow-pipe" ;;
         reveal) subs="" flags="--passphrase-fd --allow-pipe" ;;
+        run) subs="" flags="--gate --mask --broker-socket" ;;
         scan) subs="" flags="--project --staged --changed --commits --ai-tools --message --pushed --received --hg-commit --svn-commit --tortoise-svn --strict --possible --personal --json --sarif --exclude --require-vault --help" ;;
-        service) subs="install uninstall status" flags="--yes" ;;
-        status) subs="" flags="--json" ;;
+        service) subs="install uninstall status" flags="--broker --gate --gate-keys --yes" ;;
+        status) subs="" flags="--gates --json" ;;
         tpm) subs="status bind unbind" flags="--json --passphrase-fd --no-recovery-key --allow-pipe" ;;
         unlock) subs="" flags="--passphrase-fd" ;;
     esac

@@ -38,7 +38,7 @@ func init() {
 	register("filter", "filter [--shape]", "copy standard input to standard output with originals masked", cmdFilter)
 	register("reveal", "reveal NAME", "print an original, after the passphrase is entered again", cmdReveal)
 	register("log", "log [-n N] [--json]", "show the audit log", cmdLog)
-	register("status", "status [--json]", "show the state of the vault service", cmdStatus)
+	register("status", "status [--gates] [--json]", "show the state of the vault service; --gates lists the AI services it has a gate for", cmdStatus)
 	register("version", "version", "print the version, and the commit this program was built from", func([]string) error {
 		fmt.Println("claimtag", daemon.Version)
 		if commit := buildinfo.Commit(); commit != "" {
@@ -502,7 +502,11 @@ func cmdLog(args []string) error {
 		// What is shown comes from callers and from the names of their
 		// programs: nothing in it may move the cursor or pose as a column.
 		show := func(s string) string { return strings.ReplaceAll(audit.Printable(s), "\t", "?") }
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", show(when), show(e.Op), show(result), show(who), show(secret), show(e.Received))
+		op := e.Op
+		if e.Dest != nil && e.Dest.Alias != "" {
+			op += " " + e.Dest.Alias // the gate, or the binding
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", show(when), show(op), show(result), show(who), show(secret), show(e.Received))
 	}
 	return w.Flush()
 }
@@ -529,6 +533,7 @@ func callerLabel(p *identity.Peer) string {
 func cmdStatus(args []string) error {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "print JSON")
+	gates := fs.Bool("gates", false, "list the gates to AI services with their addresses")
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}
@@ -537,6 +542,9 @@ func cmdStatus(args []string) error {
 		return err
 	}
 	st := resp.Status
+	if *gates {
+		return printGates(st, *asJSON)
+	}
 	if *asJSON {
 		return json.NewEncoder(os.Stdout).Encode(st)
 	}
@@ -560,6 +568,12 @@ func cmdStatus(args []string) error {
 	}
 	if st.PGBroker != "" {
 		fmt.Printf("Postgres: %s\n", st.PGBroker)
+	}
+	if st.BrokerSocket != "" {
+		fmt.Printf("Socket:   %s (for a container without a network)\n", st.BrokerSocket)
+	}
+	if n := len(st.Gates); n > 0 {
+		fmt.Printf("Gates:    http://%s/gate/NAME for %d AI services ('claimtag status --gates' lists them)\n", st.Broker, n)
 	}
 	if st.Dumpable {
 		fmt.Println("Warning:  the service's memory is readable by other programs of this user (not marked non-dumpable)")

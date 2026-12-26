@@ -33,6 +33,9 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	if actAsTool() {
+		return // this copy of the program stood in for an AI tool
+	}
 	raw, err := os.ReadFile("../fixtures/secrets.json")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

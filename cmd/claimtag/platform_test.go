@@ -4,6 +4,7 @@ import (
 	"encoding/xml"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -116,6 +117,63 @@ func TestOwnDirs(t *testing.T) {
 		p = paths.Paths{Vault: filepath.Join(wide, "vault.json"), Audit: filepath.Join(wide, "audit.jsonl"), Protected: filepath.Join(wide, "protected-paths"), Socket: filepath.Join(wide, "claimtagd.sock")}
 		if got := ownDirs(p, home, project); len(got) != 0 {
 			t.Errorf("a folder as wide as %s was protected: %q", wide, got)
+		}
+	}
+}
+
+// What 'service install' was given once stays when it is run again without
+// it, for an update of the program for one.
+func TestServiceOptions(t *testing.T) {
+	options := []string{"--broker", "127.0.0.1:7777", "--gate", "corp=https://ai.corp.test", "--idle", "8h", "--note", `a "b" \ 100% $HOME`}
+	unit := systemdUnit(`/home/a b/100%/$x/claimtagd`, options...)
+	if !strings.Contains(unit, `ExecStart="/home/a b/100%%/$$x/claimtagd" "--broker" "127.0.0.1:7777" `) {
+		t.Errorf("the unit:\n%s", unit)
+	}
+	if got := systemdOptions(unit); !slices.Equal(got, options) {
+		t.Errorf("read back from the unit: %q", got)
+	}
+	if got := systemdOptions("[Service]\nExecStart=/usr/bin/claimtagd --idle 1h  --gate a=https://b\n"); !slices.Equal(got, []string{"--idle", "1h", "--gate", "a=https://b"}) {
+		t.Errorf("written by hand: %q", got)
+	}
+	plist := launchdPlist("/Users/a&b/claimtagd", "/log", options...)
+	if got := launchdOptions(plist); !slices.Equal(got, options) {
+		t.Errorf("read back from the agent: %q\n%s", got, plist)
+	}
+	command := windowsRunCommand(`C:\Program Files\claimtag\claimtagd.exe`, options[:4]...)
+	if command != `"C:\Program Files\claimtag\claimtagd.exe" --background --broker 127.0.0.1:7777 --gate corp=https://ai.corp.test` {
+		t.Errorf("the command: %s", command)
+	}
+	if got := windowsOptions(command); !slices.Equal(got, options[:4]) {
+		t.Errorf("read back from the command: %q", got)
+	}
+	for _, none := range []string{"", "ExecStart=", "ExecStart=\"", "<key>ProgramArguments</key>", "claimtagd.exe"} {
+		if got := append(append(systemdOptions(none), launchdOptions(none)...), windowsOptions(none)...); len(got) > 0 {
+			t.Errorf("%q: %q", none, got)
+		}
+	}
+
+	for name, c := range map[string]struct{ has, given, want string }{
+		"nothing new":               {"--broker 127.0.0.1:1 --idle 8h", "", "--broker 127.0.0.1:1 --idle 8h"},
+		"another address":           {"--broker 127.0.0.1:1 --idle 8h", "--broker 127.0.0.1:2", "--idle 8h --broker 127.0.0.1:2"},
+		"all gates at once":         {"--gate a=1 --gate=b=2 --idle 8h", "--gate c=3", "--idle 8h --gate c=3"},
+		"an option without a value": {"--quiet --gate a=1", "--gate-keys vault", "--quiet --gate a=1 --gate-keys vault"},
+	} {
+		if got := strings.Join(withOptions(strings.Fields(c.has), strings.Fields(c.given)), " "); got != c.want {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+
+	for _, c := range []struct {
+		option, value string
+		right         bool
+	}{
+		{"broker", "127.0.0.1:7777", true}, {"broker", "127.0.0.1:0", true}, {"broker", "0.0.0.0:7777", false}, {"broker", "localhost:7777", false},
+		{"broker", "127.0.0.1:80", false}, {"broker", "127.0.0.1:99999", false}, {"broker", "[::1]:7777", false}, {"broker", "7777", false},
+		{"gate", "corp=https://ai.corp.test", true}, {"gate", "corp=http://ai.corp.test", false}, {"gate", "corp", false}, {"gate", "a b=https://x.test", false}, {"gate", "a=https://x.test\" --agent-callers allow", false},
+		{"gate-keys", "vault", true}, {"gate-keys", "", false},
+	} {
+		if err := serviceOptions[c.option](c.value); (err == nil) != c.right {
+			t.Errorf("--%s %s: %v", c.option, c.value, err)
 		}
 	}
 }

@@ -26,3 +26,8 @@ func execCommand(path string, args, env []string) error {
 	os.Exit(0)
 	return nil
 }
+
+// Windows sends a program no signals.
+var passedOn = []os.Signal{os.Kill}
+
+func exitStatus(e *exec.ExitError) int { return e.ExitCode() }

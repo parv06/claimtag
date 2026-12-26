@@ -6,19 +6,22 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
+	"claimtag/internal/broker"
 	"claimtag/internal/ipc"
 	"claimtag/internal/paths"
 )
 
 func init() {
-	register("service", "service install | uninstall | status", "start the vault service when you sign in (the change is shown first)", cmdService)
+	register("service", "service install [options] | uninstall | status", "start the vault service when you sign in (the change is shown first)", cmdService)
 }
 
 // What starts the service at sign-in:
@@ -34,14 +37,33 @@ const (
 	windowsRunName = "claimtag"
 )
 
+const serviceUsage = `usage: claimtag service install [options] | uninstall | status
+
+install takes these options for the service, and keeps the ones it has when
+none is given:
+  --broker 127.0.0.1:PORT   the same address after every start, for a tool that
+                            has the address of a gate in its settings
+  --gate NAME=https://HOST  one more gate to an AI service; may be given several
+                            times, and then stands for all of them
+  --gate-keys any|vault     vault: a gate passes on no key but the vault's
+  --yes                     do not ask`
+
 func cmdService(args []string) error {
-	usage := errors.New("usage: claimtag service install [--yes] | uninstall | status")
+	usage := errors.New(serviceUsage)
 	if len(args) == 0 {
 		return usage
 	}
 	fs := flag.NewFlagSet("service", flag.ContinueOnError)
 	yes := fs.Bool("yes", false, "")
-	if _, err := parse(fs, args[1:]); err != nil {
+	var given []string
+	passes := func(name string) flag.Value { return passOn{name, &given} }
+	fs.Var(passes("broker"), "broker", "")
+	fs.Var(passes("gate"), "gate", "")
+	fs.Var(passes("gate-keys"), "gate-keys", "")
+	if rest, err := parse(fs, args[1:]); err != nil || len(rest) > 0 || len(given) > 0 && args[0] != "install" {
+		if err != nil && !errors.Is(err, flag.ErrHelp) {
+			return err
+		}
 		return usage
 	}
 	home, err := os.UserHomeDir()
@@ -50,13 +72,71 @@ func cmdService(args []string) error {
 	}
 	switch args[0] {
 	case "install":
-		return serviceInstall(home, *yes)
+		return serviceInstall(home, given, *yes)
 	case "uninstall":
 		return serviceUninstall(home)
 	case "status":
 		return serviceStatus(home)
 	}
 	return usage
+}
+
+// passOn is an option that is checked here and given to the service.
+type passOn struct {
+	name string
+	to   *[]string
+}
+
+func (p passOn) String() string { return "" }
+
+func (p passOn) Set(value string) error {
+	if err := serviceOptions[p.name](value); err != nil {
+		return err
+	}
+	*p.to = append(*p.to, "--"+p.name, value)
+	return nil
+}
+
+// serviceOptions are the options of claimtagd that 'service install' passes
+// on, each with what is right for it. A wrong one would keep the service from
+// starting at the next sign-in, when nobody looks.
+var serviceOptions = map[string]func(string) error{
+	"broker": func(v string) error {
+		host, port, err := net.SplitHostPort(v)
+		n, bad := strconv.ParseUint(port, 10, 16)
+		if ip := net.ParseIP(host); err != nil || bad != nil || n > 0 && n < 1024 || ip == nil || ip.To4() == nil || !ip.IsLoopback() {
+			return errors.New("the broker needs an address such as 127.0.0.1:7777, with a port from 1024 on")
+		}
+		return nil
+	},
+	"gate": func(v string) error { _, err := broker.ParseGate(v); return err },
+	"gate-keys": func(v string) error {
+		if v != "any" && v != "vault" {
+			return errors.New("it is 'any' or 'vault'")
+		}
+		return nil
+	},
+}
+
+// withOptions returns the options that a service has, with the given ones in
+// place of those of the same name.
+func withOptions(has, given []string) []string {
+	named := map[string]bool{}
+	name := func(arg string) string { n, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "="); return n }
+	for i := 0; i < len(given); i += 2 {
+		named[name(given[i])] = true
+	}
+	var out []string
+	for i := 0; i < len(has); i++ {
+		if strings.HasPrefix(has[i], "-") && named[name(has[i])] {
+			if !strings.Contains(has[i], "=") && i+1 < len(has) && !strings.HasPrefix(has[i+1], "-") {
+				i++ // its value
+			}
+			continue
+		}
+		out = append(out, has[i])
+	}
+	return append(out, given...)
 }
 
 // daemonPath finds claimtagd next to this program.
@@ -87,10 +167,14 @@ func launchdPlistPath(home string) string {
 	return filepath.Join(home, "Library", "LaunchAgents", launchdLabel+".plist")
 }
 
-// systemdUnit is the user unit. The path is quoted, and a percent sign is
-// doubled, because systemd reads both specially.
-func systemdUnit(daemon string) string {
-	quoted := `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, `%`, `%%`).Replace(daemon) + `"`
+// systemdUnit is the user unit. Every part of the command is quoted, and a
+// percent or a dollar sign is doubled, because systemd reads them specially.
+func systemdUnit(daemon string, options ...string) string {
+	quoted := ""
+	for _, part := range append([]string{daemon}, options...) {
+		quoted += ` "` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, `%`, `%%`, `$`, `$$`).Replace(part) + `"`
+	}
+	quoted = quoted[1:]
 	return `[Unit]
 Description=claimtag vault service
 
@@ -107,13 +191,51 @@ WantedBy=default.target
 `
 }
 
+// systemdOptions returns the options in a unit that is installed. It reads what
+// systemdUnit writes, and what a person adds to it by hand.
+func systemdOptions(unit string) []string {
+	for line := range strings.Lines(unit) {
+		command, ok := strings.CutPrefix(strings.TrimSpace(line), "ExecStart=")
+		if !ok {
+			continue
+		}
+		var parts []string
+		part, quoted, begun := "", false, false
+		for i := 0; i < len(command); i++ {
+			switch c := command[i]; {
+			case c == '\\' && i+1 < len(command), (c == '%' || c == '$') && i+1 < len(command) && command[i+1] == c:
+				i++
+				part += command[i : i+1]
+			case c == '"':
+				quoted, begun = !quoted, true
+			case c == ' ' && !quoted:
+				if begun {
+					parts = append(parts, part)
+				}
+				part, begun = "", false
+			default:
+				part, begun = part+string(c), true
+			}
+		}
+		if begun {
+			parts = append(parts, part)
+		}
+		return parts[min(1, len(parts)):]
+	}
+	return nil
+}
+
 // launchdPlist is the launchd agent. launchd restarts the service when it
 // ends with an error, and not when you stop it.
-func launchdPlist(daemon, logFile string) string {
+func launchdPlist(daemon, logFile string, options ...string) string {
 	esc := func(s string) string {
 		var b strings.Builder
 		xml.EscapeText(&b, []byte(s))
 		return b.String()
+	}
+	program := ""
+	for _, part := range append([]string{daemon}, options...) {
+		program += "\t\t<string>" + esc(part) + "</string>\n"
 	}
 	return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -123,8 +245,7 @@ func launchdPlist(daemon, logFile string) string {
 	<string>` + launchdLabel + `</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>` + esc(daemon) + `</string>
-	</array>
+` + program + `	</array>
 	<key>RunAtLoad</key>
 	<true/>
 	<key>KeepAlive</key>
@@ -141,12 +262,46 @@ func launchdPlist(daemon, logFile string) string {
 `
 }
 
-// windowsRunCommand is the command line Windows runs at sign-in.
-func windowsRunCommand(daemon string) string {
-	return `"` + daemon + `" --background`
+// launchdOptions returns the options in an agent that is installed.
+func launchdOptions(plist string) []string {
+	_, after, ok := strings.Cut(plist, "<key>ProgramArguments</key>")
+	program, _, closed := strings.Cut(after, "</array>")
+	if !ok || !closed {
+		return nil
+	}
+	var parts []string
+	for d := xml.NewDecoder(strings.NewReader(program)); ; {
+		token, err := d.Token()
+		if err != nil {
+			break
+		}
+		if start, ok := token.(xml.StartElement); ok && start.Name.Local == "string" {
+			var part string
+			if d.DecodeElement(&part, &start) != nil {
+				break
+			}
+			parts = append(parts, part)
+		}
+	}
+	return parts[min(1, len(parts)):]
 }
 
-func serviceInstall(home string, yes bool) error {
+// windowsRunCommand is the command line Windows runs at sign-in. The options
+// hold no space and no quotation mark: they were checked.
+func windowsRunCommand(daemon string, options ...string) string {
+	return strings.Join(append([]string{`"` + daemon + `"`, "--background"}, options...), " ")
+}
+
+// windowsOptions returns the options in the command line that is registered.
+func windowsOptions(command string) []string {
+	_, after, ok := strings.Cut(strings.TrimPrefix(command, `"`), `"`)
+	if !ok {
+		return nil
+	}
+	return slices.DeleteFunc(strings.Fields(after), func(o string) bool { return o == "--background" })
+}
+
+func serviceInstall(home string, given []string, yes bool) error {
 	daemon, err := daemonPath()
 	if err != nil {
 		return err
@@ -156,10 +311,17 @@ func serviceInstall(home string, yes bool) error {
 	switch runtime.GOOS {
 	case "linux":
 		path := systemdUnitPath(home)
-		content := systemdUnit(daemon)
-		if old, err := os.ReadFile(path); err != nil || string(old) != content {
-			if err := applyChanges([]change{{path: path, content: []byte(content), mode: 0o644,
-				summary: []string{"a systemd user unit that runs claimtagd", "then: systemctl --user enable --now claimtagd"}}}, yes); err != nil {
+		old, _ := os.ReadFile(path)
+		options := withOptions(systemdOptions(string(old)), given)
+		content := systemdUnit(daemon, options...)
+		then := []string{"enable", "--now"}
+		if string(old) != content {
+			summary := []string{"a systemd user unit that runs " + strings.Join(append([]string{"claimtagd"}, options...), " "), "then: systemctl --user enable --now claimtagd"}
+			if len(old) > 0 {
+				then = []string{"restart"}
+				summary[1] = "then: systemctl --user restart claimtagd, after which the vault is locked"
+			}
+			if err := applyChanges([]change{{path: path, content: []byte(content), mode: 0o644, summary: summary}}, yes); err != nil {
 				return err
 			}
 		}
@@ -169,14 +331,16 @@ func serviceInstall(home string, yes bool) error {
 		if err := runQuiet("systemctl", "--user", "daemon-reload"); err != nil {
 			return fmt.Errorf("the unit was written, but systemd for your user did not answer: %w", err)
 		}
-		return runQuiet("systemctl", "--user", "enable", "--now", "claimtagd.service")
+		return runQuiet("systemctl", append(append([]string{"--user"}, then...), "claimtagd.service")...)
 	case "darwin":
 		path := launchdPlistPath(home)
 		logFile := filepath.Join(home, "Library", "Logs", "claimtag", "claimtagd.log")
-		content := launchdPlist(daemon, logFile)
-		if old, err := os.ReadFile(path); err != nil || string(old) != content {
+		old, _ := os.ReadFile(path)
+		options := withOptions(launchdOptions(string(old)), given)
+		content := launchdPlist(daemon, logFile, options...)
+		if string(old) != content {
 			if err := applyChanges([]change{{path: path, content: []byte(content), mode: 0o644,
-				summary: []string{"a launchd agent that runs claimtagd", "then: launchctl bootstrap gui/" + strconv.Itoa(os.Getuid()) + " <this file>"}}}, yes); err != nil {
+				summary: []string{"a launchd agent that runs " + strings.Join(append([]string{"claimtagd"}, options...), " "), "then: launchctl bootstrap gui/" + strconv.Itoa(os.Getuid()) + " <this file>"}}}, yes); err != nil {
 				return err
 			}
 		}
@@ -190,8 +354,10 @@ func serviceInstall(home string, yes bool) error {
 		_ = runQuiet("launchctl", "bootout", domain+"/"+launchdLabel) // an older copy, if one is loaded
 		return runQuiet("launchctl", "bootstrap", domain, path)
 	case "windows":
-		command := windowsRunCommand(daemon)
-		if old, ok := runAtSignIn(windowsRunName); !ok || old != command {
+		old, _ := runAtSignIn(windowsRunName)
+		options := withOptions(windowsOptions(old), given)
+		command := windowsRunCommand(daemon, options...)
+		if old != command {
 			fmt.Println("\nclaimtag can write this for you:")
 			fmt.Println("\n  HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run")
 			fmt.Println("    " + windowsRunName + " = " + command)
@@ -205,9 +371,12 @@ func serviceInstall(home string, yes bool) error {
 			fmt.Println("wrote the registry value")
 		}
 		if _, err := ipc.Call(paths.ClientSocket(), &ipc.Request{Op: ipc.OpStatus}); err == nil {
+			if old != command {
+				fmt.Println("The service that runs now keeps its options until it ends: sign out and in, or end claimtagd in Task Manager.")
+			}
 			return nil // already running
 		}
-		return startDetached(daemon, "--background")
+		return startDetached(daemon, append([]string{"--background"}, options...)...)
 	}
 	return fmt.Errorf("starting at sign-in is not set up for %s; start claimtagd yourself", runtime.GOOS)
 }

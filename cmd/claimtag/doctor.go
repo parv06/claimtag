@@ -414,6 +414,28 @@ func (d *doctor) agents() {
 	}
 }
 
+// gates says of each tool that has such a setting whether it goes through a
+// gate.
+func (d *doctor) gates(st *ipc.Status) {
+	if st == nil || len(st.Gates) == 0 {
+		return
+	}
+	w := &ways{broker: st.Broker, gates: st.Gates}
+	s := &toolSettings{home: d.home, project: d.project, look: os.LookupEnv, read: func(name string) []byte { data, _ := d.read(name); return data }}
+	if d.onPath("claude") || d.exists(d.home, ".claude") {
+		is, err := s.claudeAddress("")
+		if is.value == "" && err == nil {
+			is = given{value: s.get("ANTHROPIC_BASE_URL"), from: "ANTHROPIC_BASE_URL in the environment"}
+		}
+		c := w.gateCheck("Claude Code", "claimtag run --gate -- claude", is, err)
+		d.add(c.Level, c.What, c.Fix)
+	}
+	if d.onPath("codex") || d.exists(d.home, ".codex") {
+		c := w.codexCheck(s)
+		d.add(c.Level, c.What, c.Fix)
+	}
+}
+
 // systemHooks says whether the hooks for every user of the machine are there,
 // and whether they start a program that is.
 func (d *doctor) systemHooks(name, title string) bool {
@@ -683,10 +705,11 @@ func cmdDoctor(args []string) error {
 		out, _ := exec.CommandContext(ctx, name, args...).Output()
 		return string(out)
 	}}
-	d.service()
+	st := d.service()
 	d.files()
 	d.command()
 	d.agents()
+	d.gates(st)
 	d.projectChecks()
 	d.browser()
 	d.clipboard()

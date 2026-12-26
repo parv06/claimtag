@@ -49,8 +49,12 @@ func main() {
 	fs.StringVar(&p.Vault, "vault", p.Vault, "path of the vault file")
 	fs.StringVar(&p.Audit, "audit", p.Audit, "path of the audit log")
 	idle := fs.Duration("idle", 30*time.Minute, "lock the vault after this long without use; 0 never locks")
-	brokerAddr := fs.String("broker", "127.0.0.1:0", "loopback address of the broker; port 0 picks a free one; 'off' disables it")
-	pgAddr := fs.String("pg-broker", "127.0.0.1:0", "loopback address of the PostgreSQL broker; port 0 picks a free one; 'off' disables it")
+	var ex extras
+	fs.StringVar(&ex.broker, "broker", "127.0.0.1:0", "loopback address of the broker; port 0 picks a free one; 'off' disables it")
+	fs.StringVar(&ex.brokerSocket, "broker-socket", "auto", "path of a socket on which the broker answers as well, for a container that has no network; 'auto' makes share/broker.sock next to the vault's socket (not on Windows); 'off' disables it")
+	fs.Var(&ex.gates, "gate", "`NAME=https://HOST` adds a gate to an AI service, or gives a known one another address; may be given several times. 'off' closes the gates that nobody named")
+	fs.StringVar(&ex.gateKeys, "gate-keys", "any", "'vault' makes the gates refuse a request with a key that is not the mask of one in the vault, so that nothing can go to another account at the service")
+	fs.StringVar(&ex.pg, "pg-broker", "127.0.0.1:0", "loopback address of the PostgreSQL broker; port 0 picks a free one; 'off' disables it")
 	owner := fs.String("owner", "", "answer this user (a name or a user id) instead of the user the service runs as")
 	ownerFile := fs.String("owner-file", "", "read the owner from this file; used by the packaged service")
 	fs.Bool("foreground", true, "run in the foreground (the only mode)")
@@ -100,7 +104,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "claimtagd: --agent-listeners is 'refuse' or 'allow'")
 		os.Exit(1)
 	}
-	if err := run(p, *idle, *brokerAddr, *pgAddr, ownerUID, *agentCallers == "allow", *agentListeners == "allow", *chip); err != nil {
+	if err := run(p, *idle, &ex, ownerUID, *agentCallers == "allow", *agentListeners == "allow", *chip); err != nil {
 		fmt.Fprintln(os.Stderr, "claimtagd:", err)
 		os.Exit(1)
 	}
@@ -139,7 +143,7 @@ func resolveOwner(owner, file string) (*int, error) {
 	return &uid, nil
 }
 
-func run(p paths.Paths, idle time.Duration, brokerAddr, pgAddr string, owner *int, allowAgentCallers, allowAgentListeners bool, chip string) error {
+func run(p paths.Paths, idle time.Duration, ex *extras, owner *int, allowAgentCallers, allowAgentListeners bool, chip string) error {
 	if err := daemon.Harden(); err != nil {
 		return err
 	}
@@ -148,7 +152,7 @@ func run(p paths.Paths, idle time.Duration, brokerAddr, pgAddr string, owner *in
 	if err != nil {
 		return err
 	}
-	if err := startExtras(srv, brokerAddr, pgAddr); err != nil {
+	if err := startExtras(srv, ex, p.Socket); err != nil {
 		srv.Close()
 		return err
 	}

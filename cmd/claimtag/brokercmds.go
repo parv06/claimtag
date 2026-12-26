@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
-	"runtime"
 	"strings"
 
 	"claimtag/internal/ipc"
@@ -17,7 +15,7 @@ import (
 
 func init() {
 	register("bind", "bind NAME --alias A --host H (--path /P --header HDR | --scheme postgres)", "say where the broker may send a secret (see 'claimtag bind --help')", cmdBind)
-	register("run", "run -- COMMAND [ARGS...]", "start a command with the broker's addresses in its environment", cmdRun)
+	register("run", "run [--gate] [--mask NAME] -- COMMAND", "start a command with the broker's addresses in its environment; with --gate also an AI tool, so that all it sends is cleaned", cmdRun)
 }
 
 const bindHelp = `usage: claimtag bind NAME --alias A --host H --path /P --header HDR [options]
@@ -129,8 +127,18 @@ func cmdBind(args []string) error {
 	return nil
 }
 
-// brokerEnv returns the variables 'run' adds. They hold addresses and never a secret.
-func brokerEnv() ([]string, error) {
+// ways is what a command needs to know about the broker: addresses and names,
+// never a secret.
+type ways struct {
+	broker   string // host:port
+	pg       string // host:port of the PostgreSQL broker, or ""
+	bindings []string
+	gates    []ipc.Gate
+	masks    map[string]string // by the secret's name; not known in a container
+}
+
+// askVault asks the vault's service where its brokers are.
+func askVault() (*ways, error) {
 	st, err := call(&ipc.Request{Op: ipc.OpStatus})
 	if err != nil {
 		return nil, err
@@ -138,44 +146,41 @@ func brokerEnv() ([]string, error) {
 	if st.Status.Broker == "" && st.Status.PGBroker == "" {
 		return nil, errors.New("the broker is switched off in this service")
 	}
-	var env []string
-	if st.Status.Broker != "" {
-		env = append(env, "CLAIMTAG_BROKER=http://"+st.Status.Broker)
-	}
-	if host, port, err := net.SplitHostPort(st.Status.PGBroker); err == nil {
-		// One address serves every PostgreSQL binding: the mask an app sends
-		// as its password says which one is meant.
-		env = append(env, "CLAIMTAG_PGHOST="+host, "CLAIMTAG_PGPORT="+port)
-	}
+	w := &ways{broker: st.Status.Broker, pg: st.Status.PGBroker, gates: st.Status.Gates, masks: map[string]string{}}
 	list, err := call(&ipc.Request{Op: ipc.OpList})
 	if err != nil {
 		return nil, err
 	}
 	for _, s := range list.Secrets {
-		if s.Binding != nil && s.Binding.Scheme != vault.SchemePostgres && st.Status.Broker != "" {
-			name := strings.ToUpper(strings.ReplaceAll(s.Binding.Alias, "-", "_"))
-			env = append(env, "CLAIMTAG_URL_"+name+"=http://"+st.Status.Broker+"/"+s.Binding.Alias)
+		w.masks[s.Name] = s.Mask
+		if s.Binding != nil && s.Binding.Scheme != vault.SchemePostgres {
+			w.bindings = append(w.bindings, s.Binding.Alias)
 		}
 	}
-	return env, nil
+	return w, nil
 }
 
-func cmdRun(args []string) error {
-	if len(args) > 0 && args[0] == "--" {
-		args = args[1:]
+// env returns the variables 'run' adds.
+func (w *ways) env() (env []string) {
+	if w.broker != "" {
+		env = append(env, "CLAIMTAG_BROKER=http://"+w.broker)
 	}
-	if len(args) == 0 {
-		return errors.New("usage: claimtag run -- COMMAND [ARGS...]")
+	if host, port, err := net.SplitHostPort(w.pg); err == nil {
+		// One address serves every PostgreSQL binding: the mask an app sends
+		// as its password says which one is meant.
+		env = append(env, "CLAIMTAG_PGHOST="+host, "CLAIMTAG_PGPORT="+port)
 	}
-	extra, err := brokerEnv()
-	if err != nil {
-		return err
+	if w.broker != "" {
+		for _, alias := range w.bindings {
+			env = append(env, "CLAIMTAG_URL_"+varName(alias)+"=http://"+w.broker+"/"+alias)
+		}
 	}
-	path, err := exec.LookPath(args[0])
-	if err != nil {
-		return err
-	}
-	return execCommand(path, args, runEnv(os.Environ(), extra, runtime.GOOS == "windows"))
+	return env
+}
+
+// varName is an alias or the name of a gate as a part of a variable's name.
+func varName(alias string) string {
+	return strings.ToUpper(strings.ReplaceAll(alias, "-", "_"))
 }
 
 // runEnv is the environment 'run' starts a command with: the one it was
@@ -183,7 +188,7 @@ func cmdRun(args []string) error {
 // in, an older CLAIMTAG_BROKER would come first, and the first is the one a
 // program reads: the command would talk to an address that somebody else put
 // there, or to a broker that is gone. CLAIMTAG_URL_ variables of bindings
-// that no longer exist go as well.
+// that no longer exist go as well, and so do those of gates.
 func runEnv(given, extra []string, foldCase bool) []string {
 	name := func(entry string) string {
 		n, _, _ := strings.Cut(entry, "=")
@@ -198,7 +203,7 @@ func runEnv(given, extra []string, foldCase bool) []string {
 	}
 	out := make([]string, 0, len(given)+len(extra))
 	for _, e := range given {
-		if n := name(e); !sets[n] && !strings.HasPrefix(n, "CLAIMTAG_URL_") {
+		if n := name(e); !sets[n] && !strings.HasPrefix(n, "CLAIMTAG_URL_") && !strings.HasPrefix(n, "CLAIMTAG_GATE_") {
 			out = append(out, e)
 		}
 	}

@@ -26,10 +26,10 @@ _claimtag() {
     'recover:open a vault whose security chip is gone, with the recovery key'
     'remove:delete a secret from the vault'
     'reveal:print an original, after the passphrase is entered again'
-    'run:start a command with the broker'\''s addresses in its environment'
+    'run:start a command with the broker'\''s addresses in its environment; with --gate also an AI tool, so that all it sends is cleaned'
     'scan:report originals and what looks like a secret; changes nothing (see '\''claimtag scan --help'\'')'
     'service:start the vault service when you sign in (the change is shown first)'
-    'status:show the state of the vault service'
+    'status:show the state of the vault service; --gates lists the AI services it has a gate for'
     'tpm:bind the vault to this machine'\''s security chip (TPM 2.0), so that a copy of the vault file opens nowhere else'
     'unlock:unlock the vault with the passphrase'
     'unprotect:take registered paths off the protected list'
@@ -59,9 +59,10 @@ _claimtag() {
     precommit) subs=(install uninstall status); flags=(--project --hooks --require-vault --yes) ;;
     recover) subs=(); flags=(--passphrase-fd --recovery-key-fd --passphrase-only --no-recovery-key --allow-pipe) ;;
     reveal) subs=(); flags=(--passphrase-fd --allow-pipe) ;;
+    run) subs=(); flags=(--gate --mask --broker-socket) ;;
     scan) subs=(); flags=(--project --staged --changed --commits --ai-tools --message --pushed --received --hg-commit --svn-commit --tortoise-svn --strict --possible --personal --json --sarif --exclude --require-vault --help) ;;
-    service) subs=(install uninstall status); flags=(--yes) ;;
-    status) subs=(); flags=(--json) ;;
+    service) subs=(install uninstall status); flags=(--broker --gate --gate-keys --yes) ;;
+    status) subs=(); flags=(--gates --json) ;;
     tpm) subs=(status bind unbind); flags=(--json --passphrase-fd --no-recovery-key --allow-pipe) ;;
     unlock) subs=(); flags=(--passphrase-fd) ;;
   esac
