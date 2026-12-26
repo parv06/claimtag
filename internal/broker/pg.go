@@ -19,8 +19,6 @@ import (
 	"math/big"
 	"net"
 	"reflect"
-	"regexp"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -239,20 +237,6 @@ func (b *PGBroker) cancelQuery(key []byte, peer identity.Peer, found bool) {
 	if _, err := upstream.Write(append(msg, key...)); err == nil {
 		io.Copy(io.Discard, upstream) // the server answers by closing
 	}
-}
-
-// A statement that gives a role a password, as plain SQL: ALTER or CREATE,
-// then ROLE, USER or GROUP, then PASSWORD before the statement ends. Comments
-// between the words are allowed for. "USER MAPPING" is something else.
-var pgRolePassword = regexp.MustCompile(`(?is)\b(?:alter|create)\b(?:\s|/\*.*?\*/|--[^\n]*\n)+(?:role|user|group)\b(?:\s|/\*.*?\*/|--[^\n]*\n)+(\S+)[^;]*\bpassword\b`)
-
-func pgSetsRolePassword(statement []byte) bool {
-	for _, m := range pgRolePassword.FindAllSubmatch(statement, -1) {
-		if !strings.EqualFold(string(m[1]), "mapping") {
-			return true
-		}
-	}
-	return false
 }
 
 // clientToServer passes the app's messages on. It reports true when it

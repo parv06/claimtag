@@ -135,7 +135,7 @@ Then the broker connects to the bound server:
 It passes messages both ways without changing them, with two exceptions:
 
 - **A request to cancel a query** (Ctrl-C in `psql`, a driver's timeout) is passed on to the right server. The request must carry the key the server gave that connection.
-- **A statement that sets a role's password in plain SQL** (`ALTER ROLE … PASSWORD`, `CREATE USER … PASSWORD`) is not passed on. The connection is closed with an error, and the log has a line. Without this, an app could give its own database user a new password and would then hold a password that works.
+- **A statement that sets a role's password in plain SQL** (`ALTER ROLE … PASSWORD`, `CREATE USER … PASSWORD`) is not passed on. The connection is closed with an error, and the log has a line. Without this, an app could give its own database user a new password and would then hold a password that works. The broker reads the statement's words as the server does: a quoted name, a comment inside a comment, or a missing space (`ALTER ROLE"app"PASSWORD'x'`) do not hide it, and a row that is inserted with such a sentence in a string is not taken for it. A session can change how a backslash in a string is read, and with it where a string ends, so both readings are tried.
 
 That second check is a guard against accidents. It is not a boundary: SQL can be assembled at run time inside the database, and no filter in front of it will see that. See the limits below.
 
@@ -148,7 +148,7 @@ Both ends are on this machine, and the password on that hop is a mask. The broke
 ### Limits
 
 - **The mask is the permission, and a database connection is a wide one.** A program that can read the mask can do everything the bound database user may do: read, change and delete data. Bind a user with only the rights that program should have, and name the database and the user in the binding.
-- **A database user can usually change its own password.** The guard above stops the plain statement. A tool that wants to get around it can. If that matters, limit at the server where the user may connect from (`pg_hba.conf`, or the provider's network rules), so that a password is of no use from elsewhere.
+- **A database user can usually change its own password.** The guard above stops the plain statement. A tool that wants to get around it can: the statement can be built inside a `DO` block or a function, or put together from pieces and run with `EXECUTE`, and the broker does not look into those. A statement that changes a role and uses the bare word `password` for something else is refused as well. If that matters, limit at the server where the user may connect from (`pg_hba.conf`, or the provider's network rules), so that a password is of no use from elsewhere.
 - **Queries and results are not examined.** An original that a query returns (a secret stored in a table) reaches the app unmasked.
 - **Only the first 64 KiB of a statement are looked at** by the guard.
 - **Passwords with non-ASCII characters are refused** for SCRAM, because the broker does not yet normalise them the way the standard requires.
