@@ -400,7 +400,9 @@ func walks(cmd []string) (walk bool, operands []string, here bool) {
 				break
 			}
 		}
-		if arg == "" || backslashes && arg[0] == '/' && len(arg) <= 3 {
+		// On Windows a short word that begins with a slash is a switch
+		// ("dir /s"). A slash alone is none: it is the top folder.
+		if arg == "" || backslashes && arg[0] == '/' && len(arg) > 1 && len(arg) <= 3 {
 			continue
 		}
 		if arg[0] == '-' {

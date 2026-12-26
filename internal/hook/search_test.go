@@ -464,3 +464,24 @@ func TestHugeCommandsAreStillRead(t *testing.T) {
 		})
 	}
 }
+
+// On Windows a short word with a slash in front is a switch of the command.
+// A slash alone is the top folder, as everywhere, and a search that starts
+// there is one that goes through everything.
+func TestWalksReadsWindowsSwitches(t *testing.T) {
+	was := backslashes
+	backslashes = true
+	defer func() { backslashes = was }()
+	for _, c := range []struct{ cmd, operands string }{
+		{"tree /f /a C:/Users", "C:/Users"},
+		{"du /s", ""},
+		{"du /home", "/home"},
+		{"find /", "/"},
+		{"sudo -u root find / -name id_rsa", "/"},
+	} {
+		walk, operands, _ := walks(strings.Fields(c.cmd))
+		if !walk || strings.Join(operands, " ") != c.operands {
+			t.Errorf("walks(%q) = %v, %q; want true, %q", c.cmd, walk, operands, c.operands)
+		}
+	}
+}
