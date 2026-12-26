@@ -1,7 +1,10 @@
 #!/bin/sh
 # Runs real AI coding tools with claimtag's hooks and looks at what they send.
 #
-#   sh packaging/test-agents.sh claude|codex|gemini [SCENARIO...]
+#   sh packaging/test-agents.sh claude|codex|gemini [SET-UP:] [SCENARIO...]
+#
+# SCENARIO is a part of its name, and SET-UP: one way to protect the tool, such
+# as "gate:". Without them everything is played.
 #
 # The tool has to be installed on this machine: its program is put into a
 # container, for reading only. The container has no network. A stand-in for the
@@ -35,7 +38,7 @@ gemini)
     [ -f "$bin/bundle/gemini.js" ] || { echo "this test needs Gemini CLI as npm installs it (bundle/gemini.js)" >&2; exit 2; }
     set -- -v "$bin":/opt/gemini:ro "$image" sh /agents/inside.sh gemini "$@"
     ;;
-*) echo "usage: sh packaging/test-agents.sh claude|codex|gemini [SCENARIO...]" >&2; exit 2 ;;
+*) echo "usage: sh packaging/test-agents.sh claude|codex|gemini [SET-UP:] [SCENARIO...]" >&2; exit 2 ;;
 esac
 ct=$(mktemp -d)
 trap 'rm -r "$ct"' EXIT

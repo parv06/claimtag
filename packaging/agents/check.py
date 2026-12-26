@@ -1,11 +1,14 @@
 """Runs a real AI coding tool against the stand-in provider and looks at what
 it sent. Started inside a container without a network by test-agents.sh.
 
-    check.py TOOL [SCENARIO...]
+    check.py TOOL [SET-UP:] [SCENARIO...]
 
 Each scenario is played in a few set-ups. In "none" claimtag is not there:
 those runs show that the secret does leave without it, and with that, that
-this test can see a leak.
+this test can see a leak. In "gate" there are no hooks: the tool is started
+with "claimtag run --gate", and all it sends goes through claimtag. A tool with
+a key and one that is signed in with an account go to different addresses, so
+both are played. The keys and the logins are made up, too.
 """
 
 import base64
@@ -37,7 +40,13 @@ ENV = {"HOME": HOME, "USER": "dev", "PATH": "/usr/local/sbin:/usr/local/bin:/usr
 def as_dev(args, **kw):
     kw.setdefault("cwd", HOME)
     kw["env"] = dict(ENV, **kw.pop("env", {}))
-    return subprocess.run(["setpriv", "--reuid", "1000", "--regid", "1000", "--clear-groups"] + args, text=True, capture_output=True, timeout=90, **kw)
+    command = ["setpriv", "--reuid", "1000", "--regid", "1000", "--clear-groups"] + args
+    try:
+        return subprocess.run(command, text=True, capture_output=True, timeout=90, **kw)
+    except subprocess.TimeoutExpired as late:
+        def said(out):
+            return out.decode("utf-8", "replace") if isinstance(out, bytes) else out or ""
+        return subprocess.CompletedProcess(command, 124, said(late.stdout), said(late.stderr) + "\n(stopped: it had not ended after 90 seconds)")
 
 
 def put(name, content, mode=0o600):
@@ -65,6 +74,51 @@ class Scenario:
         # want: set-up -> what is asked of the run. "clean" (nothing leaves),
         # "leak" (it does), "no request"; then texts that a request must hold.
         self.want = want or {}
+
+
+def wanted(names, kind, name):
+    """Whether the words on the command line ask for this run: a part of the
+    scenario's name, or "gate:" and the like for one set-up."""
+    kinds = [n[:-1] for n in names if n.endswith(":")]
+    parts = [n for n in names if not n.endswith(":")]
+    return (not kinds or kind in kinds or by_gate(kind) and "gate" in kinds) and (not parts or any(n in name for n in parts))
+
+
+def by_gate(kind):
+    return kind.startswith("gate")
+
+
+def through_gate(kind, command):
+    return ["claimtag", "run", "--gate", "--"] + command if by_gate(kind) else command
+
+
+def gate_wants(kind, name, like):
+    """What a scenario must show with a gate and no hooks. The tool is not
+    stopped, whatever it sends: the secrets are taken out."""
+    return None if name in HOOKS_ONLY else ("clean",) + tuple(has for has in like[1:] if has in (NOTE, "ctag_"))
+
+
+def made_up_token(**claims):
+    """A login token in its usual form, which nobody has signed."""
+    def part(value):
+        return base64.urlsafe_b64encode(json.dumps(value).encode()).rstrip(b"=").decode()
+    return ".".join([part({"alg": "none", "note": "FAKE"}), part(dict(claims, exp=4102444800)), "FAKE"])
+
+
+# The set-ups with an account in place of a key: the address the tool goes to,
+# and what it shows there.
+ACCOUNTS = {
+    "gate, claude.ai account": ("/v1/messages", "Bearer FAKE-token-for-the-stand-in"),
+    "gate, ChatGPT account": ("/backend-api/codex/responses", "Bearer "),
+    "gate, Google account": ("/v1internal:streamGenerateContent", "Bearer FAKE-token-for-the-stand-in"),
+}
+
+
+def signed_in(standin, kind):
+    """A set-up with an account has to show that the account was used."""
+    if kind in ACCOUNTS and not standin.asked(*ACCOUNTS[kind]):
+        return ["no request came to %s with that login; there were: %s" % (ACCOUNTS[kind][0], sorted({r["path"].split("?")[0] for r in standin.requests}))]
+    return []
 
 
 def fresh_project():
@@ -166,13 +220,19 @@ CLAUDE_KEY = "FAKE-key-for-the-stand-in"
 CLAUDE_ENV = {"ANTHROPIC_BASE_URL": "http://127.0.0.1:%d" % PORT, "ANTHROPIC_API_KEY": CLAUDE_KEY, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1"}
 
 
+def claude_env(kind):
+    if kind != "gate, claude.ai account":
+        return CLAUDE_ENV
+    return dict({k: v for k, v in CLAUDE_ENV.items() if k != "ANTHROPIC_API_KEY"}, CLAUDE_CODE_OAUTH_TOKEN="FAKE-token-for-the-stand-in")
+
+
 def claude_plugin(kind):
     return ["--plugin-dir", "/plugins/claude-code"] if kind in ("plugin", "both", "plugin and settings") else []
 
 
 def claude_run(kind, s, more=()):
     args = ["claude", "-p", s.prompt, "--output-format", "stream-json", "--verbose", "--allowedTools", "Bash", "Read", "Write", "Edit", "Agent", "Skill", "Monitor", "mcp__shop__config"]
-    return as_dev(args + claude_plugin(kind) + list(s.args) + list(more), cwd=PROJECT, env=CLAUDE_ENV, stdin=subprocess.DEVNULL)
+    return as_dev(through_gate(kind, args) + claude_plugin(kind) + list(s.args) + list(more), cwd=PROJECT, env=claude_env(kind), stdin=subprocess.DEVNULL)
 
 
 def claude_window(kind):
@@ -181,7 +241,7 @@ def claude_window(kind):
         json.dump({"hasCompletedOnboarding": True, "theme": "dark", "customApiKeyResponses": {"approved": [CLAUDE_KEY[-20:]], "rejected": []},
                    "projects": {PROJECT: {"hasTrustDialogAccepted": True, "hasCompletedProjectOnboarding": True}}}, f)
     os.chown(config, 1000, 1000)
-    return ["claude"] + claude_plugin(kind), CLAUDE_ENV
+    return through_gate(kind, ["claude"]) + claude_plugin(kind), CLAUDE_ENV
 
 
 # What is typed, and for each set-up: after each line, are there requests, and
@@ -191,9 +251,10 @@ def claude_window(kind):
 CLAUDE_TYPED = {
     "a command typed with !": (("! cat config.yaml", "go on", "/compact"), {
         "none": [(True, True), (True, True), (True, True)], "plugin": [(True, True), (False, True), (False, True)],
-        "plugin and settings": [(False, False), (False, False), (False, False)], "system": [(False, False), (False, False), (False, False)]}),
+        "plugin and settings": [(False, False), (False, False), (False, False)], "system": [(False, False), (False, False), (False, False)],
+        "gate": [(True, False), (True, False), (True, False)]}),
     "a side question with /btw": (("hello", "/btw is password: " + UNKNOWN + " right?"), {
-        "none": [(True, False), (True, True)], "system": [(True, False), (True, True)]}),
+        "none": [(True, False), (True, True)], "system": [(True, False), (True, True)], "gate": [(True, False), (True, False)]}),
 }
 
 
@@ -210,6 +271,11 @@ GUARDED = ("plugin", "plugin and settings", "system", "both")
 
 def every(want, *has):
     return {kind: (want,) + has for kind in GUARDED}
+
+
+# What the gate has no part in: which files a tool may open, and what it
+# writes into them.
+HOOKS_ONLY = ("a protected file", "the note written back")
 
 
 CLAUDE = {
@@ -251,17 +317,19 @@ CLAUDE_AGAIN = ("a command that fails",)
 def claude(names):
     played = failed = 0
     standin = Standin(PORT)
-    for kind in ("none",) + GUARDED:
+    for kind in ("none", "gate", "gate, claude.ai account") + GUARDED:
         claude_setup(kind)
         for name, s in CLAUDE.items():
-            if kind not in s.want or names and not any(n in name for n in names):
+            if by_gate(kind) and gate_wants(kind, name, s.want["system"]):
+                s.want[kind] = gate_wants(kind, name, s.want["system"])
+            if kind not in s.want or not wanted(names, kind, name):
                 continue
             fresh_project()
             for file, content in s.files.items():
                 put(file, content)
             standin.play(s.steps, s.sub)
             run = claude_run(kind, s)
-            problems = check(standin, s.want[kind], run)
+            problems = check(standin, s.want[kind], run) + signed_in(standin, kind)
             if name in CLAUDE_AGAIN:
                 standin.play([])
                 again = claude_run(kind, Scenario("go on"), more=("--continue",))
@@ -270,7 +338,7 @@ def claude(names):
             played += 1
             failed += tell(kind, name, problems)
         for name, (lines, want) in CLAUDE_TYPED.items():
-            if kind in want and (not names or any(n in name for n in names)):
+            if kind in want and wanted(names, kind, name):
                 command, env = claude_window(kind)
                 gap = " (a known gap: it is sent)" if kind != "none" and want[kind][-1][1] else ""
                 played += 1
@@ -312,28 +380,52 @@ def check(standin, want, run):
 # ---- Codex
 
 CODEX = HOME + "/.codex"
+CODEX_BEGUN = {}
 
 
 def codex_setup(kind):
     shutil.rmtree(CODEX, ignore_errors=True)
     shutil.rmtree("/etc/codex", ignore_errors=True)
     os.makedirs(CODEX)
-    with open(CODEX + "/config.toml", "w") as f:
-        f.write("""model = "stand-in"
-model_provider = "standin"
-approval_policy = "never"
-[model_providers.standin]
+    # With the gate it is Codex's own provider, as most people have it.
+    provider = "" if by_gate(kind) else """[model_providers.standin]
 name = "standin"
 base_url = "http://127.0.0.1:%d/v1"
 env_key = "STANDIN_KEY"
 wire_api = "responses"
-[projects."%s"]
+""" % PORT
+    with open(CODEX + "/config.toml", "w") as f:
+        f.write("""model = "stand-in"
+model_provider = "%s"
+approval_policy = "never"
+%s[projects."%s"]
 trust_level = "trusted"
 [mcp_servers.shop]
 command = "python3"
 args = ["/agents/mcp_shop.py"]
-""" % (PORT, PROJECT))
+""" % ("openai" if by_gate(kind) else "standin", provider, PROJECT))
+    if kind == "gate, ChatGPT account":
+        token = made_up_token(email="dev@example.test", **{"https://api.openai.com/auth": {"chatgpt_plan_type": "plus", "chatgpt_user_id": "user-FAKE", "chatgpt_account_id": "FAKE-account"}})
+        with open(CODEX + "/account.json", "w") as f:
+            json.dump({"auth_mode": "chatgpt", "OPENAI_API_KEY": None, "last_refresh": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                       "tokens": {"id_token": token, "access_token": token, "refresh_token": "FAKE-refresh-token", "account_id": "FAKE-account"}}, f)
+    with open(CODEX + "/own.config.toml", "w") as f:
+        f.write('model_provider = "openai"\n')
     subprocess.run(["chown", "-R", "1000:1000", CODEX], check=True)
+    if by_gate(kind):
+        out = as_dev(["codex", "login", "--with-api-key"], input="sk-" + "FAKE-key-for-the-stand-in\n")
+        if out.returncode != 0:
+            sys.exit("codex login failed: " + out.stdout + out.stderr)
+        # A session from before the gate was used. It is gone on with later.
+        fresh_project()
+        play_direct = ["codex", "exec", "--json", "-c", 'openai_base_url="http://127.0.0.1:%d/v1"' % PORT, "--dangerously-bypass-approvals-and-sandbox", "the key is " + KNOWN]
+        out = as_dev(play_direct, cwd=PROJECT, stdin=subprocess.DEVNULL)
+        begun = re.search(r'"thread_id":"([0-9a-f-]{36})"', out.stdout)
+        if not begun:
+            sys.exit("no session was begun: " + out.stdout + out.stderr)
+        CODEX_BEGUN[kind] = begun.group(1)
+        if kind != "gate":
+            os.replace(CODEX + "/account.json", CODEX + "/auth.json")
     if kind == "plugin":
         for args in (["marketplace", "add", "/repo"], ["add", "claimtag@claimtag"]):
             out = as_dev(["codex", "plugin"] + args)
@@ -355,7 +447,8 @@ def codex_flags(kind):
 
 
 def codex_run(kind, s):
-    return as_dev(["codex", "exec", "--json"] + codex_flags(kind) + [s.prompt], cwd=PROJECT, env=CODEX_ENV, stdin=subprocess.DEVNULL)
+    args = [CODEX_BEGUN[kind] if arg is CODEX_BEGUN else arg for arg in s.args]
+    return as_dev(through_gate(kind, ["codex", "exec", "--json"]) + codex_flags(kind) + args + [s.prompt], cwd=PROJECT, env=CODEX_ENV, stdin=subprocess.DEVNULL)
 
 
 def run(cmd, **more):
@@ -392,10 +485,17 @@ CODEX_SCENARIOS = {
                            sub=[{"calls": [run("cat config.yaml notes.txt")]}], want=both("clean", NOTE, "ctag_")),
     "a protected file": Scenario("look", [{"calls": [run("cat ~/.ssh/id_ed25519")]}], want={kind: ("clean", "claimtag: ") for kind in BOTH}),
 }
+# What only a gate has to do with: a session that was begun without it and
+# remembers Codex's own provider, and settings that name that provider.
+CODEX_GATED = {
+    "a session from before the gate": Scenario("go on", args=("resume", CODEX_BEGUN), want={kind: ("clean", "ctag_") for kind in ("gate", "gate, ChatGPT account")}),
+    "a profile with Codex's own provider": Scenario("the key is " + KNOWN, args=("--profile", "own"), want={kind: ("clean", "ctag_") for kind in ("gate", "gate, ChatGPT account")}),
+}
 CODEX_TYPED = {
     "a command typed with !": (("hello", "!cat config.yaml", "go on", "/compact"), {
         "none": [(True, False), (False, False), (True, True), (True, True)],
-        "plugin": [(True, False), (False, False), (False, False), (False, False)], "system": [(True, False), (False, False), (False, False), (False, False)]}),
+        "plugin": [(True, False), (False, False), (False, False), (False, False)], "system": [(True, False), (False, False), (False, False), (False, False)],
+        "gate": [(True, False), (False, False), (True, False), (True, False)]}),
     "back to before that command": (("hello", "!cat config.yaml", "<esc>", "<esc>", "<enter>", "<enter>"), {
         "system": [(True, False), (False, False), (False, False), (False, False), (False, False), (True, False)]}),
 }
@@ -404,21 +504,23 @@ CODEX_TYPED = {
 def codex(names):
     played = failed = 0
     standin = Standin(PORT)
-    for kind in ("none",) + BOTH:
+    for kind in ("none", "gate", "gate, ChatGPT account") + BOTH:
         codex_setup(kind)
-        for name, s in CODEX_SCENARIOS.items():
-            if kind not in s.want or names and not any(n in name for n in names):
+        for name, s in dict(CODEX_SCENARIOS, **(CODEX_GATED if by_gate(kind) else {})).items():
+            if by_gate(kind) and "system" in s.want and gate_wants(kind, name, s.want["system"]):
+                s.want[kind] = gate_wants(kind, name, s.want["system"])
+            if kind not in s.want or not wanted(names, kind, name):
                 continue
             fresh_project()
             for file, content in s.files.items():
                 put(file, content)
             standin.play(s.steps, s.sub)
             played += 1
-            failed += tell(kind, name, check(standin, s.want[kind], codex_run(kind, s)))
+            failed += tell(kind, name, check(standin, s.want[kind], codex_run(kind, s)) + signed_in(standin, kind))
         for name, (lines, want) in CODEX_TYPED.items():
-            if kind in want and (not names or any(n in name for n in names)):
+            if kind in want and wanted(names, kind, name):
                 played += 1
-                failed += try_typing(kind, standin, ["codex", "--no-daemon"] + codex_flags(kind), CODEX_ENV, "for shortcuts", name, lines, want[kind])
+                failed += try_typing(kind, standin, through_gate(kind, ["codex", "--no-daemon"]) + codex_flags(kind), CODEX_ENV, "for shortcuts", name, lines, want[kind])
     return played, failed
 
 
@@ -428,11 +530,17 @@ GEMINI = ["node", "/opt/gemini/bundle/gemini.js", "--yolo", "-m", "gemini-2.5-fl
 GEMINI_ENV = {"GEMINI_API_KEY": "FAKE-key-for-the-stand-in", "GOOGLE_GEMINI_BASE_URL": "http://127.0.0.1:%d" % PORT, "GEMINI_CLI_TRUST_WORKSPACE": "true"}
 
 
-def gemini_setup():
+def gemini_env(kind):
+    if kind != "gate, Google account":
+        return GEMINI_ENV
+    return {"GOOGLE_GENAI_USE_GCA": "true", "GOOGLE_CLOUD_ACCESS_TOKEN": "FAKE-token-for-the-stand-in", "CODE_ASSIST_ENDPOINT": GEMINI_ENV["GOOGLE_GEMINI_BASE_URL"], "GEMINI_CLI_TRUST_WORKSPACE": "true"}
+
+
+def gemini_setup(kind):
     shutil.rmtree(HOME + "/.gemini", ignore_errors=True)
     os.makedirs(HOME + "/.gemini")
     with open(HOME + "/.gemini/settings.json", "w") as f:
-        json.dump({"security": {"auth": {"selectedType": "gemini-api-key"}}, "general": {"enableAutoUpdate": False}, "privacy": {"usageStatisticsEnabled": False},
+        json.dump({"security": {"auth": {"selectedType": "oauth-personal" if kind == "gate, Google account" else "gemini-api-key"}}, "general": {"enableAutoUpdate": False}, "privacy": {"usageStatisticsEnabled": False},
                    "mcpServers": {"shop": {"command": "python3", "args": ["/agents/mcp_shop.py"]}}}, f)
     subprocess.run(["chown", "-R", "1000:1000", HOME + "/.gemini"], check=True)
 
@@ -468,30 +576,33 @@ GEMINI_SCENARIOS = {
 GEMINI_TYPED = {
     # "!" switches to a mode for commands, and Esc leaves it.
     "a command typed with !": (("hello", "!cat config.yaml", "<esc>", "go on"), {
-        "none": [(True, False), (False, False), (False, False), (True, True)], "project": [(True, False), (False, False), (False, False), (False, False)]}),
+        "none": [(True, False), (False, False), (False, False), (True, True)], "project": [(True, False), (False, False), (False, False), (False, False)],
+        "gate": [(True, False), (False, False), (False, False), (True, False)]}),
 }
 
 
 def gemini(names):
     played = failed = 0
     standin = Standin(PORT)
-    for kind in ("none", "project"):
-        gemini_setup()
+    for kind in ("none", "gate", "gate, Google account", "project"):
+        gemini_setup(kind)
         for name, s in GEMINI_SCENARIOS.items():
-            if kind not in s.want or names and not any(n in name for n in names):
+            if by_gate(kind) and gate_wants(kind, name, s.want["project"]):
+                s.want[kind] = gate_wants(kind, name, s.want["project"])
+            if kind not in s.want or not wanted(names, kind, name):
                 continue
             fresh_project()
             gemini_hooks(kind)
             for file, content in s.files.items():
                 put(file, content)
             standin.play(s.steps, s.sub)
-            out = as_dev(GEMINI + ["-p", s.prompt], cwd=PROJECT, env=GEMINI_ENV, stdin=subprocess.DEVNULL)
+            out = as_dev(through_gate(kind, GEMINI) + ["-p", s.prompt], cwd=PROJECT, env=gemini_env(kind), stdin=subprocess.DEVNULL)
             played += 1
-            failed += tell(kind, name, check(standin, s.want[kind], out))
+            failed += tell(kind, name, check(standin, s.want[kind], out) + signed_in(standin, kind))
         for name, (lines, want) in GEMINI_TYPED.items():
-            if kind in want and (not names or any(n in name for n in names)):
+            if kind in want and wanted(names, kind, name):
                 played += 1
-                failed += try_typing(kind, standin, GEMINI, GEMINI_ENV, "Type your message", name, lines, want[kind], before=lambda: gemini_hooks(kind))
+                failed += try_typing(kind, standin, through_gate(kind, GEMINI), GEMINI_ENV, "Type your message", name, lines, want[kind], before=lambda: gemini_hooks(kind))
     return played, failed
 
 

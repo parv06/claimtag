@@ -4,13 +4,15 @@ It answers on this machine only. It keeps every request it gets, and plays a
 "model" that makes the tool calls it was told to make, one step after the
 other. No request leaves the machine and no real model is asked.
 
-It speaks as much of three protocols as the tools need: the Messages API of
-Anthropic, the Responses API of OpenAI and the Gemini API of Google.
+It speaks as much of four protocols as the tools need: the Messages API of
+Anthropic, the Responses API of OpenAI, the Gemini API of Google, and the one
+that Gemini CLI uses when it is signed in with a Google account.
 """
 
 import gzip
 import http.server
 import json
+import sys
 import threading
 import zlib
 
@@ -36,12 +38,20 @@ class Standin:
                 self.answer(200, "text/plain", b"")
 
             def do_GET(self):
-                standin.keep(self.path, None)
+                standin.keep(self.path, None, self.headers)
+                if "/v1internal:" in self.path:
+                    return self.json(200, {})
+                if self.path.endswith("/accounts/check"):
+                    # Codex asks this with a ChatGPT account. It then goes to
+                    # the server that is named here, and not to the address in
+                    # its settings, unless its provider has another name.
+                    return self.json(200, {"default_account_id": "FAKE-account", "account_ordering": ["FAKE-account"], "accounts": [
+                        {"id": "FAKE-account", "plan_type": "plus", "structure": "personal", "workspace_backend_origin": "https://chatgpt.com", "account_routing_override": "NO_CONSTRAINT"}]})
                 self.problem(404)
 
             def do_POST(self):
                 body = self.body()
-                n = standin.keep(self.path, body)
+                n = standin.keep(self.path, body, self.headers)
                 path = self.path.split("?")[0]
                 if n > MOST:
                     return self.problem(400)
@@ -54,7 +64,15 @@ class Standin:
                 if path.endswith("/responses"):
                     return self.reply(*responses(body, standin, n))
                 if path.endswith(":streamGenerateContent") or path.endswith(":generateContent"):
-                    return self.reply(*gemini(body, standin, n, "stream" in path))
+                    if "/v1internal:" not in path:
+                        return self.reply(*gemini(body, standin, n, "stream" in path))
+                    # The same with one more layer around it.
+                    stream, said = gemini(body.get("request") or {}, standin, n, "stream" in path)
+                    return self.reply(stream, [(name, {"response": part}) for name, part in said] if stream else {"response": said})
+                if path.endswith("/v1internal:loadCodeAssist"):
+                    return self.json(200, {"currentTier": {"id": "standard-tier", "name": "stand-in"}, "cloudaicompanionProject": "stand-in"})
+                if "/v1internal:" in path:
+                    return self.json(200, {})
                 self.problem(404)
 
             def reply(self, stream, value):
@@ -106,6 +124,10 @@ class Standin:
         class Server(http.server.ThreadingHTTPServer):
             daemon_threads = True
 
+            def handle_error(self, request, client_address):
+                if not isinstance(sys.exception(), ConnectionError):  # a tool that has ended
+                    super().handle_error(request, client_address)
+
         self.server = Server(("127.0.0.1", port), Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
@@ -115,10 +137,15 @@ class Standin:
         with self.lock:
             self.steps, self.sub, self.requests = list(steps), list(sub), []
 
-    def keep(self, path, body):
+    def keep(self, path, body, headers):
         with self.lock:
-            self.requests.append({"path": path, "body": body})
+            self.requests.append({"path": path, "body": body, "login": headers.get("Authorization") or headers.get("X-Api-Key") or headers.get("X-Goog-Api-Key") or ""})
             return len(self.requests)
+
+    def asked(self, path, login):
+        """Whether a request came to this path, with this in its login."""
+        with self.lock:
+            return any(path in r["path"] and login in r["login"] for r in self.requests)
 
     def step(self, done, is_sub, body):
         """The next step. The arguments of a call may be a function that
