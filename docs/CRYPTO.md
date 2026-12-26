@@ -101,7 +101,7 @@ The MAC is checked at every unlock, before any record is used. It catches what t
 
 ## Masks
 
-A standard mask is `ctag_` and 26 characters of lower-case base32: the first 130 bits of 17 random bytes. A same-shape mask draws each letter and digit independently and uniformly from its class, using rejection sampling on random bytes, and is refused when it would carry fewer than 128 random bits. A mask is never derived from the secret, from a key or from a counter.
+A standard mask is `ctag_` and 26 characters of lower-case base32: the first 130 bits of 17 random bytes. A same-shape mask draws each letter and digit independently and uniformly from its class with `crypto/rand.Int`, and is refused when it would carry fewer than 128 random bits. A mask is never derived from the secret, from a key or from a counter.
 
 ## Revealing
 

@@ -3,6 +3,7 @@ package mask
 import (
 	"errors"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -121,5 +122,86 @@ func TestShapeRefusesWeakValues(t *testing.T) {
 	// A long prefix can also leave too little room.
 	if _, err := Shape([]byte("sk_"+"test_FAKEabcDEF123456ghiJKL7890"), 20); !errors.Is(err, ErrShapeTooWeak) {
 		t.Errorf("long prefix: error = %v, want ErrShapeTooWeak", err)
+	}
+}
+
+func TestLen(t *testing.T) {
+	if Len != 31 {
+		t.Errorf("Len = %d: a standard mask is ctag_ and 26 characters, 31 in all", Len)
+	}
+	m, err := New()
+	if err != nil || len(m) != Len {
+		t.Errorf("New() = %q, %v: want %d characters", m, err, Len)
+	}
+}
+
+func TestShapeRefusesAPrefixOutsideTheValue(t *testing.T) {
+	value := []byte("FAKEabcdefghijklmnopqrstuvwxyzABCDEFGHIJ")
+	for _, keep := range []int{-1, len(value) + 1} {
+		if _, err := Shape(value, keep); err == nil || errors.Is(err, ErrShapeTooWeak) {
+			t.Errorf("Shape(value, %d) error = %v, want a refusal of the prefix length", keep, err)
+		}
+	}
+	// The whole value kept: nothing random is left.
+	if _, err := Shape(value, len(value)); !errors.Is(err, ErrShapeTooWeak) {
+		t.Errorf("Shape with everything kept: error = %v, want ErrShapeTooWeak", err)
+	}
+}
+
+func TestShapeNeeds128Bits(t *testing.T) {
+	// A small letter is worth log2(26) = 4.70 bits: 27 of them are 126.9
+	// bits, 28 are 131.6. A digit is worth 3.32 bits: 38 are 126.2, 39 are 129.6.
+	for _, c := range []struct {
+		value string
+		ok    bool
+	}{
+		{strings.Repeat("a", 27), false},
+		{strings.Repeat("a", 28), true},
+		{strings.Repeat("7", 38), false},
+		{strings.Repeat("7", 39), true},
+		{"keep-" + strings.Repeat("a", 28), true}, // the hyphen is copied and counts for nothing
+		{strings.Repeat("-", 100) + strings.Repeat("a", 27), false},
+	} {
+		_, err := Shape([]byte(c.value), 0)
+		if c.ok && err != nil {
+			t.Errorf("Shape of %d characters %q...: %v", len(c.value), c.value[:1], err)
+		}
+		if !c.ok && !errors.Is(err, ErrShapeTooWeak) {
+			t.Errorf("Shape of %d characters %q...: error = %v, want ErrShapeTooWeak", len(c.value), c.value[:1], err)
+		}
+	}
+	// The kept prefix does not count.
+	if _, err := Shape([]byte(strings.Repeat("a", 30)), 3); !errors.Is(err, ErrShapeTooWeak) {
+		t.Errorf("30 letters with 3 kept leave 27: error = %v, want ErrShapeTooWeak", err)
+	}
+	if _, err := Shape([]byte(strings.Repeat("a", 30)), 2); err != nil {
+		t.Errorf("30 letters with 2 kept leave 28: %v", err)
+	}
+}
+
+func TestShapeDrawsEveryCharacterOfAClass(t *testing.T) {
+	original := []byte(strings.Repeat("a", 20) + strings.Repeat("A", 20) + strings.Repeat("0", 20))
+	seen := make([]map[byte]bool, len(original))
+	for i := range seen {
+		seen[i] = map[byte]bool{}
+	}
+	for n := 0; n < 1500; n++ {
+		m, err := Shape(original, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range original {
+			seen[i][m[i]] = true
+		}
+	}
+	// A given character is missing from 1500 draws once in 10^25 runs at most.
+	for i, s := range seen {
+		want := 26
+		if i >= 40 {
+			want = 10
+		}
+		if len(s) != want {
+			t.Errorf("position %d took %d different characters in 1500 masks, want all %d of its class", i, len(s), want)
+		}
 	}
 }

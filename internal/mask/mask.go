@@ -10,6 +10,7 @@ import (
 	"encoding/base32"
 	"errors"
 	"math"
+	"math/big"
 	"strings"
 )
 
@@ -100,30 +101,18 @@ func Shape(original []byte, keep int) (string, error) {
 				out[i] = original[i]
 				continue
 			}
-			j, err := randIndex(len(cl))
+			// rand.Int draws without bias: every character of the class is
+			// equally likely.
+			j, err := rand.Int(rand.Reader, big.NewInt(int64(len(cl))))
 			if err != nil {
 				return "", err
 			}
-			out[i] = cl[j]
+			out[i] = cl[j.Int64()]
 		}
 		// With 128 random bits this never repeats in practice, but a mask equal
 		// to its original would be a disaster, so it is checked.
 		if string(out) != string(original) {
 			return string(out), nil
-		}
-	}
-}
-
-// randIndex returns a uniform random number in [0, n) for n <= 256.
-func randIndex(n int) (int, error) {
-	limit := 256 - 256%n
-	var b [1]byte
-	for {
-		if _, err := rand.Read(b[:]); err != nil {
-			return 0, err
-		}
-		if int(b[0]) < limit {
-			return int(b[0]) % n, nil
 		}
 	}
 }
