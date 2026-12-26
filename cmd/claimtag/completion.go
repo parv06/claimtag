@@ -39,7 +39,7 @@ var completions = map[string]struct{ subs, flags string }{
 	"recover":    {"", "--passphrase-fd --recovery-key-fd --passphrase-only --no-recovery-key --allow-pipe"},
 	"remove":     {"", ""},
 	"reveal":     {"", "--passphrase-fd --allow-pipe"},
-	"run":        {"", "--gate --mask --broker-socket"},
+	"run":        {"", "--gate --isolated --mask --image --writable-git --show --broker-socket"},
 	"scan":       {"", "--project --staged --changed --commits --ai-tools --message --pushed --received --hg-commit --svn-commit --tortoise-svn --strict --possible --personal --json --sarif --exclude --require-vault --help"},
 	"service":    {"install uninstall status", "--broker --gate --gate-keys --gate-web --yes"},
 	"status":     {"", "--gates --json"},

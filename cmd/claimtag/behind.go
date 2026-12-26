@@ -7,11 +7,11 @@ import (
 	"os/signal"
 )
 
-// runBehind runs a command while this program stays, and ends with the
-// command's exit status. The keys that interrupt a program reach the command
+// runBehind runs a command while this program stays, calls after, and ends with
+// the command's exit status. The keys that interrupt a program reach the command
 // by themselves, because both belong to the same terminal; what is sent to this
 // program alone is passed on.
-func runBehind(path string, args, env []string) error {
+func runBehind(path string, args, env []string, after func()) error {
 	cmd := exec.Command(path, args[1:]...)
 	cmd.Args[0] = args[0]
 	cmd.Env = env
@@ -28,6 +28,7 @@ func runBehind(path string, args, env []string) error {
 		}
 	}()
 	err := cmd.Wait()
+	after()
 	var exit *exec.ExitError
 	switch {
 	case errors.As(err, &exit):

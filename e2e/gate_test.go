@@ -402,3 +402,69 @@ func TestGateThroughTheSocket(t *testing.T) {
 	}
 	w.assertClean()
 }
+
+// The command for a container, without starting one. What such a container can
+// reach is tried with the real tools by packaging/test-isolation.sh.
+func TestIsolatedShown(t *testing.T) {
+	w := start(t)
+	w.setup()
+	name := fx.Secrets[0].Name
+	project := w.path("my shop")
+	for _, dir := range []string{project + "/.git/hooks", project + "/lib/.git", w.home + "/.ssh"} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.extraEnv = []string{"XDG_DATA_HOME=" + w.path("data"), "HOME=" + w.home, "TERM=xterm"}
+	in := func(dir string, args ...string) result {
+		cmd := exec.Command(filepath.Join(binDir, "claimtag"), append([]string{"run"}, args...)...)
+		cmd.Dir = dir
+		return w.runCmd(cmd, "", "", true)
+	}
+	if runtime.GOOS != "linux" {
+		if res := in(project, "--isolated", "--show", "--image", "img", "--", "claude"); res.code != 1 || !strings.Contains(res.stderr, "--isolated needs Linux") {
+			t.Errorf("on this system: %+v", res)
+		}
+		return
+	}
+	res := in(project, "--isolated", "--show", "--image", "img", "--mask", "ANTHROPIC_API_KEY="+name, "--", "claude", "-p", "hi")
+	project, _ = filepath.EvalSymlinks(project)
+	for _, line := range []string{
+		"--network none", "--cap-drop ALL", "--read-only", "--env TERM=xterm", "--env HOME=/home/isolated",
+		"--env ANTHROPIC_API_KEY=" + w.maskOf(name), "--env CLAIMTAG_MASKED=ANTHROPIC_API_KEY",
+		"--mount 'type=bind,src=" + project + ",dst=" + project + "'",
+		"--mount 'type=bind,src=" + project + "/.git,dst=" + project + "/.git,readonly'",
+		"--mount 'type=bind,src=" + project + "/lib/.git,dst=" + project + "/lib/.git,readonly'",
+		"--mount type=bind,src=" + w.path("share") + ",dst=/run/claimtag,readonly",
+		"--mount type=bind,src=" + w.path("data/claimtag-isolated/claude") + ",dst=/home/isolated",
+	} {
+		if !strings.Contains(res.stdout, "\n    "+line+" \\\n") {
+			t.Errorf("no line %s in\n%s%s", line, res.stdout, res.stderr)
+		}
+	}
+	if !strings.HasSuffix(res.stdout, "\n    img claimtag run --gate --broker-socket /run/claimtag -- claude -p hi\n") {
+		t.Errorf("the end: %s", res.stdout)
+	}
+	if _, err := os.Stat(w.path("data")); err == nil {
+		t.Error("--show made a folder")
+	}
+	if res := in(project, "--isolated", "--show", "--writable-git", "--image", "img", "--", "claude"); res.code != 0 || strings.Contains(res.stdout, ".git") {
+		t.Errorf("--writable-git: %+v", res)
+	}
+	for _, c := range []struct {
+		dir, err string
+		args     []string
+	}{
+		{w.home, "which is protected", []string{"--isolated", "--show", "--image", "img", "--", "claude"}},
+		{w.home + "/.ssh", "is a protected place", []string{"--isolated", "--show", "--image", "img", "--", "claude"}},
+		{project, "belong to --isolated", []string{"--show", "--", "claude"}},
+		{project, "do not go together", []string{"--isolated", "--broker-socket", w.path("share"), "--", "claude"}},
+		{project, `there is no secret "NO_SUCH"`, []string{"--isolated", "--show", "--image", "img", "--mask", "NO_SUCH", "--", "claude"}},
+		{project, "usage: claimtag run", []string{"--isolated"}},
+	} {
+		if res := in(c.dir, c.args...); res.code != 1 || !strings.Contains(res.stderr, c.err) {
+			t.Errorf("%q in %s: %+v", c.args, c.dir, res)
+		}
+	}
+	w.assertClean()
+}

@@ -24,7 +24,9 @@ import (
 	"claimtag/internal/ipc"
 )
 
-const runHelp = `usage: claimtag run [--gate] [--mask NAME]... [--broker-socket PATH] -- COMMAND [ARGS...]
+const runUsage = "usage: claimtag run [--gate | --isolated] [--mask NAME]... -- COMMAND [ARGS...]"
+
+const runHelp = runUsage + `
 
 Starts COMMAND with the addresses of the broker in its environment:
 
@@ -50,12 +52,23 @@ Starts COMMAND with the addresses of the broker in its environment:
                   reads its key from there. A gate takes the mask of a tool's
                   own key when the secret is bound to the service:
                   claimtag run --gate --mask ANTHROPIC_API_KEY -- claude
-                  May be given several times.
+                  May be given several times. CLAIMTAG_MASKED names the
+                  variables that were set.
+--isolated        starts an AI tool in a container that has no network (Linux,
+                  with Docker). It can send something to its AI service through
+                  the gate and to the hosts that you bound, and to nobody else.
+                  It sees the folder you are in, and none of your other files:
+                  claimtag run --isolated --mask ANTHROPIC_API_KEY -- claude
+                  docs/ISOLATION.md says what the container gets.
+  --image IMAGE   an image that has the tool. Without it, Claude Code, Codex
+                  and Gemini CLI are taken from this machine
+  --writable-git  let the tool commit. It can then also write a hook, which git
+                  runs outside the container
+  --show          print the command for Docker, and start nothing
 --broker-socket PATH
-                  for a container without a network: reach the broker through
-                  this socket, or the one in this folder. The vault's service
-                  shows the path in 'claimtag status'; docs/ISOLATION.md says
-                  how a container gets it.
+                  for a container that you start yourself: reach the broker
+                  through this socket, or the one in this folder. 'claimtag
+                  status' shows the path.
 `
 
 type nameList []string
@@ -69,6 +82,11 @@ func cmdRun(args []string) error {
 	fs.SetOutput(io.Discard)
 	gated := fs.Bool("gate", false, "")
 	sock := fs.String("broker-socket", "", "")
+	isolated := fs.Bool("isolated", false, "")
+	var box isolation
+	fs.StringVar(&box.image, "image", "", "")
+	fs.BoolVar(&box.writableGit, "writable-git", false, "")
+	fs.BoolVar(&box.show, "show", false, "")
 	var masks nameList
 	fs.Var(&masks, "mask", "")
 	switch err := fs.Parse(args); {
@@ -78,12 +96,20 @@ func cmdRun(args []string) error {
 	case err != nil:
 		return err
 	}
-	if args = fs.Args(); len(args) == 0 {
-		return errors.New("usage: claimtag run [--gate] [--mask NAME]... [--broker-socket PATH] -- COMMAND [ARGS...]")
+	switch args = fs.Args(); {
+	case len(args) == 0:
+		return errors.New(runUsage)
+	case !*isolated && box != isolation{}:
+		return errors.New("--image, --writable-git and --show belong to --isolated")
+	case *isolated && *sock != "":
+		return errors.New("--isolated and --broker-socket do not go together: the container gets the socket by itself")
 	}
-	path, err := exec.LookPath(args[0])
-	if err != nil {
-		return err
+	var path string
+	var err error
+	if !*isolated {
+		if path, err = exec.LookPath(args[0]); err != nil {
+			return err
+		}
 	}
 	var w *ways
 	var relay *relay
@@ -95,7 +121,7 @@ func cmdRun(args []string) error {
 	if err != nil {
 		return err
 	}
-	env := append(w.env(), directly(os.LookupEnv)...)
+	var masked, names []string
 	for _, m := range masks {
 		variable, name, two := strings.Cut(m, "=")
 		if !two {
@@ -108,13 +134,20 @@ func cmdRun(args []string) error {
 		if !found {
 			return fmt.Errorf("--mask: there is no secret %q in the vault", name)
 		}
-		env = append(env, variable+"="+mask)
+		masked, names = append(masked, variable+"="+mask), append(names, variable)
 	}
+	if len(masked) > 0 {
+		masked = append(masked, maskedVar+"="+strings.Join(names, " "))
+	}
+	if *isolated {
+		return w.runIsolated(args, masked, box)
+	}
+	env := append(append(w.env(), directly(os.LookupEnv)...), masked...)
 	if *gated {
 		if len(w.gates) == 0 {
 			return errors.New("this service has no gates: it was started with --broker off or --gate off")
 		}
-		extra, line, err := w.toGates(args, ownSettings(), codexLogin(path))
+		extra, line, err := w.toGates(args, ownSettings().with(masked), codexLogin(path))
 		if err != nil {
 			return err
 		}
@@ -125,10 +158,14 @@ func cmdRun(args []string) error {
 	}
 	env = runEnv(os.Environ(), env, runtime.GOOS == "windows")
 	if relay != nil {
-		return runBehind(path, args, env) // the relay has to stay
+		return runBehind(path, args, env, func() {}) // the relay has to stay
 	}
 	return execCommand(path, args, env)
 }
+
+// maskedVar names the variables that hold the mask of a key and not a key. It
+// tells a 'claimtag run' in a container what the one outside has put there.
+const maskedVar = "CLAIMTAG_MASKED"
 
 // The variables that lead a tool, or the library it is built on, to another
 // address than its service's own. docs/GATE.md says where each is documented.
@@ -206,7 +243,7 @@ func isLoopbackHost(host string) bool {
 // toolName is the name of a program as it is known on every system.
 func toolName(program string) string {
 	name := strings.ToLower(filepath.Base(program))
-	for _, end := range []string{".exe", ".cmd", ".ps1"} {
+	for _, end := range []string{".exe", ".cmd", ".ps1", ".js"} {
 		name = strings.TrimSuffix(name, end)
 	}
 	return name

@@ -15,7 +15,7 @@ import (
 
 func init() {
 	register("bind", "bind NAME --alias A --host H (--path /P --header HDR | --scheme postgres)", "say where the broker may send a secret (see 'claimtag bind --help')", cmdBind)
-	register("run", "run [--gate] [--mask NAME] -- COMMAND", "start a command with the broker's addresses in its environment; with --gate also an AI tool, so that all it sends is cleaned", cmdRun)
+	register("run", "run [--gate | --isolated] [--mask NAME] -- COMMAND", "start a command with the broker's addresses in its environment; with --gate also an AI tool, so that all it sends is cleaned; with --isolated in a container without a network", cmdRun)
 }
 
 const bindHelp = `usage: claimtag bind NAME --alias A --host H --path /P --header HDR [options]
@@ -135,6 +135,7 @@ type ways struct {
 	bindings []string
 	gates    []ipc.Gate
 	masks    map[string]string // by the secret's name; not known in a container
+	socket   string            // the one that a container may have, or ""
 }
 
 // askVault asks the vault's service where its brokers are.
@@ -146,7 +147,7 @@ func askVault() (*ways, error) {
 	if st.Status.Broker == "" && st.Status.PGBroker == "" {
 		return nil, errors.New("the broker is switched off in this service")
 	}
-	w := &ways{broker: st.Status.Broker, pg: st.Status.PGBroker, gates: st.Status.Gates, masks: map[string]string{}}
+	w := &ways{broker: st.Status.Broker, pg: st.Status.PGBroker, gates: st.Status.Gates, masks: map[string]string{}, socket: st.Status.BrokerSocket}
 	list, err := call(&ipc.Request{Op: ipc.OpList})
 	if err != nil {
 		return nil, err

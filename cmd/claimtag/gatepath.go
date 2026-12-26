@@ -39,6 +39,18 @@ func ownSettings() *toolSettings {
 
 func (s *toolSettings) get(name string) string { v, _ := s.look(name); return v }
 
+// with returns the settings with more variables, which come first.
+func (s *toolSettings) with(env []string) *toolSettings {
+	more, look := *s, s.look
+	more.look = func(name string) (string, bool) {
+		if v := valueOf(env, name); v != "" {
+			return v, true
+		}
+		return look(name)
+	}
+	return &more
+}
+
 // folder is where a tool keeps its settings: the folder a variable names, or
 // one in the home folder.
 func (s *toolSettings) folder(variable, usual string) string {
@@ -225,6 +237,13 @@ func (w *ways) codexOptions(s *toolSettings, args []string, login func() string)
 		}
 		return nil
 	}
+	// The login that Codex has, or a variable with the mask of a key.
+	auth, byKey := "requires_openai_auth=true", s.get("CODEX_API_KEY") != "" && slices.Contains(args, "exec")
+	for _, name := range strings.Fields(s.get(maskedVar)) {
+		if name == "OPENAI_API_KEY" || name == "CODEX_API_KEY" {
+			auth, byKey = "env_key="+tomlText(name), true
+		}
+	}
 	provider := set["model_provider"]
 	entry := "model_providers." + provider.value
 	switch provider.value {
@@ -239,7 +258,7 @@ func (w *ways) codexOptions(s *toolSettings, args []string, login func() string)
 			if to, err = lead(own); err != nil {
 				return nil, err
 			}
-		} else if byKey := s.get("CODEX_API_KEY") != "" && slices.Contains(args, "exec"); !byKey && strings.Contains(login(), "ChatGPT") {
+		} else if !byKey && strings.Contains(login(), "ChatGPT") {
 			g, there := w.gate("chatgpt")
 			if !there {
 				return nil, errors.New("Codex is signed in with ChatGPT, and this service has no gate to ChatGPT")
@@ -254,7 +273,7 @@ func (w *ways) codexOptions(s *toolSettings, args []string, login func() string)
 			return nil, err
 		}
 		put = append(put, option{"model_provider", tomlText(codexProvider)}, option{entry,
-			fmt.Sprintf(`{name="claimtag gate",base_url=%s,wire_api="responses",requires_openai_auth=true}`, tomlText(to))})
+			fmt.Sprintf(`{name="claimtag gate",base_url=%s,wire_api="responses",%s}`, tomlText(to), auth)})
 	default:
 		own := entry + ".base_url"
 		if set[own].value == "" || !plainName.MatchString(provider.value) {

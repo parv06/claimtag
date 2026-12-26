@@ -24,6 +24,9 @@ if [ -n "$version" ]; then
     flags="$flags -X claimtag/internal/daemon.Version=$version -X main.version=$version"
 fi
 mkdir -p "$prefix/bin"
+# Without the C library of this machine, as the packages are built: claimtag also
+# runs in a container ("claimtag run --isolated"), which has another one.
+export CGO_ENABLED=0
 go build -trimpath -ldflags "$flags" -o "$prefix/bin/" ./cmd/...
 
 echo "Installed into $prefix/bin: $(cd "$prefix/bin" && ls claimtag* | tr '\n' ' ')"
