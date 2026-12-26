@@ -42,7 +42,7 @@ A **binding** says where the broker may send the original:
 | --- | --- | --- |
 | `alias` | `stripe` | First path segment of the broker URL. Lower-case letters, digits, `-` |
 | `scheme` | `https` | `https` only, except `http` to a loopback address for tests |
-| `host` | `api.stripe.com` | Exact match, with optional port. No wildcard in version 1 |
+| `host` | `api.stripe.com` | Exact match, with optional port. No wildcard in version 1. A name, an IPv4 address, or `[::1]`; no other IPv6 address so far |
 | `methods` | `GET, POST` | Exact list |
 | `path_prefix` | `/v1/` | Compared after path cleaning, on a segment boundary |
 | `header` | `Authorization` | The header in which the mask arrives and the original leaves |
@@ -200,10 +200,13 @@ Then the broker builds the outgoing request to `scheme://host/<rest>`, puts the 
 - If the answer contains the original, in headers or body, it is replaced by the mask through the matcher.
 - Hop-by-hop headers are dropped. The caller cannot set the outgoing `Host`.
 - The upstream address is resolved by the broker. A binding to a public host that resolves to a loopback or private address is refused unless the binding says so.
+- A host name is never followed to `::1`; only a binding to `[::1]` goes there.
+- Before a connection to an address of this machine, the processes that listen there are looked up (Linux). If one was started by a known AI tool, the request is refused. `claimtagd --agent-listeners allow` switches this off. `BROKER.md`, "Destinations on this machine", has the limits.
+- A caller that is not the owner is answered and closed before a byte of it is read. Each broker holds at most 512 connections.
 
 ### PostgreSQL
 
-A second listener on `127.0.0.1` speaks the PostgreSQL protocol. The app connects with the mask as its password; the mask selects the secret. After the checks (caller's user, protocol version, unlocked vault, known mask, a `postgres` binding, the binding's database and user), the broker connects to the bound server over verified TLS, logs in with the original (SCRAM-SHA-256, MD5, or clear text inside TLS) and passes the connection through. It passes on requests to cancel a query, refuses plain statements that set a role's password, and closes a connection whose secret is locked, removed or rebound. Every connection and every refusal is logged with `"op": "pg-broker"`. Details and limits are in `BROKER.md`.
+A second listener on `127.0.0.1` speaks the PostgreSQL protocol. The app connects with the mask as its password; the mask selects the secret. After the checks (caller's user, protocol version, unlocked vault, known mask, a `postgres` binding, the binding's database and user), the broker connects to the bound server over verified TLS, logs in with the original (SCRAM-SHA-256; MD5 or clear text only inside TLS; each step once and in the standard's order; at least 4096 rounds) and passes the connection through. It passes on requests to cancel a query, refuses plain statements that set a role's password, and closes a connection whose secret is locked, removed or rebound, including one whose login was still under way. Every connection and every refusal is logged with `"op": "pg-broker"`. Details and limits are in `BROKER.md`.
 
 ## 10. Audit log
 

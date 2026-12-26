@@ -24,7 +24,7 @@ The app sends its requests to `$CLAIMTAG_URL_STRIPE/v1/...` with the mask from i
 
 A request is refused, and logged, unless all of these hold:
 
-1. The caller's socket belongs to the vault's user (read from the kernel's socket table).
+1. The caller's socket belongs to the vault's user (read from the kernel's socket table). A connection of another user, or of a caller that cannot be identified, is answered with `403` and closed before a byte of it is read.
 2. It is not a proxy-style request (`CONNECT`, or a full URL in the request line).
 3. The `Host` header is exactly the broker's own `127.0.0.1:PORT`. This stops a web page that points a host name at the loopback address.
 4. There is no `Origin` and no `Sec-Fetch-Site` header: requests from a web page are refused.
@@ -40,9 +40,33 @@ Then the broker connects to the bound host itself:
 - Never through a proxy, whatever `HTTPS_PROXY` says.
 - The address is checked when the connection is made, after name resolution. A public host name that resolves to a loopback, private or link-local address is refused, unless the binding says `--allow-private` or names such an address in so many words.
 - `http` is accepted only when the bound host is a loopback address.
+- A host name never leads to `::1`, and on Linux the program that listens on this machine must not have been started by an AI tool. Both are explained in the next section.
 - A redirect is never followed. The redirect answer goes back to the caller as it is.
 
 The answer is streamed back. If the host repeats the original in a header or in the body, in clear or in an ordinary encoding, it is replaced by the mask.
+
+## Destinations on this machine
+
+A binding to `http://127.0.0.1:8080`, or to a database on `localhost`, sends the original to whichever program holds that port. Nothing like a certificate says who that is. Two rules follow, for both brokers.
+
+**A host name never leads to the IPv6 loopback address.** `localhost` stands for `127.0.0.1` and for `::1`, and which of them is tried first differs from one system to the next. A program that listens on the one your service does not use would be handed the request. So a name is only ever followed to `127.0.0.1`. If your service listens on `::1` alone, name that address in the binding:
+
+    claimtag bind LOCAL_KEY --alias local --scheme http --host '[::1]:8080' ...
+
+`[::1]` is the only IPv6 address a binding may name so far.
+
+**The program that listens must not have been started by an AI tool** (Linux). On this machine a port belongs to whoever listens on it first: an AI tool would only have to listen on the port of a service that is not running, and then ask the broker for a request. Before the broker connects to an address of this machine, it looks up the processes that listen there. If one of them, or a program above it, is a known AI tool, the request is refused with `502` and logged with the tool's name. The same holds when you let an AI tool start your development server and then send a real key to it: start that server yourself, in a terminal that no AI tool controls.
+
+`claimtagd --agent-listeners allow` switches the second rule off, for a machine where every terminal belongs to an AI tool. The tests of this project use it, because their stand-in servers run inside the test.
+
+What the lookup cannot see, so that it stays a second line and not a boundary:
+
+- **A listener of another user.** A container's published port is held by a program of root. Only the user id of such a listener can be read, and the request goes through.
+- **A program that detached from the tool that started it.** Only the chain of parents gives a tool away.
+- **A listener that appears in the instant between the lookup and the connection.**
+- **macOS and Windows**: the lookup is not written for them yet. See `PLATFORMS.md`.
+
+The first line is yours: bind a destination on this machine only for a secret that is of no use anywhere else, such as the password of a development database.
 
 ## What the log holds
 
@@ -58,6 +82,9 @@ One entry per request, allowed or refused: time, the caller (user id certain; pr
 - **The caller's process is best effort.** Several processes can share a socket, and a process that marked itself non-dumpable cannot be looked into.
 - **The original is copied to ordinary memory** for the time of the request, because Go's HTTP client takes headers as strings.
 - **The request body is passed on as it is.** A mask in the body is not replaced.
+- **512 connections at one time.** One more is answered with `503` and closed. The same number holds for the PostgreSQL broker. The service needs the remaining file descriptors for its own work.
+- **No time limit on a request's body or on an answer.** Uploads and streamed answers may take long. The headers of a request must arrive within 10 seconds.
+- **What callers that are not the owner write to the log is limited**: five entries at once, then one every 30 seconds, with a count of those left out. Another user of this machine cannot push the owner's history out of the log.
 
 ## PostgreSQL
 
@@ -84,7 +111,7 @@ The mask tells the broker which secret is meant. The broker connects to `db.exam
 
 A connection is refused, and logged, unless all of these hold:
 
-1. The caller's socket belongs to the vault's user.
+1. The caller's socket belongs to the vault's user. A connection of another user is answered with an error and closed before a byte of it is read.
 2. The startup message is version 3 of the protocol, names a user, and does not ask for replication.
 3. The vault is unlocked, and the password is a mask of this vault.
 4. The secret behind the mask has a `postgres` binding.
@@ -93,8 +120,10 @@ A connection is refused, and logged, unless all of these hold:
 Then the broker connects to the bound server:
 
 - **TLS first, with the system's certificate store and the normal checks**, and the certificate must name the bound host. A server that does not offer TLS is refused. `--tls off` turns this off, and is accepted only when the bound host is a loopback address.
-- **The address is checked when the connection is made**, as for HTTP: a public host name that resolves to a private address is refused unless the binding says `--allow-private` or names such an address.
-- **Login methods:** SCRAM-SHA-256 (the default of PostgreSQL 14 and later), MD5 (older servers), and a clear-text password only inside TLS. With SCRAM the password itself is never sent, and the broker checks the server's proof that it knows the password too.
+- **The address is checked when the connection is made**, as for HTTP: a public host name that resolves to a private address is refused unless the binding says `--allow-private` or names such an address. The two rules for destinations on this machine hold here too.
+- **Login methods:** SCRAM-SHA-256 (the default of PostgreSQL 14 and later). MD5 and a clear-text password only inside TLS. With SCRAM the password itself is never sent, and the broker checks the server's proof that it knows the password too.
+- **The login follows the standard's order, and the original is used once.** A server is refused when it skips its own proof, sends its messages out of order, asks for the password a second time (another salt, or another method on top), or asks for fewer than 4096 rounds of hashing.
+- **The original is used only while the secret is bound as it was** when the connection began. If the vault locks, or the secret is removed or bound differently, while a login is under way, the login is refused at its end and the app gets an error.
 - **The server's own refusal** ("password authentication failed", "database does not exist") goes back to the app as it is.
 
 ### What the broker does after the login
@@ -119,5 +148,7 @@ Both ends are on this machine, and the password on that hop is a mask. The broke
 - **Queries and results are not examined.** An original that a query returns (a secret stored in a table) reaches the app unmasked.
 - **Only the first 64 KiB of a statement are looked at** by the guard.
 - **Passwords with non-ASCII characters are refused** for SCRAM, because the broker does not yet normalise them the way the standard requires.
+- **A server with `scram_iterations` below 4096 is refused.** PostgreSQL 16 and later let a server lower the number. With fewer rounds the proof that the broker sends would make the password cheap to guess for whoever receives it.
+- **Without TLS, whoever holds the port takes part in the login.** `--tls off` is accepted for a loopback address only, and there the broker answers SCRAM alone. The program on the port still receives a proof from which a weak password can be guessed (4096 rounds a guess), and it can pass the login on to the real server. Use `--tls off` only for a database whose password is of no use anywhere else.
 - **No channel binding** (`SCRAM-SHA-256-PLUS`), no GSSAPI, no client certificates, no replication connections.
 - **Tested with** PostgreSQL 16 and `psql` (libpq) by `packaging/test-postgres.sh`. Other drivers use the same messages, but have not been run here.

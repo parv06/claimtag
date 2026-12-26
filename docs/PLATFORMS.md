@@ -20,6 +20,7 @@ Until the experimental jobs are green and someone has used it on a real machine,
 | Who may connect | The socket file is for your user only (mode 0600) | The same | The folder has an access list of its own: you, the system account and Administrators |
 | Who is calling, on the socket | `SO_PEERCRED` for the user, and a process handle (`SO_PEERPIDFD`, Linux 6.5+) | `LOCAL_PEERCRED` for the user, `LOCAL_PEERPID` for the process | The peer's process id (`SIO_AF_UNIX_GETPEERPID`), then the user from that process's token |
 | Who is calling, on the broker | The kernel's socket table, `/proc/net/tcp` | The system's own `/usr/sbin/lsof`, once per connection | The system's connection table (`GetExtendedTcpTable`) |
+| Who listens on a local destination, before an original goes there | The kernel's socket table and the open files of your processes | **Not looked up** | **Not looked up** |
 | Keys kept out of swap | `mlock` | `mlock` | `VirtualLock` |
 | Keys kept out of crash dumps | `MADV_DONTDUMP`, core dumps off | Core dumps off | Crash dialog off |
 | Memory closed to your other programs | Yes: the process is marked non-dumpable | Mostly: debuggers are refused (`PT_DENY_ATTACH`) | **No** |
@@ -49,13 +50,15 @@ Read these before you rely on macOS or Windows.
 
 4. **macOS: the broker asks `lsof`.** macOS has no table of connections that a program may read without special rights. For each new connection to the broker, the vault runs the system's own `lsof` to find the caller. That costs time on the first request of a connection (not measured yet) and it finds only programs of your own user; anyone else is refused as unidentified.
 
-5. **Windows needs a recent build.** AF_UNIX sockets need Windows 10 version 1803 or newer. Asking for the peer's process id needs a newer build still. On a build without it the vault cannot identify callers and refuses every request. That is the safe direction, but the tool is then of no use there.
+5. **macOS and Windows: a local destination is not looked at.** On Linux the broker refuses to send an original to a program on this machine that an AI tool started (`BROKER.md`, "Destinations on this machine"). That lookup is not written for macOS and Windows yet. There, a binding to `127.0.0.1` or `localhost` reaches whichever program holds the port. The rule that a host name never leads to `::1` holds on all three.
 
-6. **Windows: no passphrase from a script.** `--passphrase-fd` relies on numbered file descriptors, which Windows programs do not inherit in the same way. On Windows the passphrase is typed at the console.
+6. **Windows needs a recent build.** AF_UNIX sockets need Windows 10 version 1803 or newer. Asking for the peer's process id needs a newer build still. On a build without it the vault cannot identify callers and refuses every request. That is the safe direction, but the tool is then of no use there.
 
-7. **File rights on Windows.** Windows has no mode bits. When the vault creates its folder, it gives the folder an access list of its own with three entries: you, the system account and the Administrators group. The vault file, the socket and the log take their list from the folder. A folder that already exists is not changed: if you point `CLAIMTAG_HOME` at one that other users can open, `claimtag status` prints a warning and it is yours to fix. The same rule holds on Linux and macOS with mode 0700. This code has been compiled and run under Wine, which does not keep Windows access lists; its first real check is the Windows job in CI.
+7. **Windows: no passphrase from a script.** `--passphrase-fd` relies on numbered file descriptors, which Windows programs do not inherit in the same way. On Windows the passphrase is typed at the console.
 
-8. **Not available outside Linux:** the `.deb`, the separate-user service, and the `--owner` options of `claimtagd`.
+8. **File rights on Windows.** Windows has no mode bits. When the vault creates its folder, it gives the folder an access list of its own with three entries: you, the system account and the Administrators group. The vault file, the socket and the log take their list from the folder. A folder that already exists is not changed: if you point `CLAIMTAG_HOME` at one that other users can open, `claimtag status` prints a warning and it is yours to fix. The same rule holds on Linux and macOS with mode 0700. This code has been compiled and run under Wine, which does not keep Windows access lists; its first real check is the Windows job in CI.
+
+9. **Not available outside Linux:** the `.deb`, the separate-user service, and the `--owner` options of `claimtagd`.
 
 ## Hooks, browsers and editors
 
