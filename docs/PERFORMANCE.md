@@ -1,6 +1,6 @@
 # Matcher: what it finds, how fast, and its limits
 
-Measured on 25 December 2026 on the development machine: AMD Ryzen 5 7530U, Go 1.27.5, Linux 7.0. Repeat with:
+Measured on 26 December 2026 on the development machine: AMD Ryzen 5 7530U, Go 1.27.5, Linux 7.0. Repeat with:
 
     go test -bench=. -benchmem ./internal/match/
     go test -run TestNoFalseAlarmOnGoSource -v ./internal/match/
@@ -15,17 +15,17 @@ A known secret is found by exact comparison in the text as it is, and in what th
 | plain | |
 | base64, standard and URL-safe | with or without padding, at every alignment, wrapped over lines |
 | hex | both cases; unbroken, or pairs separated by space, comma, colon or dash, or written as `0x..` |
-| URL-encoding | `%XX` in either case, `+` as space |
-| backslash escapes | `\uXXXX` with surrogate pairs, `\xXX`, and the one-letter escapes of JSON, JavaScript, C and Python |
+| URL-encoding | `%XX` in either case, `+` as space, also in a form value that holds a `+` and no `%XX` |
+| backslash escapes | `\uXXXX` with surrogate pairs, `\U0001F600`, `\u{1F600}`, `\xXX`, and the one-letter escapes of JSON, JavaScript, C and Python |
 | HTML character references | decimal, hex, and the five named ones |
 | base32 | standard alphabet |
-| gzip and zlib | inside another encoding, such as base64; up to 1 MiB after inflating |
+| gzip and zlib | inside another encoding, such as base64; one stream up to 1 MiB after inflating, all streams of one text up to 8 MiB |
 | UTF-16 | as produced by PowerShell's encoded commands |
 | zero-width characters and full-width letters | the only two deliberate disguises that are undone |
 
 The leak bench reports 15 of 15 ordinary encodings masked and 2 of 13 deliberate tricks (`leak-bench/results/`).
 
-An encoded secret is replaced by the mask in clear. The replacement covers exactly the characters that carried the secret; a compressed stream is replaced as a whole.
+An encoded secret is replaced by the mask in clear. The replacement covers exactly the characters that carried the secret; a compressed stream is replaced as a whole. When a secret can be reached in two ways, the report names the shorter one.
 
 ## How the secrets are held
 
@@ -53,29 +53,37 @@ An exact matcher gives a false alarm only when a secret's bytes really occur in 
 | Go source, 8 MB in 700 files | 1 | 53 MB/s | 21 MB |
 | Go source | 10 | 47 MB/s | 21 MB |
 | Go source | 100 | 8 to 25 MB/s (two runs) | 21 MB |
-| Plain log text, 4 MB | 10 | 80 MB/s | 3.4 MB |
+| Plain log text, 4 MB | 10 | 84 MB/s | 3.4 MB |
+| Text that is nearly all base64, 1 MB | 10 | 3 MB/s | 600 MB |
 
-A typical tool output of 100 kB takes about 2 ms with ten secrets.
+A typical tool output of 100 kB takes about 2 ms with ten secrets. Text that is nearly all base64, such as a file of certificates or a JSON document with attachments, is the slow case: every run is decoded at four alignments, and each result is searched and decoded again. 100 kB of it takes about 35 ms.
 
 The allocation figure is high: every decoded view records where each of its bytes came from. It is short-lived garbage, not held memory.
 
 ## Streaming
 
-`Matcher.NewWriter` masks a stream and holds back a tail of `12 x longest secret + 1024` bytes, at least 4096. The longest ordinary encoding of a secret is `\uXXXX` for every byte, six times its length. A test feeds every encoding through the stream in chunks of 1 byte and up, and requires the same result as the one-shot call.
+`Matcher.NewWriter` masks a stream. It must hold back what may still become part of a secret, and two rules say how much that is.
+
+**At a line break.** When the text so far ends with a line break, everything goes out except what can reach across that break. A line break ends every encoding the matcher undoes, with two exceptions: a base64 value wrapped over lines, and a secret that itself has line breaks. So the writer keeps the base64 characters that stand directly before the break, together with the lines above that they continue, and it keeps the end of the text where that is the beginning of a secret of several lines. The rest can never be part of a later match. This rule is exact: the stream gives the same bytes as the one-shot call. It applies to text only, which means UTF-8 without control characters other than tab and line breaks; with a secret of several lines in the vault it applies to ASCII only.
+
+**Otherwise.** Text is collected up to 64 KiB (or four times the tail, if that is more) and then goes out except for a tail of `12 x longest secret + 1024` bytes, at least 4096. The longest ordinary encoding of a secret is `\uXXXX` for every byte, six times its length.
+
+Tests feed every encoding through the stream in pieces of 1 byte and up, line by line and byte by byte, and 2,400 documents put together at random, and require the bytes of the one-shot call each time. The fuzz test requires the same for every input shorter than the limit.
 
 Limits of the stream:
 
-- A secret inside compressed data is found only when the whole compressed run lies within the tail.
-- A secret wrapped in more layers than the tail can hold (for example `\u` escapes of base64 of base64 of a long secret) can be missed at a chunk boundary. The one-shot call has no such limit.
+- A line that ends in a letter or a digit is held until the next line shows that no base64 value continues. A stream of single words or numbers, one on each line, is passed on in steps of 64 KiB.
+- A secret inside compressed data that is not itself inside base64 is found only when the whole compressed run lies within what is held at one time.
+- A secret wrapped in more layers than the tail can hold (for example `\u` escapes of base64 of base64 of a long secret) can be missed where the second rule cuts. The one-shot call has no such limit.
 
 `claimtag filter` and `mask-file` use the one-shot call, on at most 8 MiB.
 
 ## Not measured, not handled
 
-- **Worst-case input.** Text built to be slow (very long runs of base64 characters nested three deep) was not studied. Fuzzing for 30 seconds found no crash and no hang; that is not a bound. The service handles one request per connection, so a slow request delays only its own caller's answer, but it does use a processor.
+- **Worst-case input.** Compressed streams inside compressed streams are bounded: one text makes the matcher inflate at most 8 MiB in all. Text built to be slow in other ways (very long runs of base64 characters nested three deep) was not studied. Fuzzing for a minute found no crash and no hang; that is not a bound.
 - **More than three layers.** Four encodings deep is not found.
 - **Other encodings.** base85, base58, quoted-printable, uuencode, and any cipher or transformation are not decoded.
-- **Secrets of other character sets.** Full-width folding assumes an ASCII secret.
+- **Secrets of other character sets.** Full-width folding assumes an ASCII secret. For a secret with characters outside ASCII, `\xE9` is read as the byte E9, as C and Go mean it, and not as the character U+00E9, as Python's `ascii()` and JavaScript mean it. Text in which every byte of such a secret was written as a character of its own (the result of reading UTF-8 as Latin-1) is not undone either.
 
 ## Format rules
 

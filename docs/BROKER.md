@@ -53,7 +53,7 @@ One entry per request, allowed or refused: time, the caller (user id certain; pr
 - **The mask is the permission.** Any program of the same user that can read the project's `.env` can make requests through the broker, to the bound host, method and path only. It can use the key there; it cannot see it or take it elsewhere. Bind narrowly.
 - **A key in a header only.** A key in the query string, in the body, in a signed request (AWS SigV4) or as HTTP Basic (`base64(user:key)`) is not supported yet.
 - **No WebSocket and no `Upgrade`.**
-- **Streaming answers are delayed** by the matcher's tail of a few kilobytes: a server-sent event stream arrives in steps.
+- **A streamed answer passes line by line, with two exceptions.** Text that ends with a line break is passed on at once: server-sent events and JSON lines are not delayed. What could still become part of a secret waits for the next line: the last word of a line that ends in a letter or a digit (it could be base64 wrapped over lines), and the beginning of a secret that has line breaks in it. An answer without line breaks, or with control characters or bytes that are not UTF-8, is passed on in steps of 64 KiB and at its end.
 - **A compressed answer cannot be examined.** The broker asks the host for an uncompressed answer. If the host compresses anyway, the body is passed on with the header `X-Claimtag-Unscanned: 1`, and the log says so.
 - **The caller's process is best effort.** Several processes can share a socket, and a process that marked itself non-dumpable cannot be looked into.
 - **The original is copied to ordinary memory** for the time of the request, because Go's HTTP client takes headers as strings.

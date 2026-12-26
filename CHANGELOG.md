@@ -15,6 +15,15 @@ First public version of the source. No release has been tagged and no package ha
 - A prompt that names a protected path with `@` is stopped. Several tools put such a file into the conversation with no tool call for a hook to see.
 - claimtag's own folders (the vault, the log, the list of protected paths, the socket) are protected paths for AI tools.
 
+### Fixed
+
+- A streamed answer through the broker arrived only in steps of 64 KiB or at its end, while the documentation said "a few kilobytes". A stream of lines, such as server-sent events, now passes line by line; `docs/PERFORMANCE.md` says exactly what is held back and why.
+- A secret with a space in it was not found in a submitted form (`pass=two+words`) when nothing else in the run was percent-encoded.
+- `\U0001F600` and `\u{1F600}` escapes were not decoded, so a secret with such a character was missed in Python, Go, Rust and JavaScript string literals.
+- Streams of compressed data inside each other could keep the matcher busy for minutes: one text now inflates to at most 8 MiB in all.
+- The matcher refused nothing when given an empty value, which would have matched everywhere.
+- Same-shape masks are drawn with `crypto/rand.Int`; the hand-written draw it replaces was correct but was the only home-made piece near the cryptography.
+
 ### Added
 
 - `claimtagd`, the vault service: Argon2id and AES-256-GCM, locked memory, caller check over a Unix socket, audit log.
