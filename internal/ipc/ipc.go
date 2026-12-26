@@ -6,6 +6,7 @@
 package ipc
 
 import (
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -208,6 +209,12 @@ func Call(socket string, req *Request) (*Response, error) {
 // CallWithin is Call with a limit on the whole exchange, for a caller that
 // has to answer somebody else in time.
 func CallWithin(socket string, req *Request, limit time.Duration) (*Response, error) {
+	// A request that cannot fit is refused before anything is encoded or
+	// sent. In JSON every 3 bytes of a text become 4, so a text near the
+	// limit would be encoded in full, at some cost, only to be thrown away.
+	if n := base64.StdEncoding.EncodedLen(len(req.Text)) + base64.StdEncoding.EncodedLen(len(req.Value)); n > MaxFrame {
+		return nil, fmt.Errorf("message of more than %d bytes is over the limit of %d", n, MaxFrame)
+	}
 	conn, err := net.DialTimeout("unix", socket, min(limit, 3*time.Second))
 	if err != nil {
 		return nil, fmt.Errorf("%w (socket %s)", ErrNotRunning, socket)
