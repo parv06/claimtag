@@ -31,8 +31,18 @@ check "it has no capabilities" grep -q '^CapBnd:[[:space:]]*0000000000000000$' /
 check "its system calls are filtered" grep -q '^Seccomp:[[:space:]]*2$' /proc/$vp/status
 check "it cannot gain new rights" grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/$vp/status
 check "owner: status" as dev claimtag status
+# A stand-in for an AI tool: the shell under a name that is on the list. The
+# vault runs as a user of its own here, so every caller belongs to somebody
+# else, and it has to tell what started a caller without any right over it.
+# ("; exit" keeps the shell from turning into the command it runs.)
+cp "$(readlink -f /bin/sh)" /usr/local/bin/claude && chmod 755 /usr/local/bin/claude
+deny  "a program that the stand-in tool started may not create the vault" as dev "claude -c 'claimtag init --passphrase-fd 3 3</t/pass; exit \$?'"
 check "owner: init" as dev 'claimtag init --passphrase-fd 3 3</t/pass'
 check "owner: add a secret from standard input" as dev 'claimtag add UNIT_TEST_KEY </t/value'
+deny  "nor may it delete a secret" as dev "claude -c 'claimtag remove UNIT_TEST_KEY; exit \$?'"
+check "the secret is still there" as dev 'claimtag list | grep -q UNIT_TEST_KEY'
+check "the log names the tool behind both requests" sh -c "[ \"\$(grep -c 'a program that Claude Code started' /var/lib/claimtag/audit.jsonl)\" = 2 ]"
+check "the stand-in tool may still ask for a mask" sh -c "runuser -u dev -- claude -c 'claimtag filter </t/value; exit \$?' | grep -q ctag_"
 out=$(as dev 'claimtag filter </t/value')
 case "$out" in *ctag_*) ok "owner: filter returns a mask";; *) bad "owner: filter returns a mask";; esac
 case "$out" in *"$FAKE"*) bad "filter output is free of the original";; *) ok "filter output is free of the original";; esac
@@ -96,8 +106,7 @@ printf 'public: not a secret\n' > /home/dev/.ssh/id_ed25519.pub
 printf 'notes: not a secret\n' > /home/dev/notes.txt
 chown dev:dev /home/dev/.aws/credentials /home/dev/.ssh/id_ed25519 /home/dev/.ssh/id_ed25519.pub /home/dev/notes.txt
 chmod 644 /home/dev/notes.txt
-# A stand-in for an AI tool: the shell under a name that is on the list.
-cp "$(readlink -f /bin/sh)" /usr/local/bin/claude && chmod 755 /usr/local/bin/claude
+# The stand-in for an AI tool from above: the shell under a name that is on the list.
 
 deny  "the guard is off after the install" systemctl is-active --quiet claimtag-guard
 check "with the guard off, the stand-in tool reads the file" as dev "claude -c 'cat /home/dev/.aws/credentials' | grep -q FAKE"

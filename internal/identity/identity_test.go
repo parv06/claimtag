@@ -3,10 +3,25 @@ package identity
 import (
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
 )
+
+// The test program run again as a caller that asks and ends: see
+// TestPeerThatHasEnded.
+func TestMain(m *testing.M) {
+	if sock := os.Getenv("CLAIMTAG_TEST_CALL_AND_END"); sock != "" {
+		c, err := net.Dial("unix", sock)
+		if err != nil {
+			os.Exit(3)
+		}
+		c.Write([]byte(`{"op":"init"}`))
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
 
 func TestPeerIsThisProcess(t *testing.T) {
 	dir, err := os.MkdirTemp("", "id")
@@ -20,12 +35,17 @@ func TestPeerIsThisProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
+	// The caller stays on the line until it was looked at, as a program
+	// does that waits for its answer.
+	looked := make(chan struct{})
+	defer close(looked)
 	go func() {
 		c, err := net.Dial("unix", path)
 		if err == nil {
 			defer c.Close()
 			// The caller may say anything; it is not read.
 			c.Write([]byte(`{"pid":1,"uid":0,"exe":"/usr/bin/approved"}`))
+			<-looked
 		}
 	}()
 	conn, err := ln.AcceptUnix()
@@ -105,5 +125,78 @@ func TestFindTCPOwner(t *testing.T) {
 	// A table that claims more rows than it holds must not be read past its end.
 	if _, ok := findTCPOwner([]byte{9, 0, 0, 0, 1, 2, 3}, from, to); ok {
 		t.Error("read past the end of a short table")
+	}
+}
+
+// A caller that asks and hangs up at once must never come out as a caller
+// without a process: such a one has no program and no parents, and so
+// would pass for a program that no AI tool started. Either the system still
+// says who it was, or the lookup fails and the service turns it away.
+func TestPeerThatHangsUpAtOnce(t *testing.T) {
+	dir, err := os.MkdirTemp("", "id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "s")
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	c, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Write([]byte(`{"op":"init"}`))
+	c.Close() // gone before the service has taken the call
+	conn, err := ln.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	p, err := FromConn(conn)
+	if err != nil {
+		t.Logf("turned away: %v", err)
+		return
+	}
+	if p.PID != os.Getpid() || p.Exe == "" {
+		t.Fatalf("a caller that hung up at once was let through as %+v", p)
+	}
+}
+
+// The same for a caller whose whole process has ended and is forgotten by
+// the system before the service looks: a program that an AI tool started
+// can do exactly this. Nothing about it can be read any more, and it must be
+// turned away, not taken for a caller that nothing is known against.
+func TestPeerThatHasEnded(t *testing.T) {
+	dir, err := os.MkdirTemp("", "id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "s")
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	caller := exec.Command(os.Args[0])
+	caller.Env = append(os.Environ(), "CLAIMTAG_TEST_CALL_AND_END="+path)
+	if err := caller.Run(); err != nil { // has ended, and is collected, when this returns
+		t.Fatalf("the caller did not run: %v", err)
+	}
+	conn, err := ln.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	p, err := FromConn(conn)
+	if err == nil {
+		t.Fatalf("a caller that has ended was let through as %+v (an AI tool behind it: %q)", p, AITool(p))
+	}
+	t.Logf("turned away: %v", err)
+	if p.Exe != "" || len(p.Parents) != 0 || p.Verified {
+		t.Errorf("what was returned with the error describes some process: %+v", p)
 	}
 }

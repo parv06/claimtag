@@ -52,7 +52,8 @@ func (l *strangerLog) take(now time.Time) (ok bool, skipped int) {
 func (s *Server) turnAway(conn *net.UnixConn, peer *identity.Peer, perr error) {
 	msg := "this vault belongs to another user"
 	if perr != nil {
-		msg = "the caller could not be identified"
+		// The reason comes from the lookup itself and names no content.
+		msg = "the caller could not be identified: " + perr.Error()
 	}
 	if ok, skipped := s.strangers.take(s.now()); ok {
 		e := audit.Entry{Op: "request", Result: audit.Refused, Reason: msg, Caller: peer}

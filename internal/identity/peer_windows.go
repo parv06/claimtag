@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"unsafe"
@@ -69,12 +70,22 @@ func FromConn(c *net.UnixConn) (Peer, error) {
 
 // peerOfPID describes a process. It fails when the process cannot be opened
 // or its user cannot be read, and then the caller counts as unidentified.
+//
+// It fails too for a process that has ended. Windows keeps such a process
+// as long as anybody holds a handle to it, with its user and its program
+// file still readable, but without its place in the list of processes: so
+// nothing would be known of what started it, and it would pass for a program
+// that no AI tool started.
 func peerOfPID(pid uint32) (Peer, error) {
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 	if err != nil {
 		return Peer{}, fmt.Errorf("the caller's process could not be opened: %w", err)
 	}
 	defer windows.CloseHandle(h)
+	var code uint32
+	if err := windows.GetExitCodeProcess(h, &code); err != nil || code != stillActive {
+		return Peer{}, errEnded
+	}
 	var tok windows.Token
 	if err := windows.OpenProcessToken(h, windows.TOKEN_QUERY, &tok); err != nil {
 		return Peer{}, fmt.Errorf("the caller's user could not be read: %w", err)
@@ -93,9 +104,17 @@ func peerOfPID(pid uint32) (Peer, error) {
 		uid = -2 // a different user whose identifier ends in the same number
 	}
 	p := Peer{PID: int(pid), UID: uid, GID: -1, Exe: imageName(h)}
-	p.Parents = parentsOf(pid)
+	listed := false
+	if p.Parents, listed = chainOf(pid); !listed {
+		return Peer{}, errEnded
+	}
 	return p, nil
 }
+
+// stillActive is what Windows gives as the exit code of a process that runs.
+const stillActive = 259
+
+var errEnded = errors.New("the calling program ended before it could be looked at")
 
 func imageName(h windows.Handle) string {
 	buf := make([]uint16, 1024)
@@ -119,9 +138,16 @@ func exeOf(pid uint32) string {
 // list. Windows keeps a parent's number after the parent is gone and may give
 // it to a new process, so this is best effort like everywhere else.
 func parentsOf(pid uint32) []Proc {
+	chain, _ := chainOf(pid)
+	return chain
+}
+
+// chainOf is parentsOf, and says whether the process itself is in the list
+// of processes that run.
+func chainOf(pid uint32) (chain []Proc, listed bool) {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	defer windows.CloseHandle(snap)
 	parent := map[uint32]uint32{}
@@ -130,7 +156,7 @@ func parentsOf(pid uint32) []Proc {
 	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
 		parent[e.ProcessID] = e.ParentProcessID
 	}
-	var chain []Proc
+	_, listed = parent[pid]
 	seen := map[uint32]bool{pid: true}
 	for len(chain) < 32 {
 		next, ok := parent[pid]
@@ -141,5 +167,5 @@ func parentsOf(pid uint32) []Proc {
 		pid = next
 		chain = append(chain, Proc{PID: int(pid), Exe: exeOf(pid)})
 	}
-	return chain
+	return chain, listed
 }

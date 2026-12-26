@@ -1,7 +1,7 @@
 package identity
 
 import (
-	"bytes"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -18,6 +18,14 @@ func CurrentUID() int { return os.Getuid() }
 // from LOCAL_PEERPID. macOS gives no handle to the process, so Verified is
 // always false: the program path and the parents are read a moment later and
 // could, in principle, belong to a later process with the same number.
+//
+// A caller that cannot be looked at is an error, never a Peer without a
+// process. LOCAL_PEERPID fails as soon as the caller has closed its end, and
+// a program can send a request and hang up before the service looks. Such a
+// caller would otherwise pass for one that no AI tool started, and a request
+// that needs no answer (creating the vault, deleting a secret) would be
+// carried out for it. The first run on a Mac showed this: the test's own
+// caller, which hung up at once, came back with process 0.
 func FromConn(c *net.UnixConn) (Peer, error) {
 	raw, err := c.SyscallConn()
 	if err != nil {
@@ -42,11 +50,14 @@ func FromConn(c *net.UnixConn) (Peer, error) {
 	if cred.Ngroups > 0 {
 		p.GID = int(cred.Groups[0])
 	}
-	if perr == nil && pid > 0 {
-		p.PID = pid
-		p.Exe = exeOf(pid)
-		p.Parents = parentsOf(pid)
+	if perr != nil || pid <= 0 {
+		return p, fmt.Errorf("macOS did not say which process is calling (it closed the connection before it could be looked at): %v", perr)
 	}
+	p.PID = pid
+	if p.Exe = exeOf(pid); p.Exe == "" {
+		return p, errors.New("the calling program could not be read: it has ended, or it belongs to another user")
+	}
+	p.Parents = parentsOf(pid)
 	return p, nil
 }
 
@@ -55,14 +66,11 @@ func FromConn(c *net.UnixConn) (Peer, error) {
 // It fails for other users' processes, and then the path stays empty.
 func exeOf(pid int) string {
 	raw, err := unix.SysctlRaw("kern.procargs2", pid)
-	if err != nil || len(raw) <= 4 {
+	if err != nil {
 		return ""
 	}
-	raw = raw[4:]
-	if i := bytes.IndexByte(raw, 0); i >= 0 {
-		raw = raw[:i]
-	}
-	return string(raw)
+	exe, _ := procargs(raw)
+	return exe
 }
 
 func ppidOf(pid int) int {
