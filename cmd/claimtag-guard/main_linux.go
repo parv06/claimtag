@@ -21,8 +21,9 @@ import (
 	"claimtag/internal/guard"
 )
 
-// version is set when a release is built.
-var version = "dev"
+// version is set when a release is built. Between releases it is the
+// version the other programs carry: a test in internal/buildinfo compares.
+var version = "0.1.0-dev"
 
 const (
 	defaultConfig = "/etc/claimtag/guard.conf"

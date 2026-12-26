@@ -1,6 +1,7 @@
 #!/bin/sh
-# Builds claimtag from this checkout and installs the three programs.
-# Linux and macOS. Needs Go 1.26 or newer. Asks for no admin rights.
+# Builds claimtag from this checkout and installs its programs.
+# Linux and macOS. Needs Go 1.27.5 or newer; an older Go, from 1.21 on, fetches
+# that version by itself. Asks for no admin rights.
 #
 #   scripts/install.sh              installs into ~/.local/bin
 #   PREFIX=/opt/claimtag scripts/install.sh
@@ -8,16 +9,24 @@ set -eu
 
 prefix=${PREFIX:-$HOME/.local}
 if ! command -v go >/dev/null 2>&1; then
-    echo "Go 1.26 or newer is needed to build claimtag: https://go.dev/dl/" >&2
+    echo "Go is needed to build claimtag: 1.27.5 or newer, or an older one from 1.21 on, which fetches that version by itself. https://go.dev/dl/" >&2
     exit 1
 fi
 
 cd "$(dirname "$0")/.."
-version=$(git describe --tags --always 2>/dev/null || echo dev)
+# A build from a release's tag carries that release's number, in every
+# program. Any other build keeps the number in the source, which ends in
+# "-dev", and "claimtag version" names the commit besides.
+version=$(git describe --tags 2>/dev/null || true)
+version=${version#v}
+flags="-s -w"
+if [ -n "$version" ]; then
+    flags="$flags -X claimtag/internal/daemon.Version=$version -X main.version=$version"
+fi
 mkdir -p "$prefix/bin"
-go build -trimpath -ldflags "-s -w -X claimtag/internal/daemon.Version=$version" -o "$prefix/bin/" ./cmd/...
+go build -trimpath -ldflags "$flags" -o "$prefix/bin/" ./cmd/...
 
-echo "Installed claimtag, claimtagd and claimtag-host into $prefix/bin"
+echo "Installed into $prefix/bin: $(cd "$prefix/bin" && ls claimtag* | tr '\n' ' ')"
 case ":$PATH:" in
     *":$prefix/bin:"*) ;;
     *) echo "Add it to your PATH:  export PATH=\"$prefix/bin:\$PATH\"" ;;

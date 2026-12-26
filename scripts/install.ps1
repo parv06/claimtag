@@ -1,5 +1,6 @@
 # Builds claimtag from this checkout and installs the three programs.
-# Windows 10 version 1803 or newer. Needs Go 1.26 or newer. Asks for no admin rights.
+# Windows 10 version 1803 or newer. Needs Go 1.27.5 or newer; an older Go, from
+# 1.21 on, fetches that version by itself. Asks for no admin rights.
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 #   powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Prefix D:\tools\claimtag
@@ -9,7 +10,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 if (-not (Get-Command go -ErrorAction SilentlyContinue)) {
-    Write-Error 'Go 1.26 or newer is needed to build claimtag: https://go.dev/dl/'
+    Write-Error 'Go is needed to build claimtag: 1.27.5 or newer, or an older one from 1.21 on, which fetches that version by itself. https://go.dev/dl/'
     exit 1
 }
 
