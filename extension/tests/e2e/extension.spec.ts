@@ -1,11 +1,21 @@
 import { expect, test } from '@playwright/test';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { dropFile, dropText, extensionDir, fixtures, got, paste, start, textOf, type World } from './harness';
+import { dropFile, dropText, extensionDir, fixtures, got, paste, pasteAll, start, textOf, type World } from './harness';
 
 const stripe = fixtures.secrets[0]!; // a fake key in a provider's format
 const password = fixtures.secrets[1]!; // a fake password no format rule can know
 const MASK = /ctag_[a-z0-9]{20,}/;
+
+// Made up, and not in the vault. The halves are put together here, so that no
+// scanner takes this file for a leak.
+const unknown = 'ghp_' + 'FAKEunknownToTheVault4f8Kq2ZxW7pLm9a';
+const NOTE = '[hidden by claimtag: GitHub token (1)]';
+const pem = ['-----BEGIN ' + 'OPENSSH PRIVATE KEY-----', ...Array(6).fill('FAKEq7Zp2Kx9Vb4Nw8Rt6Ym3Lc5Hd1SgMIIEowIBAAKCAQEAx8Vb4Nw8Rt6Y'), '-----END ' + 'OPENSSH PRIVATE KEY-----', ''].join('\n');
+
+const notice = (w: World) => w.page.locator('[data-claimtag-notice]');
+const answer = (w: World, name: string) => notice(w).getByRole('button', { name }).click();
 
 test.describe('with the vault', () => {
   let w: World;
@@ -26,14 +36,17 @@ test.describe('with the vault', () => {
     expect(value).not.toContain(stripe.value);
     expect(value).not.toContain(password.value);
     expect(value.match(new RegExp(MASK, 'g'))).toHaveLength(2);
-    expect((await got(w.page)).pasteSeen).toBe(0); // the page's own paste handler never saw the original
-    await expect(w.page.locator('[data-claimtag-notice]')).toContainText(stripe.name);
+    // The page's own listeners were given a paste, and the original was in none.
+    const { pasted, early } = await got(w.page);
+    expect(pasted).toEqual([value]);
+    expect(early).toEqual([value]);
+    await expect(notice(w)).toContainText(stripe.name);
   });
 
   test('pasted text without a secret arrives unchanged', async () => {
     await paste(w.page, '#box', 'an ordinary sentence, nothing to hide');
     await expect(w.page.locator('#box')).toHaveValue('an ordinary sentence, nothing to hide');
-    await expect(w.page.locator('[data-claimtag-notice]')).toHaveCount(0);
+    await expect(notice(w)).toHaveCount(0);
   });
 
   test('a secret pasted into a rich editor arrives as its mask', async () => {
@@ -186,6 +199,318 @@ test.describe('with the vault, in every kind of field', () => {
   });
 });
 
+test.describe('a secret that the vault does not know', () => {
+  let w: World;
+  test.beforeAll(async () => {
+    w = await start({ vault: true });
+  });
+  test.afterAll(async () => {
+    await w?.close();
+  });
+  test.beforeEach(async () => {
+    await w.page.goto(w.url);
+  });
+
+  test('is held back, and goes in masked when the user says so', async () => {
+    await paste(w.page, '#box', `token ${unknown}`);
+    await expect(notice(w)).toContainText('GitHub token');
+    await expect(w.page.locator('#box')).toHaveValue('');
+    await answer(w, 'Insert masked');
+    await expect(w.page.locator('#box')).toHaveValue(`token ${NOTE}`);
+    expect(JSON.stringify(await got(w.page))).not.toContain(unknown);
+  });
+
+  test('beside one that it knows: that one is masked in any case', async () => {
+    await paste(w.page, '#box', `a ${stripe.value} b ${unknown} c`);
+    await expect(notice(w)).toContainText(stripe.name);
+    await answer(w, 'Insert as it is');
+    await expect(w.page.locator('#box')).toHaveValue(new RegExp(`^a ctag_[a-z2-7]{26} b ${unknown} c$`));
+    expect(JSON.stringify(await got(w.page))).not.toContain(stripe.value);
+  });
+
+  test('is not put in at all when the user says "Cancel"', async () => {
+    await paste(w.page, '#box', `token ${unknown}`);
+    await answer(w, 'Cancel');
+    await expect(notice(w)).toHaveCount(0);
+    await expect(w.page.locator('#box')).toHaveValue('');
+  });
+
+  test('a password is found by the name it stands under', async () => {
+    await paste(w.page, '#box', 'DB_HOST=db\nDB_PASSWORD=Xk29dLmQ81zPqR7v\n');
+    await expect(notice(w)).toContainText('a value under a name that says');
+    await answer(w, 'Insert masked');
+    await expect(w.page.locator('#box')).toHaveValue('DB_HOST=db\nDB_PASSWORD=[hidden by claimtag: a value (1)]\n');
+  });
+
+  test('all of a private key goes, not only its first line', async () => {
+    await paste(w.page, '#box', `my key:\n${pem}thanks`);
+    await answer(w, 'Insert masked');
+    await expect(w.page.locator('#box')).toHaveValue('my key:\n[hidden by claimtag: private key block (1)]\nthanks');
+  });
+
+  test('the page is asked once about a value that is to stay', async () => {
+    await w.page.focus('#box');
+    await w.page.keyboard.type(`use ${unknown}`);
+    await expect(notice(w)).toContainText('GitHub token');
+    await w.page.keyboard.press('Enter'); // the question is still open
+    expect((await got(w.page)).sent).toEqual([]);
+    await answer(w, 'Leave it');
+    await w.page.keyboard.type(' please');
+    await w.page.waitForTimeout(700);
+    await expect(notice(w)).toHaveCount(0);
+    await w.page.keyboard.press('Enter');
+    await expect.poll(async () => (await got(w.page)).sent).toEqual([`use ${unknown} please`]);
+  });
+
+  test('a question goes away with the text it is about', async () => {
+    await w.page.focus('#box');
+    await w.page.keyboard.type(`use ${unknown}`);
+    await expect(notice(w)).toContainText('GitHub token');
+    await w.page.keyboard.press('ControlOrMeta+a');
+    await w.page.keyboard.type('something else');
+    await expect(notice(w)).toHaveCount(0);
+  });
+
+  test('in a file with no ending in its name', async () => {
+    await pasteAll(w.page, '#box', {}, [{ name: 'id_ed25519', text: pem }]);
+    await expect(notice(w)).toContainText('private key block');
+    expect((await got(w.page)).files).toEqual([]);
+    await answer(w, 'Use a masked copy');
+    await expect.poll(async () => (await got(w.page)).files.length).toBe(1);
+    const [file] = (await got(w.page)).files;
+    expect(file).toEqual({ name: 'id_ed25519', text: `[hidden by claimtag: private key block (1)]${'\n'.repeat(8)}` });
+  });
+});
+
+test.describe('ways into a page', () => {
+  let w: World;
+  let files: string;
+  test.beforeAll(async () => {
+    w = await start({ vault: true });
+    files = mkdtempSync(join(tmpdir(), 'claimtag-files-'));
+  });
+  test.afterAll(async () => {
+    await w?.close();
+    rmSync(files, { recursive: true, force: true });
+  });
+  test.beforeEach(async () => {
+    await w.page.goto(w.url);
+  });
+
+  test('a paste with a picture beside the text, as from a spreadsheet', async () => {
+    await pasteAll(w.page, '#box', { 'text/plain': `name\t${password.value}`, 'text/html': `<td>${password.value}</td>` }, [{ name: 'image.png', type: 'image/png', text: 'x' }]);
+    await expect(w.page.locator('#box')).toHaveValue(/^name\tctag_/);
+    expect(JSON.stringify(await got(w.page))).not.toContain(password.value);
+  });
+
+  test('a file that is pasted', async () => {
+    await pasteAll(w.page, '#box', {}, [{ name: '.env', text: `STRIPE=${stripe.value}\n` }]);
+    await expect.poll(async () => (await got(w.page)).files.length).toBe(1);
+    expect((await got(w.page)).files[0]!.text).toMatch(/^STRIPE=ctag_[a-z2-7]{26}\n$/);
+  });
+
+  test('a paste outside every field, for a page that listens for one', async () => {
+    await w.page.evaluate((secret) => {
+      const dt = new DataTransfer();
+      dt.setData('text/plain', `x ${secret}`);
+      document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, stripe.value);
+    await expect.poll(async () => (await got(w.page)).early.length).toBe(1);
+    expect((await got(w.page)).early[0]).toMatch(/^x ctag_/);
+  });
+
+  test('an editor that does its own thing with a paste', async () => {
+    await paste(w.page, '#own', `see ${stripe.value}`);
+    await expect.poll(() => textOf(w.page, '#own')).toMatch(/^> see ctag_[a-z2-7]{26}$/);
+  });
+
+  test('an editor that keeps its own model of the text', async () => {
+    await w.page.focus('#model');
+    await w.page.keyboard.type(`first ${stripe.value} then ${password.value} last`);
+    await expect.poll(() => w.page.evaluate(() => (window as unknown as { modelText(): string }).modelText())).toMatch(/^first ctag_[a-z2-7]{26} then ctag_[a-z2-7]{26} last$/);
+    await w.page.keyboard.type('!'); // the cursor is where it was
+    await expect.poll(() => textOf(w.page, '#model')).toMatch(/ last!$/);
+  });
+
+  test('a secret in two kinds of type', async () => {
+    const half = password.value.length / 2;
+    await w.page.evaluate(([a, b]) => {
+      document.querySelector('#parts')!.innerHTML = `<p>one</p><p>it is <b>${a}</b><i>${b}</i> there</p><p>three</p>`;
+    }, [password.value.slice(0, half), password.value.slice(half)]);
+    await w.page.focus('#parts');
+    await w.page.keyboard.press('ControlOrMeta+End');
+    await w.page.keyboard.type('.');
+    await expect.poll(() => textOf(w.page, '#parts')).toMatch(/^one\n+it is\sctag_[a-z2-7]{26}\sthere\n+three\.$/);
+  });
+
+  test('a field inside a part that hides its inside', async () => {
+    const field = w.page.locator('#within');
+    await field.focus();
+    await w.page.keyboard.type(`t ${stripe.value}`);
+    await expect(field).toHaveValue(/^t ctag_/);
+    await field.fill('');
+    await pasteAll(w.page, '#within', { 'text/plain': `p ${stripe.value}` });
+    await expect(field).toHaveValue(/^p ctag_/);
+  });
+
+  test('an editor in a frame without an address', async () => {
+    const body = w.page.frameLocator('#frame').locator('body');
+    await body.click();
+    await w.page.keyboard.type(`t ${stripe.value}`);
+    await expect(body).toHaveText(/^t ctag_/);
+  });
+
+  test('a file button that is not in the page', async () => {
+    const chooser = w.page.waitForEvent('filechooser');
+    await w.page.click('#pick');
+    await (await chooser).setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from(`pw ${password.value}`) });
+    await expect.poll(async () => (await got(w.page)).files.length).toBe(1);
+    expect((await got(w.page)).files[0]!.text).toMatch(/^pw ctag_/);
+  });
+
+  test('the file button tells the page once, and an empty button until then', async () => {
+    await w.page.setInputFiles('#file', [
+      { name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from(`pw ${password.value}`) },
+      { name: 'b.png', mimeType: 'image/png', buffer: Buffer.from('no text') },
+    ]);
+    await expect.poll(async () => (await got(w.page)).files.length).toBe(2);
+    const { files: list, seen } = await got(w.page);
+    expect(seen).toEqual(['input', 'change']);
+    expect(list.map((f) => f.name).sort()).toEqual(['a.txt', 'b.png']);
+    expect(JSON.stringify(list)).not.toContain(password.value);
+  });
+
+  test('a file in UTF-16, as Windows writes one', async () => {
+    const path = join(files, 'export.txt');
+    writeFileSync(path, Buffer.from(`\ufeffpw ${password.value}`, 'utf16le'));
+    await w.page.setInputFiles('#file', path);
+    await expect.poll(async () => (await got(w.page)).files.length).toBe(1);
+    expect((await got(w.page)).files[0]!.text).toMatch(/^pw ctag_/);
+  });
+
+  test('a file of 3 MB is masked; one of 9 MB is held back', async () => {
+    const line = 'a line of a log, with nothing in it\n';
+    const big = join(files, 'big.log');
+    writeFileSync(big, line.repeat((3 << 20) / line.length) + stripe.value);
+    await w.page.setInputFiles('#file', big);
+    await expect.poll(async () => (await got(w.page)).files.length, { timeout: 15_000 }).toBe(1);
+    expect((await got(w.page)).files[0]!.text.slice(-60)).toMatch(/ctag_[a-z2-7]{26}$/);
+    const huge = join(files, 'huge.log');
+    writeFileSync(huge, line.repeat((9 << 20) / line.length));
+    await w.page.setInputFiles('#file', huge);
+    await expect(notice(w)).toContainText('huge.log is over 8 MB');
+    expect((await got(w.page)).files).toHaveLength(1);
+    await answer(w, 'Use the file as it is');
+    await expect.poll(async () => (await got(w.page)).files.length).toBe(2);
+  });
+
+  test('a file and a folder that are really dropped', async () => {
+    const dir = join(files, 'project');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, '.env'), `STRIPE=${stripe.value}\n`);
+    const box = (await w.page.locator('#zone').boundingBox())!;
+    const cdp = await w.context.newCDPSession(w.page);
+    const drop = async (path: string) => {
+      const at = { x: box.x + 20, y: box.y + 20, data: { items: [], files: [path], dragOperationsMask: 1 } };
+      for (const type of ['dragEnter', 'dragOver', 'drop'] as const) await cdp.send('Input.dispatchDragEvent', { type, ...at });
+    };
+    await drop(join(dir, '.env'));
+    await expect.poll(async () => (await got(w.page)).files.length).toBe(1);
+    expect((await got(w.page)).files[0]!.text).toMatch(/^STRIPE=ctag_/);
+    await drop(dir);
+    await expect(notice(w)).toContainText('held back a folder');
+    expect((await got(w.page)).files).toHaveLength(1);
+  });
+
+  for (const [name, sel] of [
+    ['the button', '#send'],
+    ['a part of the page that sends when it is clicked', '#sendtoo'],
+  ] as const) {
+    test(`a click on ${name}, before the text was checked`, async () => {
+      await w.page.focus('#box');
+      await w.page.keyboard.type(`deploy ${stripe.value}`);
+      await w.page.click(sel);
+      await expect(w.page.locator('#box')).toHaveValue(/^deploy ctag_/);
+      expect((await got(w.page)).sent).toEqual([]);
+      await w.page.click(sel);
+      await expect.poll(async () => (await got(w.page)).sent.length).toBe(1);
+      expect((await got(w.page)).sent[0]).toMatch(/^deploy ctag_/);
+    });
+  }
+
+  test('a click goes through when there is nothing to hide', async () => {
+    await w.page.focus('#box');
+    await w.page.keyboard.type('hello there, friend');
+    await w.page.click('#send');
+    await expect.poll(async () => (await got(w.page)).sent).toEqual(['hello there, friend']);
+    await w.page.focus('#line');
+    await w.page.keyboard.type('plain search words');
+    await w.page.click('#go');
+    await expect.poll(async () => (await got(w.page)).sent).toEqual(['hello there, friend', 'plain search words']);
+  });
+
+  test('Enter that only begins a new line still does, when it was held', async () => {
+    await w.page.focus('#lines');
+    await w.page.keyboard.type('the first line');
+    await w.page.keyboard.press('Enter');
+    await expect(w.page.locator('#lines')).toHaveValue('the first line\n');
+    await w.page.focus('#parts');
+    await w.page.keyboard.press('ControlOrMeta+End');
+    await w.page.keyboard.type(' and more');
+    await w.page.keyboard.press('Enter');
+    await expect(w.page.locator('#parts p')).toHaveCount(3);
+  });
+
+  test('typed in the middle of a text: the cursor stays there', async () => {
+    await w.page.fill('#box', 'before  after');
+    await w.page.locator('#box').evaluate((el) => (el as HTMLTextAreaElement).setSelectionRange(7, 7));
+    await w.page.keyboard.type(password.value);
+    await expect(w.page.locator('#box')).toHaveValue(/^before ctag_[a-z2-7]{26} after$/);
+    await w.page.keyboard.type('X');
+    await expect(w.page.locator('#box')).toHaveValue(/^before ctag_[a-z2-7]{26}X after$/);
+  });
+});
+
+test.describe('a vault that cannot answer', () => {
+  test('locked: the user is told once, and the search goes on', async () => {
+    const w = await start({ vault: true });
+    try {
+      w.lock();
+      await paste(w.page, '#box', 'nothing to see in this');
+      await expect(notice(w)).toContainText('The vault is locked');
+      await expect(w.page.locator('#box')).toHaveValue('nothing to see in this');
+      await w.page.goto(w.url);
+      await paste(w.page, '#box', `token ${unknown}`);
+      await expect(notice(w)).toContainText('GitHub token');
+      await expect(notice(w)).not.toContainText('locked');
+      await answer(w, 'Cancel');
+      w.unlock();
+      await paste(w.page, '#box', `x ${password.value}`);
+      await expect(w.page.locator('#box')).toHaveValue(/^x ctag_/);
+      w.lock();
+      await paste(w.page, '#line', 'nothing to see in this');
+      await expect(notice(w)).toContainText('The vault is locked');
+    } finally {
+      await w.close();
+    }
+  });
+
+  for (const bridge of ['silent', 'broken'] as const) {
+    test(`a bridge that is ${bridge}: nothing goes in unseen`, async () => {
+      const w = await start({ vault: false, bridge });
+      try {
+        await paste(w.page, '#box', `x ${password.value}`);
+        await expect(notice(w)).toContainText('The vault did not answer', { timeout: 12_000 });
+        await expect(w.page.locator('#box')).toHaveValue('');
+        await answer(w, 'Insert as it is');
+        await expect(w.page.locator('#box')).toHaveValue(`x ${password.value}`);
+      } finally {
+        await w.close();
+      }
+    });
+  }
+});
+
 test.describe('without the vault, in every kind of field', () => {
   let w: World;
   test.beforeAll(async () => {
@@ -201,28 +526,25 @@ test.describe('without the vault, in every kind of field', () => {
   for (const [name, sel] of FIELDS) {
     test(`paste into ${name}: held back, then inserted masked`, async () => {
       await paste(w.page, sel, `p ${stripe.value} end`);
-      const notice = w.page.locator('[data-claimtag-notice]');
-      await expect(notice).toContainText('Stripe secret key');
+      await expect(notice(w)).toContainText('Stripe secret key');
       expect((await textOf(w.page, sel)).trim()).toBe('');
-      await notice.getByRole('button', { name: 'Insert masked' }).click();
-      await expect.poll(() => textOf(w.page, sel)).toBe('p [Stripe secret key removed by claimtag] end');
+      await answer(w, 'Insert masked');
+      await expect.poll(() => textOf(w.page, sel)).toBe('p [hidden by claimtag: Stripe secret key (1)] end');
     });
 
     test(`typing into ${name}: a notice offers to mask`, async () => {
       await w.page.focus(sel);
       await w.page.keyboard.type(`t ${stripe.value} end`);
-      const notice = w.page.locator('[data-claimtag-notice]');
-      await expect(notice).toContainText('Stripe secret key');
-      await notice.getByRole('button', { name: 'Mask it' }).click();
-      await expect.poll(() => textOf(w.page, sel)).toBe('t [Stripe secret key removed by claimtag] end');
+      await expect(notice(w)).toContainText('Stripe secret key');
+      await answer(w, 'Mask it');
+      await expect.poll(() => textOf(w.page, sel)).toBe('t [hidden by claimtag: Stripe secret key (1)] end');
     });
 
     test(`text dropped into ${name}: held back, then inserted masked`, async () => {
       await dropText(w.page, sel, `d ${stripe.value} end`);
-      const notice = w.page.locator('[data-claimtag-notice]');
-      await expect(notice).toContainText('Stripe secret key');
-      await notice.getByRole('button', { name: 'Insert masked' }).click();
-      await expect.poll(() => textOf(w.page, sel)).toBe('d [Stripe secret key removed by claimtag] end');
+      await expect(notice(w)).toContainText('Stripe secret key');
+      await answer(w, 'Insert masked');
+      await expect.poll(() => textOf(w.page, sel)).toBe('d [hidden by claimtag: Stripe secret key (1)] end');
     });
   }
 });
@@ -241,16 +563,15 @@ test.describe('without the vault (rules mode)', () => {
 
   test('a key in a known format is held back and a masked version is offered', async () => {
     await paste(w.page, '#box', `key ${stripe.value}`);
-    const notice = w.page.locator('[data-claimtag-notice]');
-    await expect(notice).toContainText('Stripe secret key');
+    await expect(notice(w)).toContainText('Stripe secret key');
     await expect(w.page.locator('#box')).toHaveValue(''); // nothing went in yet
-    await notice.getByRole('button', { name: 'Insert masked' }).click();
-    await expect(w.page.locator('#box')).toHaveValue('key [Stripe secret key removed by claimtag]');
+    await answer(w, 'Insert masked');
+    await expect(w.page.locator('#box')).toHaveValue('key [hidden by claimtag: Stripe secret key (1)]');
   });
 
   test('the user can still insert the text as it is', async () => {
     await paste(w.page, '#box', `key ${stripe.value}`);
-    await w.page.locator('[data-claimtag-notice]').getByRole('button', { name: 'Insert as it is' }).click();
+    await answer(w, 'Insert as it is');
     await expect(w.page.locator('#box')).toHaveValue(`key ${stripe.value}`);
   });
 
@@ -259,9 +580,10 @@ test.describe('without the vault (rules mode)', () => {
     await expect(w.page.locator('#box')).toHaveValue(`pw ${password.value}`);
   });
 
-  test('the popup says that only key formats are checked', async () => {
+  test('the popup says that there is no vault, and that the search runs', async () => {
     const popup = await w.popup();
-    await expect(popup.locator('#vault')).toContainText('only key formats are checked');
+    await expect(popup.locator('#vault')).toContainText('No link to a vault');
+    await expect(popup.locator('#search')).toContainText('What looks like a secret is found');
     await popup.close();
   });
 });
@@ -272,6 +594,6 @@ test('the packaged manifest asks for no more than it says', () => {
   expect([...m.permissions].sort()).toEqual(['activeTab', 'nativeMessaging', 'scripting', 'storage']);
   expect(m.host_permissions.every((h: string) => /^https:\/\/[a-z0-9.-]+\/\*$/.test(h))).toBe(true);
   expect(m.optional_host_permissions).toEqual(['https://*/*', 'http://*/*']);
-  expect(m.content_security_policy.extension_pages).toContain("connect-src 'none'");
+  expect(m.content_security_policy.extension_pages).toBe("script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; connect-src 'none'");
   expect(JSON.stringify(m)).not.toContain('127.0.0.1');
 });

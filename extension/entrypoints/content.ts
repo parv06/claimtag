@@ -1,330 +1,413 @@
-import type { Found, How, MaskRequest, MaskResult } from '../lib/messages';
+import { apply, names, type Edit } from '../lib/edits';
+import { change, cursorAt, editable, insert, plain, textOf, type Field } from '../lib/fields';
+import { contentOf, hasNoText, transferOf } from '../lib/files';
+import type { Checked, CheckRequest, How } from '../lib/messages';
+import { Notices } from '../lib/notice';
 import { AI_SITES } from '../lib/sites';
 
-// The page script. It watches paste, drop, file choice and typing in
-// editable fields, and asks the background worker what to put there instead.
-// It holds no secret and no list of secrets.
+// The page script. It holds back what is pasted, dropped, attached or typed,
+// asks the background worker what is a secret in it, and hands on the rest.
+// It has no secret and no list of secrets. What the user said to leave as it
+// is, it remembers until the page is closed.
 
 const MIN = 8; // shorter text is not checked
-const MAX_FILE = 1 << 20; // larger files are not read
-const TEXT_FILE = /\.(txt|env|json|ya?ml|toml|ini|cfg|conf|properties|md|csv|log|sh|py|js|ts|go|rb|php|java|xml|sql|tf|pem|key)$/i;
+const PAUSE = 400; // milliseconds without a key before typed text is checked
+
+// What is on its way into the page.
+interface Load {
+  strings: [string, string][]; // type and data, as in a DataTransfer
+  files: File[];
+}
+
+// Looked is a load after the check, in two forms.
+interface Looked {
+  known: Edit[];
+  guesses: Edit[];
+  values: string[]; // what the guesses are about
+  unsure: string[];
+  asIs: Load; // with masks for the secrets in the vault
+  safe: Load | null; // with a note for everything else, too. null: nothing is left
+}
 
 export default defineContentScript({
   matches: AI_SITES,
   runAt: 'document_start',
   allFrames: true,
+  matchAboutBlank: true,
+  matchOriginAsFallback: true,
   main() {
+    const notices = new Notices();
     const ours = new WeakSet<Event>(); // events this script sent itself
-    const checked = new WeakMap<Element, string>(); // field → the text last checked
+    const checked = new WeakMap<Field, string>(); // field → the text last checked
+    const fields = new Set<Field>(); // fields the user has been in
+    const left = new Set<string>(); // values the user said to leave as they are
+    const questions = new Map<Field, { text: string; close: () => void }>();
 
-    function ask(text: string, how: How): Promise<MaskResult | null> {
-      const req: MaskRequest = { kind: 'mask', text, how };
-      return chrome.runtime.sendMessage(req).then(
-        (r) => (r as MaskResult | null) ?? null,
-        () => null, // the extension was reloaded or removed
-      );
+    // On the window and before the page's own scripts have run: a listener
+    // that comes later is not called for an event that is held back here.
+    function on<K extends keyof WindowEventMap>(type: K, run: (e: WindowEventMap[K]) => void) {
+      window.addEventListener(type, (e) => (ours.has(e) || notices.ours(e) ? undefined : run(e)), true);
     }
 
-    function editable(target: EventTarget | null): HTMLElement | null {
-      let el = target instanceof Node ? (target instanceof HTMLElement ? target : target.parentElement) : null;
-      if (!el) return null;
-      if (el instanceof HTMLTextAreaElement) return el;
-      if (el instanceof HTMLInputElement) {
-        return ['text', 'search', 'url', 'email', 'tel', ''].includes(el.type) ? el : null;
+    function hold(e: Event) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+
+    // give sends an event of our own. It says whether the page left it to
+    // the browser to do something with it.
+    function give(target: EventTarget, e: Event): boolean {
+      ours.add(e);
+      return target.dispatchEvent(e);
+    }
+
+    async function ask(text: string, how: How, name?: string): Promise<Checked> {
+      const nothing: Checked = { allowed: false, known: [], guesses: [] };
+      if (text.length < MIN) return nothing;
+      let res: Checked | null = null;
+      try {
+        const req: CheckRequest = { kind: 'check', text, how, name };
+        res = (await chrome.runtime.sendMessage(req)) as Checked | null;
+      } catch {
+        /* the extension was updated, switched off or removed */
       }
-      const host = el.closest<HTMLElement>('[contenteditable=""],[contenteditable="true"],[contenteditable="plaintext-only"]');
-      return host ?? null;
+      if (!res) return { ...nothing, unsure: 'claimtag was updated or switched off. Reload this page.' };
+      if (res.tell) notices.tell(res.tell);
+      return { ...res, guesses: res.guesses.filter((g) => !left.has(text.slice(g.start, g.end))) };
     }
 
-    function insert(el: HTMLElement, text: string, html?: string) {
-      el.focus();
-      const isField = el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement;
-      if (html && !isField && document.execCommand('insertHTML', false, html)) return;
-      if (document.execCommand('insertText', false, text)) return;
-      if (isField) {
-        el.setRangeText(text, el.selectionStart ?? el.value.length, el.selectionEnd ?? el.value.length, 'end');
-        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste', data: text }));
+    // ---- what comes in as a whole: paste, drop, files ----------------------
+
+    function stringsOf(data: DataTransfer): Load['strings'] {
+      return [...data.types].filter((t) => t !== 'Files').map((t) => [t, data.getData(t)]);
+    }
+
+    function worthALook(load: Load): boolean {
+      return load.files.some((f) => !hasNoText(f)) || load.strings.some(([, data]) => data.length >= MIN);
+    }
+
+    async function lookAt(load: Load, how: How): Promise<Looked> {
+      const out: Looked = { known: [], guesses: [], values: [], unsure: [], asIs: load, safe: load };
+      const note = (text: string, res: Checked) => {
+        out.known.push(...res.known);
+        out.guesses.push(...res.guesses);
+        out.values.push(...res.guesses.map((g) => text.slice(g.start, g.end)));
+        if (res.unsure && !out.unsure.includes(res.unsure)) out.unsure.push(res.unsure);
+      };
+
+      // Every form of the clipboard is looked at: the formatted one can hold
+      // text that the plain one does not show. If there is something in any
+      // of them, only the plain text goes on.
+      let strings = load.strings;
+      let safeStrings = load.strings;
+      const answers = await Promise.all(load.strings.map(([, data]) => ask(data, how)));
+      if (answers.some((a) => a.known.length + a.guesses.length > 0)) {
+        let text = load.strings.find(([type]) => type === 'text/plain')?.[1] ?? '';
+        let res = answers[load.strings.findIndex(([type]) => type === 'text/plain')];
+        if (!res) {
+          const html = load.strings.find(([type]) => type === 'text/html')?.[1] ?? '';
+          text = new DOMParser().parseFromString(html, 'text/html').body.textContent ?? '';
+          res = await ask(text, how);
+        }
+        if (answers.some((a) => a.known.length > 0)) strings = [['text/plain', apply(text, res.known)]];
+        safeStrings = [['text/plain', apply(text, [...res.known, ...res.guesses])]];
       }
-    }
+      load.strings.forEach(([, data], i) => note(data, answers[i]!));
 
-    function fieldText(el: HTMLElement): string {
-      return el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement ? el.value : (el.innerText ?? '');
-    }
-
-    // ---- the notice ------------------------------------------------------
-
-    let noticeHost: HTMLElement | null = null;
-    function notice(message: string, buttons: { label: string; run: () => void }[] = []) {
-      noticeHost?.remove();
-      const host = document.createElement('div');
-      host.setAttribute('data-claimtag-notice', '');
-      host.style.cssText = 'all:initial;position:fixed;right:16px;bottom:16px;z-index:2147483647';
-      const root = host.attachShadow({ mode: 'open' });
-      const box = document.createElement('div');
-      box.setAttribute('role', 'status');
-      box.style.cssText =
-        'font:13px/1.4 system-ui,sans-serif;max-width:340px;padding:10px 12px;border-radius:8px;background:#1f2328;color:#fff;box-shadow:0 4px 16px rgba(0,0,0,.3)';
-      const p = document.createElement('div');
-      p.textContent = message;
-      box.append(p);
-      for (const b of buttons) {
-        const btn = document.createElement('button');
-        btn.textContent = b.label;
-        btn.style.cssText = 'margin:8px 8px 0 0;padding:4px 10px;border:0;border-radius:6px;font:inherit;cursor:pointer;background:#fff;color:#1f2328';
-        btn.addEventListener('click', () => {
-          host.remove();
-          b.run();
-        });
-        box.append(btn);
-      }
-      root.append(box);
-      (document.body ?? document.documentElement).append(host);
-      noticeHost = host;
-      if (buttons.length === 0) setTimeout(() => host.remove(), 6000);
-    }
-
-    function names(found: Found[]): string {
-      return found.map((f) => f.name).join(', ');
-    }
-
-    // deliver puts checked text into a field. In vault mode the masked text
-    // goes in. In rules mode nothing goes in until the user has chosen.
-    function deliver(el: HTMLElement, original: string, res: MaskResult | null, how: How, html?: string) {
-      if (!res || res.found.length === 0) {
-        insert(el, original, html);
-      } else if (res.mode === 'vault') {
-        insert(el, res.text);
-        notice(`claimtag put a mask in place of: ${names(res.found)}`);
-      } else {
-        notice(`This ${how === 'drop' ? 'drop' : 'paste'} looks like it holds: ${names(res.found)}. ${res.note ?? ''}`, [
-          { label: 'Insert masked', run: () => insert(el, res.offer ?? '') },
-          { label: 'Insert as it is', run: () => insert(el, original, html) },
-        ]);
-      }
-      checked.set(el, fieldText(el));
-    }
-
-    // ---- paste -----------------------------------------------------------
-
-    document.addEventListener(
-      'paste',
-      (e) => {
-        const el = editable(e.target);
-        const text = e.clipboardData?.getData('text/plain') ?? '';
-        if (!el || text.length < MIN) return;
-        if ((e.clipboardData?.files.length ?? 0) > 0) return; // a pasted file or image is not text
-        const html = e.clipboardData?.getData('text/html') || undefined;
-        // The answer comes later, so the browser's own paste is stopped now
-        // and the text is put in once it has been checked.
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        void ask(text, 'paste').then(async (res) => {
-          // The formatted version of the clipboard can hold text the plain
-          // version does not show. If a secret is in it, only the plain
-          // text goes in.
-          const rich = html && html.length >= MIN ? await ask(html, 'paste') : null;
-          deliver(el, text, res, 'paste', rich && rich.found.length > 0 ? undefined : html);
-        });
-      },
-      true,
-    );
-
-    // ---- drop ------------------------------------------------------------
-
-    function isTextFile(f: File): boolean {
-      return f.size <= MAX_FILE && (f.type.startsWith('text/') || f.type === 'application/json' || TEXT_FILE.test(f.name) || /^\.env/.test(f.name));
-    }
-
-    // checkFiles returns the files to hand on: each text file that held a
-    // secret is replaced by a masked copy with the same name.
-    async function checkFiles(files: File[], how: How): Promise<{ files: File[]; found: Found[]; offered: boolean }> {
-      const out: File[] = [];
-      const found: Found[] = [];
-      let offered = false;
-      for (const f of files) {
-        if (!isTextFile(f)) {
-          out.push(f);
+      const asIs: File[] = [];
+      const safe: File[] = [];
+      for (const f of load.files) {
+        const content = hasNoText(f) ? { binary: true as const } : await contentOf(f);
+        if (!('text' in content)) {
+          asIs.push(f);
+          if ('tooLarge' in content) out.unsure.push(`${f.name} is over 8 MB and was not looked through.`);
+          else safe.push(f);
           continue;
         }
-        const text = await f.text();
-        const res = text.length >= MIN ? await ask(text, how) : null;
-        if (!res || res.found.length === 0) {
-          out.push(f);
-          continue;
-        }
-        found.push(...res.found);
-        offered ||= res.mode === 'rules';
-        const masked = res.mode === 'vault' ? res.text : (res.offer ?? '');
-        out.push(new File([masked], f.name, { type: f.type, lastModified: f.lastModified }));
+        const res = await ask(content.text, how, f.name);
+        note(content.text, res);
+        const copy = (edits: Edit[]) => (edits.length === 0 ? f : new File([apply(content.text, edits)], f.name, { type: f.type, lastModified: f.lastModified }));
+        asIs.push(copy(res.known));
+        if (!res.unsure) safe.push(copy([...res.known, ...res.guesses]));
       }
-      return { files: out, found, offered };
+      out.asIs = { strings, files: asIs };
+      const nothingLeft = load.files.length > 0 ? safe.length === 0 : out.unsure.length > 0 && out.guesses.length === 0;
+      out.safe = nothingLeft ? null : { strings: safeStrings, files: safe };
+      return out;
     }
 
-    function transferOf(files: File[]): DataTransfer {
-      const dt = new DataTransfer();
-      for (const f of files) dt.items.add(f);
-      return dt;
-    }
-
-    document.addEventListener(
-      'drop',
-      (e) => {
-        if (ours.has(e) || !e.dataTransfer) return;
-        const target = e.target as Element | null;
-        const files = Array.from(e.dataTransfer.files);
-        if (files.length > 0) {
-          if (!files.some(isTextFile) || !target) return;
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          const init = { bubbles: true, cancelable: true, composed: true, clientX: e.clientX, clientY: e.clientY };
-          void checkFiles(files, 'drop').then(({ files: checkedFiles, found, offered }) => {
-            const send = (list: File[]) => {
-              const again = new DragEvent('drop', { ...init, dataTransfer: transferOf(list) });
-              ours.add(again);
-              target.dispatchEvent(again);
-            };
-            if (found.length === 0) return send(files);
-            if (!offered) {
-              send(checkedFiles);
-              return notice(`claimtag handed over a masked copy. Masked: ${names(found)}`);
-            }
-            notice(`A dropped file looks like it holds: ${names(found)}.`, [
-              { label: 'Use a masked copy', run: () => send(checkedFiles) },
-              { label: 'Use the file as it is', run: () => send(files) },
-            ]);
-          });
-          return;
-        }
-        const el = editable(e.target);
-        const text = e.dataTransfer.getData('text/plain');
-        if (!el || text.length < MIN) return;
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        void ask(text, 'drop').then((res) => deliver(el, text, res, 'drop'));
-      },
-      true,
-    );
-
-    // ---- a file chosen with the file button ------------------------------
-
-    document.addEventListener(
-      'change',
-      (e) => {
-        const input = e.target;
-        if (ours.has(e) || !(input instanceof HTMLInputElement) || input.type !== 'file' || !input.files) return;
-        const files = Array.from(input.files);
-        if (!files.some(isTextFile)) return;
-        e.stopImmediatePropagation();
-        void checkFiles(files, 'drop').then(({ files: checkedFiles, found, offered }) => {
-          const send = (list: File[]) => {
-            if (list !== files) input.files = transferOf(list).files;
-            const again = new Event('change', { bubbles: true });
-            ours.add(again);
-            input.dispatchEvent(again);
-          };
-          if (found.length === 0) return send(files);
-          if (!offered) {
-            send(checkedFiles);
-            return notice(`claimtag attached a masked copy. Masked: ${names(found)}`);
-          }
-          notice(`The chosen file looks like it holds: ${names(found)}.`, [
-            { label: 'Use a masked copy', run: () => send(checkedFiles) },
-            { label: 'Use the file as it is', run: () => send(files) },
-          ]);
-        });
-      },
-      true,
-    );
-
-    // ---- typing ----------------------------------------------------------
-
-    // replaceIn puts the masked text into a field. In a rich editor each
-    // text node is checked by itself, so the editor's structure is kept.
-    async function replaceIn(el: HTMLElement, res: MaskResult) {
-      const masked = res.mode === 'vault' ? res.text : (res.offer ?? '');
-      if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
-        const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-        Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(el, masked);
-        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertReplacementText' }));
+    // settle hands a load on, after a question where one is needed.
+    function settle(what: string, use: string, l: Looked, go: (load: Load) => void) {
+      if (l.guesses.length === 0 && l.unsure.length === 0) {
+        go(l.asIs);
+        if (l.known.length > 0) notices.tell(`claimtag put a mask in place of: ${names(l.known)}`);
         return;
       }
-      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-      const nodes: Text[] = [];
-      for (let n = walker.nextNode(); n && nodes.length < 200; n = walker.nextNode()) nodes.push(n as Text);
+      const say = [
+        l.guesses.length > 0 ? `${what} looks like it holds: ${names(l.guesses)}.` : `${what} was held back.`,
+        ...l.unsure,
+        l.known.length > 0 ? `In any case, a mask goes in place of: ${names(l.known)}.` : '',
+      ];
+      const copy = l.asIs.files.length > 0;
+      const safe = l.safe;
+      notices.ask(say.filter(Boolean).join(' '), [
+        ...(safe && l.guesses.length > 0 ? [{ label: copy ? 'Use a masked copy' : `${use} masked`, run: () => go(safe) }] : []),
+        {
+          label: copy ? 'Use the file as it is' : `${use} as it is`,
+          run: () => {
+            for (const v of l.values) left.add(v);
+            go(l.asIs);
+          },
+        },
+        { label: 'Cancel', run: () => {} },
+      ]);
+    }
+
+    on('paste', (e) => {
+      const data = e.clipboardData;
+      if (!data) return;
+      const load: Load = { strings: stringsOf(data), files: [...data.files] };
+      if (!worthALook(load)) return;
+      const path = e.composedPath();
+      const el = editable(path);
+      const target = path[0]!;
+      // The answer comes later, so the page and the browser get nothing now.
+      hold(e);
+      void lookAt(load, 'paste').then((l) =>
+        settle(load.files.length > 0 ? 'This file' : 'This paste', 'Insert', l, (ok) => {
+          const text = ok.strings.find(([type]) => type === 'text/plain')?.[1] ?? '';
+          const html = ok.strings.find(([type]) => type === 'text/html')?.[1];
+          // Many sites do their own thing with a paste: they turn a long one
+          // into an attachment, or take a picture out of it. So they get one.
+          const again = new ClipboardEvent('paste', { bubbles: true, cancelable: true, composed: true, clipboardData: transferOf(ok.files, ok.strings) });
+          const whole = again.clipboardData?.getData('text/plain') === text;
+          if (whole && !give(target, again)) return;
+          if (el && text !== '') insert(el, text, html);
+        }),
+      );
+    });
+
+    let inside = false; // something that is in the page already is being dragged
+    on('dragstart', () => void (inside = true));
+    on('dragend', () => void (inside = false));
+    on('drop', (e) => {
+      const data = e.dataTransfer;
+      if (!data || inside) return;
+      if ([...data.items].some((i) => i.webkitGetAsEntry?.()?.isDirectory)) {
+        hold(e);
+        notices.tell('claimtag held back a folder: it cannot look through what is in it here. Drop the files themselves, or switch claimtag off for this site.');
+        return;
+      }
+      const load: Load = { strings: stringsOf(data), files: [...data.files] };
+      if (!worthALook(load)) return;
+      const path = e.composedPath();
+      const el = editable(path);
+      const target = path[0]!;
+      const { clientX, clientY, screenX, screenY } = e;
+      hold(e);
+      void lookAt(load, 'drop').then((l) =>
+        settle(load.files.length > 0 ? 'A dropped file' : 'This drop', 'Insert', l, (ok) => {
+          const again = new DragEvent('drop', { bubbles: true, cancelable: true, composed: true, clientX, clientY, screenX, screenY, dataTransfer: transferOf(ok.files, ok.strings) });
+          if (!give(target, again) || !el) return;
+          const text = ok.strings.find(([type]) => type === 'text/plain')?.[1] ?? '';
+          if (text === '') return;
+          el.focus();
+          cursorAt(el, clientX, clientY);
+          insert(el, text, ok.strings.find(([type]) => type === 'text/html')?.[1]);
+        }),
+      );
+    });
+
+    // A file chosen with the file button. The browser sends two events.
+    const turns = new WeakMap<HTMLInputElement, number>();
+    const waiting = new WeakSet<HTMLInputElement>();
+    function chosen(e: Event) {
+      const input = e.composedPath()[0];
+      if (!(input instanceof HTMLInputElement) || input.type !== 'file') return;
+      if (e.type === 'change' && waiting.has(input)) return hold(e); // the first event has it
+      const files = [...(input.files ?? [])];
+      if (!worthALook({ strings: [], files })) return;
+      hold(e);
+      const turn = (turns.get(input) ?? 0) + 1;
+      turns.set(input, turn);
+      waiting.add(input);
+      // Until then the page finds no file there, however it looks.
+      if (!input.webkitdirectory) input.value = '';
+      void lookAt({ strings: [], files }, 'drop').then((l) => {
+        if (turns.get(input) !== turn) return; // another file was chosen meanwhile
+        waiting.delete(input);
+        settle(files.length > 1 ? 'A chosen file' : 'The chosen file', 'Use', l, (ok) => {
+          if (!input.webkitdirectory || ok.files.some((f, i) => f !== files[i])) input.files = transferOf(ok.files).files;
+          give(input, new Event('input', { bubbles: true, composed: true }));
+          give(input, new Event('change', { bubbles: true }));
+        });
+      });
+    }
+    on('change', chosen);
+
+    // ---- typing ------------------------------------------------------------
+
+    function settled(el: Field): boolean {
+      if (questions.has(el)) return false;
+      const text = textOf(el);
+      return text.length < MIN || checked.get(el) === text;
+    }
+
+    // checkField looks at what stands in a field. It says whether the user
+    // has to see to something before the text may go.
+    async function checkField(el: Field, how: How): Promise<boolean> {
       let changed = false;
-      for (const node of nodes) {
-        if (node.data.length < MIN) continue;
-        const part = await ask(node.data, 'type');
-        const next = part?.mode === 'vault' ? part.text : part?.mode === 'rules' ? part.offer : undefined;
-        if (part && part.found.length > 0 && next !== undefined && next !== node.data) {
-          node.data = next;
-          changed = true;
+      for (let round = 0; round < 6; round++) {
+        const text = textOf(el);
+        const question = questions.get(el);
+        if (question) {
+          if (question.text === text) return true;
+          question.close();
+          questions.delete(el);
         }
+        if (text.length < MIN || checked.get(el) === text) return changed;
+        const res = await ask(text, how);
+        if (textOf(el) !== text) continue; // the user went on typing
+        if (res.known.length > 0) {
+          if (!(await change(el, res.known))) {
+            notices.tell(`claimtag found ${names(res.known)} in this field and could not replace it here. Take it out before you send.`);
+            return true;
+          }
+          changed = true;
+          notices.tell(`claimtag put a mask in place of: ${names(res.known)}`);
+          continue; // what else is in it is looked at in the text as it is now
+        }
+        if (res.guesses.length === 0 && !res.unsure) {
+          checked.set(el, text);
+          return changed;
+        }
+        const over = () => questions.delete(el);
+        const close = notices.ask(
+          [res.guesses.length > 0 ? `This text looks like it holds: ${names(res.guesses)}.` : 'This text was not looked through.', res.unsure ?? ''].filter(Boolean).join(' '),
+          [
+            ...(res.guesses.length > 0
+              ? [
+                  {
+                    label: 'Mask it',
+                    run: () => {
+                      over();
+                      void maskAll(el);
+                    },
+                  },
+                ]
+              : []),
+            {
+              label: 'Leave it',
+              run: () => {
+                over();
+                for (const g of res.guesses) left.add(text.slice(g.start, g.end));
+                checked.set(el, text);
+              },
+            },
+          ],
+        );
+        questions.set(el, { text, close });
+        return true;
       }
-      if (changed) el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertReplacementText' }));
-      else notice(`claimtag found ${names(res.found)} in this message but could not replace it here. Remove it before you send.`);
+      return true; // it never stood still
     }
 
-    async function checkField(el: HTMLElement, how: How): Promise<boolean> {
-      const text = fieldText(el);
-      if (checked.get(el) === text) return false;
-      checked.set(el, text);
-      if (text.length < MIN) return false;
-      const res = await ask(text, how);
-      if (!res || res.found.length === 0) return false;
-      if (res.mode === 'vault') {
-        await replaceIn(el, res);
-        notice(`claimtag put a mask in place of: ${names(res.found)}`);
-      } else {
-        notice(`This message looks like it holds: ${names(res.found)}. ${res.note ?? ''}`, [
-          { label: 'Mask it', run: () => void replaceIn(el, res).then(() => checked.set(el, fieldText(el))) },
-          { label: 'Leave it', run: () => {} },
-        ]);
-      }
-      checked.set(el, fieldText(el));
-      return true;
+    async function maskAll(el: Field) {
+      const res = await ask(textOf(el), 'type');
+      const done = await change(el, [...res.known, ...res.guesses]);
+      if (!done) notices.tell(`claimtag could not replace ${names([...res.known, ...res.guesses])} here. Take it out before you send.`);
+      void checkField(el, 'type');
     }
 
-    const timers = new WeakMap<Element, ReturnType<typeof setTimeout>>();
-    document.addEventListener(
-      'input',
-      (e) => {
-        const el = editable(e.target);
-        if (!el) return;
-        clearTimeout(timers.get(el));
-        timers.set(el, setTimeout(() => void checkField(el, 'type'), 400));
-      },
-      true,
-    );
+    const timers = new WeakMap<Field, ReturnType<typeof setTimeout>>();
+    let composing = false; // a character is being put together, as in Japanese
+    function later(el: Field) {
+      clearTimeout(timers.get(el));
+      timers.set(el, setTimeout(() => (composing ? later(el) : void checkField(el, 'type')), PAUSE));
+    }
+    on('compositionstart', () => void (composing = true));
+    on('compositionend', () => void (composing = false));
+    on('focusin', (e) => {
+      const el = editable(e.composedPath());
+      if (el) fields.add(el);
+    });
+    on('input', (e) => {
+      chosen(e);
+      const el = editable(e.composedPath());
+      if (!el) return;
+      fields.add(el);
+      later(el);
+    });
+
+    // ---- sending -----------------------------------------------------------
 
     // Enter often sends the message. If the text changed since the last
     // check, Enter is held for the moment the check takes.
-    document.addEventListener(
-      'keydown',
-      (e) => {
-        if (ours.has(e) || e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
-        const el = editable(e.target);
-        if (!el) return;
-        const text = fieldText(el);
-        if (text.length < MIN || checked.get(el) === text) return;
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        clearTimeout(timers.get(el));
-        void checkField(el, 'send').then((found) => {
-          if (found) return; // the user sees the notice and sends again
-          const again = new KeyboardEvent('keydown', {
-            key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true,
-            ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey,
-          });
-          ours.add(again);
-          const passed = (e.target as EventTarget).dispatchEvent(again);
-          // In a one-line field the browser itself sends the form on Enter,
-          // and it does that only for a key the user pressed. So the form is
-          // sent here, unless the page handled the key.
-          if (passed && el instanceof HTMLInputElement && el.form) el.form.requestSubmit();
+    on('keydown', (e) => {
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+      const path = e.composedPath();
+      const el = editable(path);
+      if (!el || settled(el)) return;
+      hold(e);
+      clearTimeout(timers.get(el));
+      const { ctrlKey, metaKey, altKey } = e;
+      void checkField(el, 'send').then((stopped) => {
+        if (stopped) return notices.shake(); // the user sees the notice and sends again
+        const again = new KeyboardEvent('keydown', {
+          key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true, ctrlKey, metaKey, altKey,
         });
-      },
-      true,
-    );
+        if (!give(path[0]!, again) || ctrlKey || metaKey || altKey) return;
+        // The page left the key to the browser, which acts only on a key
+        // that the user pressed. So its part is done here.
+        if (el instanceof HTMLInputElement) el.form?.requestSubmit();
+        else el.ownerDocument.execCommand(plain(el) ? 'insertLineBreak' : 'insertParagraph');
+      });
+    });
+
+    function open(within?: Node): Field[] {
+      for (const el of fields) if (!el.isConnected) fields.delete(el);
+      return [...fields].filter((el) => (!within || within.contains(el)) && !settled(el));
+    }
+
+    async function allChecked(list: Field[]): Promise<boolean> {
+      const stopped = await Promise.all(list.map((el) => checkField(el, 'send')));
+      if (stopped.includes(true)) notices.shake();
+      return !stopped.includes(true);
+    }
+
+    // A click can send, too, and no page says which button does. So while
+    // there is text that has not been checked, every click outside a field
+    // waits for the check.
+    on('click', (e) => {
+      if (!e.isTrusted) return;
+      const path = e.composedPath();
+      if (editable(path)) return;
+      const list = open();
+      if (list.length === 0) return;
+      hold(e);
+      const { button, buttons, clientX, clientY, screenX, screenY, ctrlKey, shiftKey, altKey, metaKey, detail } = e;
+      void allChecked(list).then((ok) => {
+        if (!ok) return;
+        give(path[0]!, new MouseEvent('click', {
+          bubbles: true, cancelable: true, composed: true, view: window, button, buttons, clientX, clientY, screenX, screenY, ctrlKey, shiftKey, altKey, metaKey, detail,
+        }));
+      });
+    });
+
+    const passing = new WeakSet<HTMLFormElement>();
+    on('submit', (e) => {
+      const form = e.composedPath()[0];
+      if (!(form instanceof HTMLFormElement) || passing.has(form)) return;
+      const list = open(form);
+      if (list.length === 0) return;
+      hold(e);
+      const by = e.submitter;
+      void allChecked(list).then((ok) => {
+        if (!ok) return;
+        passing.add(form);
+        form.requestSubmit(by);
+        passing.delete(form);
+      });
+    });
   },
 });

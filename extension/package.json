@@ -2,7 +2,7 @@
   "name": "claimtag-extension",
   "version": "0.1.0",
   "private": true,
-  "description": "Masks known secrets as you paste, type or drop them into a web page.",
+  "description": "Keeps secrets out of web pages: it masks them as you paste, type, drop or attach.",
   "type": "module",
   "scripts": {
     "build": "wxt build",

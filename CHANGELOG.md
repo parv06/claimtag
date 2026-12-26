@@ -8,6 +8,14 @@ First public version of the source. No release has been tagged and no package ha
 
 ### Security
 
+- **Ways past the browser extension.** Each of these let an original into a page without a word:
+  - text pasted together with a picture of it, as a spreadsheet gives it, and a file that was pasted;
+  - a file whose name has no ending (`id_ed25519`, `credentials`), and one over 1 MB. Files are now judged by what is in them, up to 8 MB, and a larger one is held back;
+  - a click on "Send" in the first 0.4 seconds after typing, and a second Enter while the question was still open;
+  - a paste outside every field, and one that the page listens for on its window before anybody else;
+  - fields inside a shadow root or in a frame without an address, and a file button that is never put into the page;
+  - a vault that did not answer in 4 seconds, or an answer over 1 MB: only key formats were looked for then. The text is now held back until you say so;
+  - a private key: "Insert masked" replaced its first line and left the key.
 - **The packaged Linux service did not see which AI tool had started a caller.** With the `.deb` the vault runs as a user of its own. To make sure that what it had read about a caller was about that caller, it sent the caller's process signal 0, which it has no right to do to the owner's programs; the refusal was taken for "the process is gone" and everything read was thrown away. So `init`, `reveal`, `bind`, `remove`, `seal` and `recover` were carried out for a program that an AI tool had started (the ones that need the passphrase still needed it). The vault now asks the kernel's handle to the process, which needs no right. Found on 26 December 2026 while following up the first test run on a Mac; a check in `packaging/test-units-inner.sh` now runs a stand-in tool against the packaged service. A vault that you run as yourself, the development setup and `claimtag service install`, was not affected.
 - A caller that cannot be looked at is turned away, on every system, and its request is not read. A program can send a request and end, or hang up, before the service looks; on macOS such a caller came out with no process at all, and on every system with nothing known of what had started it, so it passed for a program that no AI tool started. A request that needs no answer, deleting a secret for one, would have been carried out for it. The refusal says what was the matter.
 - macOS: a tool that runs under `node` or `python` is recognised. Only the program file of a process was read there, so a tool installed with npm or pip, and everything it started, passed for an ordinary program.
@@ -93,6 +101,7 @@ First public version of the source. No release has been tagged and no package ha
 
 ### Added
 
+- **The browser extension finds secrets that no vault knows, and needs no vault for it.** The search that guards AI tools and commits runs inside the extension as a WebAssembly module: passwords under a name or in an address, private keys, 66 kinds of provider keys. What it finds is held back, and you choose: masked, as it is, or not at all. Until now the extension knew the key formats only, and with the vault open it did not look for unknown secrets at all.
 - **Files that reach the model without a tool call are checked too.** A file named with `@`, an instruction file (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, rules, steering files) with the files it names, the text of a slash command or a skill, and a command inside a skill all go into the conversation with no tool call for a hook to see. They are read before the prompt goes out, and a prompt that would carry a secret along is stopped. In Grok Build, Windsurf and Kiro, where no hook can change output, a file with a secret in it is not opened.
 - **The output of a command that you type with `!` is checked before it is sent**, in Claude Code, Codex and Gemini CLI. No hook is told of such a command, so claimtag looks at the session before your next prompt and before `/compact`. In Claude Code this needs a setting that `claimtag agents install claude-code` proposes.
 - **`claimtag agents install claude-code --system` and `codex --system`** set the hooks up for every user of a machine, in a file that belongs to root. The tool's own settings cannot switch them off, and in Claude Code the output of a command that failed is masked as well. Without root's rights the command shows the file and prints what to run.

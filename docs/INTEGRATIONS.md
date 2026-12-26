@@ -320,10 +320,10 @@ Git, Mercurial and Subversion have hooks of their own, and `claimtag precommit i
 
 | Where | Package | Tested how |
 | --- | --- | --- |
-| Chrome | `extension/` (`npm run package`) | Playwright, in its own Chromium, against a real vault: paste, typing, text drop, file drop and file choice, in a textarea, a one-line input and a contenteditable element, with and without the vault |
+| Chrome | `extension/` (`npm run package`) | Playwright, in its own Chromium, against a real vault: paste, typing, text drop, file drop and file choice, in a textarea, a one-line input, a contenteditable element, an editor that keeps its own model of the text, a shadow root and a frame, with and without the vault, with a locked one, and with a bridge that does not answer. Not on a real chat site: the test page is made of the same kinds of parts |
 | Edge | the same code, its own zip | built, not run in Edge |
 | Firefox | the same code, Manifest V3, its own zip | built, not run in Firefox |
 | VS Code | `editors/vscode/` (`npm run package`) | unit tests, and the client against a real vault. Not run inside VS Code |
 | JetBrains IDEs | `editors/jetbrains/` (`./gradlew buildPlugin`) | unit tests, and the client against a real vault. Plugin Verifier: compatible with IntelliJ IDEA 2026.3.2. Not run inside an IDE |
 
-The browser extension reaches the vault through `claimtag-host`, which Chrome or Firefox starts. `claimtag browser install` writes the small file that allows it, after showing it. The bridge has two operations, "mask this text" and "what is the vault's state", and none that returns an original.
+The browser extension reaches the vault through `claimtag-host`, which Chrome or Firefox starts. `claimtag browser install` writes the small file that allows it, after showing it. The bridge has three operations, "what is to be masked in this text", "which of these values are masks" and "what is the vault's state", and none that returns an original.

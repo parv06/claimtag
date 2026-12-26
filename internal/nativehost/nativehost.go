@@ -3,8 +3,8 @@
 // output with Chrome's native-messaging framing: a 4-byte length in the
 // machine's byte order, then one JSON message.
 //
-// The bridge can ask the vault to mask text and to report its state. It has
-// no way to ask for an original.
+// The bridge can ask the vault what to mask in a text, which of some values
+// are masks, and what its state is. It has no way to ask for an original.
 package nativehost
 
 import (
@@ -12,45 +12,46 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 
 	"claimtag/internal/audit"
+	"claimtag/internal/edits"
 	"claimtag/internal/ipc"
+	"claimtag/internal/match"
 )
 
-// MaxIn bounds one message from the browser. MaxOut is Chrome's own limit
-// for a message to the browser.
+// MaxIn bounds one message from the browser: it is the browser's own limit.
+// MaxOut is its limit for a message to the browser. MaxText bounds one text.
 const (
-	MaxIn  = 8 << 20
-	MaxOut = 1 << 20
+	MaxIn     = 64 << 20
+	MaxOut    = 1 << 20
+	MaxText   = 8 << 20
+	maxValues = 1000
 )
 
 // Request is one message from the extension.
 type Request struct {
-	ID   int    `json:"id"`
-	Op   string `json:"op"`   // "status" or "mask"
-	Text string `json:"text"` // mask
-	Site string `json:"site"` // host name of the page, for the log; a claim
-	How  string `json:"how"`  // "paste", "type", "drop" or "send"; a claim
+	ID     int      `json:"id"`
+	Op     string   `json:"op"`     // "status", "mask" or "masks"
+	Text   string   `json:"text"`   // mask
+	Values []string `json:"values"` // masks
+	Site   string   `json:"site"`   // host name of the page, for the log; a claim
+	How    string   `json:"how"`    // "paste", "type", "drop" or "send"; a claim
 }
 
-// Found names a secret that was replaced.
-type Found struct {
-	Name string `json:"name"`
-	Mask string `json:"mask"`
-}
-
-// Response is one message to the extension.
+// Response is one message to the extension. The text is not sent back: the
+// extension has it, and is told what to put where.
 type Response struct {
-	ID      int     `json:"id"`
-	OK      bool    `json:"ok"`
-	Code    string  `json:"code,omitempty"` // "not-running", "locked", "too-large", "bad-request"
-	Running bool    `json:"running"`
-	Locked  bool    `json:"locked"`
-	Secrets int     `json:"secrets"`
-	Text    string  `json:"text,omitempty"`
-	Found   []Found `json:"found,omitempty"`
-	Version string  `json:"version,omitempty"`
+	ID      int          `json:"id"`
+	OK      bool         `json:"ok"`
+	Code    string       `json:"code,omitempty"` // "not-running", "locked", "too-large", "failed", "bad-request"
+	Running bool         `json:"running"`
+	Locked  bool         `json:"locked"`
+	Secrets int          `json:"secrets"`
+	Version string       `json:"version,omitempty"`
+	Edits   []edits.Edit `json:"edits,omitempty"` // mask: in the order of their places, counted in UTF-16 code units
+	Masks   []bool       `json:"masks,omitempty"` // masks: for each value, whether the vault made it as a mask
 }
 
 // Caller sends one request to the vault service.
@@ -89,7 +90,7 @@ func WriteMessage(w io.Writer, v any) error {
 
 // Serve answers the extension until the browser closes the pipe.
 func Serve(in io.Reader, out io.Writer, call Caller, extension string) error {
-	names := map[string]string{}
+	b := &bridge{call: call, extension: extension}
 	for {
 		raw, err := ReadMessage(in)
 		if err == io.EOF {
@@ -103,23 +104,50 @@ func Serve(in io.Reader, out io.Writer, call Caller, extension string) error {
 			WriteMessage(out, Response{Code: "bad-request"})
 			continue
 		}
-		if err := WriteMessage(out, handle(&req, call, extension, names)); err != nil {
+		if err := WriteMessage(out, b.handle(&req)); err != nil {
 			return err
 		}
 	}
 }
 
-func claim(req *Request, extension string) *audit.Claimed {
+// bridge is one connection to the browser. It lives as long as the browser
+// keeps it, which can be days.
+type bridge struct {
+	call      Caller
+	extension string
+	names     map[string]string // of secrets, by their id
+	masks     map[string]bool
+}
+
+func (b *bridge) claim(req *Request) *audit.Claimed {
 	event := strings.TrimSpace(req.How + " on " + req.Site)
 	if req.Site == "" {
 		event = req.How
 	}
-	return &audit.Claimed{Agent: "browser-extension " + extension, Event: event}
+	return &audit.Claimed{Agent: "browser-extension " + b.extension, Event: event}
 }
 
-func handle(req *Request, call Caller, extension string, names map[string]string) Response {
+// list reads the names and masks in the vault again: secrets come and go
+// while the bridge runs.
+func (b *bridge) list(req *Request) {
+	b.names, b.masks = map[string]string{}, map[string]bool{}
+	list, err := b.call(&ipc.Request{Op: ipc.OpList, Claimed: b.claim(req)})
+	if err != nil || !list.OK {
+		return
+	}
+	for _, s := range list.Secrets {
+		b.names[s.ID] = s.Name
+		for _, mask := range []string{s.Mask, s.ShapeMask} {
+			if mask != "" {
+				b.masks[mask] = true
+			}
+		}
+	}
+}
+
+func (b *bridge) handle(req *Request) Response {
 	resp := Response{ID: req.ID}
-	st, err := call(&ipc.Request{Op: ipc.OpStatus, Claimed: claim(req, extension)})
+	st, err := b.call(&ipc.Request{Op: ipc.OpStatus, Claimed: b.claim(req)})
 	if err != nil || !st.OK || st.Status == nil {
 		resp.Code = "not-running"
 		return resp
@@ -131,47 +159,77 @@ func handle(req *Request, call Caller, extension string, names map[string]string
 	switch req.Op {
 	case "status":
 		resp.OK = true
-	case "mask":
-		if resp.Locked {
+	case "mask", "masks":
+		switch {
+		case resp.Locked:
 			resp.Code = "locked"
-			return resp
+		case req.Op == "masks":
+			resp.Masks, resp.OK = b.areMasks(req), true
+		case len(req.Text) > MaxText:
+			resp.Code = "too-large"
+		default:
+			resp.Edits, resp.Code = b.mask(req)
+			resp.OK = resp.Code == ""
+			resp.Locked = resp.Code == "locked"
 		}
-		m, err := call(&ipc.Request{Op: ipc.OpMaskText, Text: []byte(req.Text), Claimed: claim(req, extension)})
-		if err != nil || !m.OK {
-			resp.Code = "locked"
-			return resp
-		}
-		if len(m.Hits) > 0 && len(names) == 0 {
-			if list, err := call(&ipc.Request{Op: ipc.OpList, Claimed: claim(req, extension)}); err == nil && list.OK {
-				for _, s := range list.Secrets {
-					names[s.ID] = s.Name
-				}
-			}
-		}
-		seen := map[string]bool{}
-		for _, h := range m.Hits {
-			if seen[h.ID] {
-				continue
-			}
-			seen[h.ID] = true
-			name := names[h.ID]
-			if name == "" {
-				name = "a secret"
-			}
-			resp.Found = append(resp.Found, Found{Name: name, Mask: h.Mask})
-		}
-		resp.Text = string(m.Text)
-		// Chrome refuses a message over 1 MB. A text that large is not sent
-		// back at all, so the page never gets it unexamined by mistake.
-		if len(resp.Text) > MaxOut-4096 {
-			resp.Text, resp.Found, resp.Code = "", nil, "too-large"
-			return resp
-		}
-		resp.OK = true
 	default:
 		resp.Code = "bad-request"
 	}
 	return resp
+}
+
+// mask says what to put where, or why that cannot be said.
+func (b *bridge) mask(req *Request) ([]edits.Edit, string) {
+	m, err := b.call(&ipc.Request{Op: ipc.OpMaskText, Text: []byte(req.Text), Claimed: b.claim(req)})
+	switch {
+	case err != nil:
+		return nil, "failed"
+	case !m.OK && (m.Code == ipc.CodeLocked || m.Code == ipc.CodeNotInitialized):
+		return nil, "locked" // since the status was asked for
+	case !m.OK:
+		return nil, "failed"
+	}
+	if slices.ContainsFunc(m.Hits, func(h match.Hit) bool { return b.names[h.ID] == "" }) {
+		b.list(req)
+	}
+	var list []edits.Edit
+	for _, h := range m.Hits {
+		name := b.names[h.ID]
+		if name == "" {
+			name = "a secret"
+		}
+		if n := len(list); n > 0 && list[n-1].Start == h.Start {
+			// Two secrets that share characters: both masks stand there.
+			list[n-1].With += h.Mask
+			list[n-1].Name += " and " + name
+			continue
+		}
+		list = append(list, edits.Edit{Start: h.Start, End: h.End, With: h.Mask, Name: name})
+	}
+	edits.ToUTF16(req.Text, list)
+	// The browser takes no message over 1 MB. A text with that many secrets
+	// in it goes as a whole.
+	if raw, err := json.Marshal(list); err != nil || len(raw) > MaxOut-4096 {
+		all := edits.Edit{Start: 0, End: len(req.Text), With: "[hidden by claimtag: a list of many secrets (1)]", Name: "a list of many secrets"}
+		list = []edits.Edit{all}
+		edits.ToUTF16(req.Text, list)
+	}
+	return list, ""
+}
+
+// areMasks says for each value whether the vault made it as a mask. A mask
+// can have the shape of a key, and is none.
+func (b *bridge) areMasks(req *Request) []bool {
+	out := make([]bool, min(len(req.Values), maxValues))
+	fresh := false
+	for i := range out {
+		if !b.masks[req.Values[i]] && !fresh {
+			b.list(req)
+			fresh = true
+		}
+		out[i] = b.masks[req.Values[i]]
+	}
+	return out
 }
 
 // FirefoxID is the fixed id of the Firefox build of the extension.

@@ -1,6 +1,6 @@
 // claimtag-host is started by Chrome when the claimtag extension asks for it.
-// It passes "mask this text" and "what is the vault's state" on to the vault
-// service, and nothing else.
+// It asks the vault service what to mask in a text, which values are masks and
+// what the vault's state is, and nothing else.
 package main
 
 import (

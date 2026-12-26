@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
+	"claimtag/internal/edits"
 	"claimtag/internal/ipc"
 	"claimtag/internal/match"
 	"claimtag/internal/vault"
@@ -15,11 +18,14 @@ import (
 const (
 	secret = "sk_" + "test_FAKEhostTEST4f8Kq2ZxW7pLm9Tn3Rb6"
 	mask   = "ctag_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	shaped = "sk_" + "test_FAKEshapeOfAKeyAndStillAMask0001"
 )
 
 type fakeVault struct {
-	down, locked bool
-	claims       []string
+	down, locked, broken bool
+	claims               []string
+	more                 []vault.Meta // secrets that came later
+	lists                int
 }
 
 func (f *fakeVault) call(req *ipc.Request) (*ipc.Response, error) {
@@ -33,19 +39,33 @@ func (f *fakeVault) call(req *ipc.Request) (*ipc.Response, error) {
 	case ipc.OpStatus:
 		return &ipc.Response{OK: true, Status: &ipc.Status{Version: "t", Initialized: true, Locked: f.locked, Secrets: 1}}, nil
 	case ipc.OpList:
-		return &ipc.Response{OK: true, Secrets: []vault.Meta{{ID: "1", Name: "STRIPE_KEY", Mask: mask}}}, nil
+		f.lists++
+		return &ipc.Response{OK: true, Secrets: append([]vault.Meta{{ID: "1", Name: "STRIPE_KEY", Mask: mask, ShapeMask: shaped}}, f.more...)}, nil
 	case ipc.OpMaskText:
-		if f.locked {
-			return &ipc.Response{Code: ipc.CodeLocked}, nil
+		if f.broken {
+			return nil, errors.New("the connection broke")
 		}
-		n := strings.Count(string(req.Text), secret)
-		var hits []match.Hit
-		for i := 0; i < n; i++ {
-			hits = append(hits, match.Hit{ID: "1", Mask: mask, Form: "plain"})
+		var b match.Builder
+		b.Add("1", mask, []byte(secret))
+		for _, m := range f.more {
+			b.Add(m.ID, m.Mask, []byte("FAKE-value-of-"+m.Name))
 		}
-		return &ipc.Response{OK: true, Text: []byte(strings.ReplaceAll(string(req.Text), secret, mask)), Hits: hits}, nil
+		m := b.Build()
+		defer m.Close()
+		text, hits := m.Mask(req.Text)
+		return &ipc.Response{OK: true, Text: text, Hits: hits}, nil
 	}
 	return &ipc.Response{Code: ipc.CodeBadRequest}, nil
+}
+
+// apply makes the changes the way the extension does: on UTF-16 code units.
+func apply(text string, list []edits.Edit) string {
+	units, out, pos := utf16.Encode([]rune(text)), []uint16{}, 0
+	for _, e := range list {
+		out = append(append(out, units[pos:e.Start]...), utf16.Encode([]rune(e.With))...)
+		pos = e.End
+	}
+	return string(utf16.Decode(append(out, units[pos:]...)))
 }
 
 func talk(t *testing.T, f *fakeVault, reqs ...any) []Response {
@@ -80,9 +100,10 @@ func talk(t *testing.T, f *fakeVault, reqs ...any) []Response {
 
 func TestMaskAndStatus(t *testing.T) {
 	f := &fakeVault{}
+	text := "key é😀 " + secret + " and again " + secret
 	a := talk(t, f,
 		Request{ID: 1, Op: "status"},
-		Request{ID: 2, Op: "mask", Text: "key " + secret + " and again " + secret, Site: "chatgpt.com", How: "paste"},
+		Request{ID: 2, Op: "mask", Text: text, Site: "chatgpt.com", How: "paste"},
 		Request{ID: 3, Op: "mask", Text: "nothing here"},
 		Request{ID: 4, Op: "reveal", Text: "STRIPE_KEY"},
 	)
@@ -92,13 +113,13 @@ func TestMaskAndStatus(t *testing.T) {
 	if !a[0].OK || !a[0].Running || a[0].Locked || a[0].Secrets != 1 || a[0].ID != 1 {
 		t.Errorf("status: %+v", a[0])
 	}
-	if !a[1].OK || a[1].Text != "key "+mask+" and again "+mask || len(a[1].Found) != 1 || a[1].Found[0].Name != "STRIPE_KEY" {
-		t.Errorf("mask: %+v", a[1])
+	if got := apply(text, a[1].Edits); !a[1].OK || got != "key é😀 "+mask+" and again "+mask || len(a[1].Edits) != 2 || a[1].Edits[0].Name != "STRIPE_KEY" {
+		t.Errorf("mask: %q, %+v", got, a[1])
 	}
-	if !a[2].OK || a[2].Text != "nothing here" || len(a[2].Found) != 0 {
+	if !a[2].OK || len(a[2].Edits) != 0 {
 		t.Errorf("clean text: %+v", a[2])
 	}
-	if a[3].OK || a[3].Code != "bad-request" || a[3].Text != "" {
+	if a[3].OK || a[3].Code != "bad-request" || len(a[3].Edits) != 0 {
 		t.Errorf("an unknown operation was answered: %+v", a[3])
 	}
 	raw, _ := json.Marshal(a)
@@ -116,19 +137,79 @@ func TestMaskAndStatus(t *testing.T) {
 
 func TestVaultDownOrLocked(t *testing.T) {
 	a := talk(t, &fakeVault{down: true}, Request{ID: 1, Op: "mask", Text: "x " + secret}, Request{ID: 2, Op: "status"})
-	if a[0].OK || a[0].Code != "not-running" || a[0].Text != "" || a[1].Running {
+	if a[0].OK || a[0].Code != "not-running" || a[0].Edits != nil || a[1].Running {
 		t.Errorf("vault down: %+v", a)
 	}
 	a = talk(t, &fakeVault{locked: true}, Request{ID: 1, Op: "mask", Text: "x " + secret}, Request{ID: 2, Op: "status"})
-	if a[0].OK || a[0].Code != "locked" || a[0].Text != "" || !a[1].OK || !a[1].Locked {
+	if a[0].OK || a[0].Code != "locked" || a[0].Edits != nil || !a[1].OK || !a[1].Locked {
 		t.Errorf("vault locked: %+v", a)
 	}
 }
 
-func TestTooLargeAnswerIsNotSent(t *testing.T) {
-	a := talk(t, &fakeVault{}, Request{ID: 1, Op: "mask", Text: strings.Repeat("a", MaxOut)})
-	if a[0].OK || a[0].Code != "too-large" || a[0].Text != "" {
-		t.Errorf("code %q, %d bytes of text", a[0].Code, len(a[0].Text))
+// A text of a few megabytes is masked: only places travel back. One that is
+// larger is refused, and never passed on as if it had been looked at.
+func TestLargeTexts(t *testing.T) {
+	text := strings.Repeat("a line of a log\n", 3<<20/16) + secret
+	a := talk(t, &fakeVault{},
+		Request{ID: 1, Op: "mask", Text: text},
+		Request{ID: 2, Op: "mask", Text: strings.Repeat("a", MaxText+1)},
+	)
+	if got := apply(text, a[0].Edits); !a[0].OK || strings.Contains(got, secret) || !strings.HasSuffix(got, mask) {
+		t.Errorf("3 MB: code %q, %d edits", a[0].Code, len(a[0].Edits))
+	}
+	if a[1].OK || a[1].Code != "too-large" || a[1].Edits != nil {
+		t.Errorf("over the limit: %+v", a[1])
+	}
+}
+
+func TestMoreSecretsThanFitInOneAnswer(t *testing.T) {
+	text := strings.Repeat(secret+"\n", 20000)
+	var in, out bytes.Buffer
+	WriteMessage(&in, Request{ID: 1, Op: "mask", Text: text})
+	if err := Serve(&in, &out, (&fakeVault{}).call, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if out.Len() > MaxOut {
+		t.Fatalf("an answer of %d bytes: the browser ends the bridge for that", out.Len())
+	}
+	raw, _ := ReadMessage(&out)
+	var r Response
+	if err := json.Unmarshal(raw, &r); err != nil {
+		t.Fatal(err)
+	}
+	if got := apply(text, r.Edits); !r.OK || got != "[hidden by claimtag: a list of many secrets (1)]" {
+		t.Errorf("got %.200q", got)
+	}
+}
+
+func TestAFailureIsNoAnswer(t *testing.T) {
+	a := talk(t, &fakeVault{broken: true}, Request{ID: 1, Op: "mask", Text: "x " + secret})
+	if a[0].OK || a[0].Code != "failed" || a[0].Locked {
+		t.Errorf("%+v", a[0])
+	}
+}
+
+// The bridge runs for as long as the browser does. A secret that is added
+// meanwhile has its name, and its mask is known as a mask.
+func TestSecretsThatCameLater(t *testing.T) {
+	f := &fakeVault{}
+	b := &bridge{call: f.call, extension: "x"}
+	b.handle(&Request{Op: "mask", Text: secret})
+	later := "ctag_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+	if got := b.handle(&Request{Op: "masks", Values: []string{shaped, later, "sk_live"}}); !got.OK || !reflect.DeepEqual(got.Masks, []bool{true, false, false}) {
+		t.Errorf("masks: %+v", got)
+	}
+	f.more = []vault.Meta{{ID: "2", Name: "LATER", Mask: later}}
+	if got := b.handle(&Request{Op: "mask", Text: "FAKE-value-of-LATER"}); len(got.Edits) != 1 || got.Edits[0].Name != "LATER" {
+		t.Errorf("mask: %+v", got)
+	}
+	lists := f.lists
+	if got := b.handle(&Request{Op: "masks", Values: []string{later, mask}}); !reflect.DeepEqual(got.Masks, []bool{true, true}) || f.lists != lists {
+		t.Errorf("masks: %+v, and the list was read %d more time(s)", got, f.lists-lists)
+	}
+	f.locked = true
+	if got := b.handle(&Request{Op: "masks", Values: []string{later}}); got.OK || got.Masks != nil {
+		t.Errorf("a locked vault answered: %+v", got)
 	}
 }
 

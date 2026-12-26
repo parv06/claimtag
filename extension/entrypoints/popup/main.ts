@@ -8,10 +8,16 @@ function send(msg: Message): Promise<Status | null> {
 }
 
 const vaultText: Record<Status['vault'], [string, string]> = {
-  unlocked: ['good', 'Vault unlocked: known secrets are masked.'],
-  locked: ['warn', 'Vault locked: only key formats are checked. Run "claimtag unlock".'],
-  'not-running': ['warn', 'Vault not running: only key formats are checked.'],
-  'no-bridge': ['warn', 'No link to the vault: only key formats are checked. Run "claimtag browser install".'],
+  unlocked: ['good', 'Vault unlocked: its secrets are masked.'],
+  locked: ['warn', 'Vault locked: its secrets are not recognised. Run "claimtag unlock".'],
+  'not-running': ['warn', 'Vault not running: its secrets are not recognised.'],
+  'no-bridge': ['warn', 'No link to a vault. To have your own secrets masked, run "claimtag browser install".'],
+  failed: ['warn', 'The vault does not answer: its secrets are not recognised.'],
+};
+
+const searchText: Record<'full' | 'formats', [string, string]> = {
+  full: ['good', 'What looks like a secret is found, and you are asked.'],
+  formats: ['warn', 'This browser does not run the search for secrets. Only well-known key formats are found.'],
 };
 
 function inBuiltInList(url: URL): boolean {
@@ -33,6 +39,9 @@ async function main() {
     const [cls, text] = vaultText[s.vault];
     $('vault').className = `line ${cls}`;
     $('vault').textContent = s.vault === 'unlocked' ? `${text} (${s.secrets} in the vault)` : text;
+    const [searchClass, search] = searchText[s.search ? 'full' : 'formats'];
+    $('search').className = `line ${searchClass}`;
+    $('search').textContent = search;
     const covered = !!url && (s.everySite || inBuiltInList(url));
     $('site').textContent = !site
       ? 'This page is not a website.'

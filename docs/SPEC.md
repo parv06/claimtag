@@ -15,7 +15,7 @@ Project files hold masks. Originals live in one local vault and leave it only in
 | Agent adapter | `claimtag hook --agent <name>` | No. It sends text to the vault and gets masked text back | Built |
 | MCP server | `claimtag mcp` | No | Built |
 | Browser helper | `claimtag-host` | No. It relays text between the extension and the vault | Built |
-| Browser extension | `extension/` | No. Without the vault it knows only format rules | Built |
+| Browser extension | `extension/` | No. It carries the search for unknown secrets, and asks the bridge about the ones in the vault | Built |
 | Editor plugins | `editors/` | No | Built |
 | Clipboard guard (Linux) | `claimtag clipboard watch` | No. It sends copied text to the vault and gets masked text back | Built |
 | File-open guard (Linux, optional) | `claimtag-guard` | No. It never reads the files it guards, and it does not talk to the vault | Built |
@@ -188,7 +188,7 @@ The command can be run again after it was stopped: a value the vault already has
 - No minimum length for encoded forms: matching is exact in every form, so a short secret gives no more false alarms encoded than plain. See `docs/PERFORMANCE.md`.
 - Also decoded: base32, HTML character references, `\\x` and `\\u` escapes, gzip and zlib inside another encoding, UTF-16, up to three layers deep.
 - Originals are held for matching in locked memory outside the Go heap. The reasons are in `docs/PERFORMANCE.md`.
-- **Format rules** for unknown secrets live as data in `rules/`, shared by Go and the extension. They only warn.
+- **Format rules** for unknown secrets live as data in `rules/`. The search in `internal/detect` uses them, and the extension alone where a browser does not run that search.
 
 ## 9. Broker
 
@@ -265,10 +265,11 @@ If the vault is locked or not running, the hook still enforces the protected lis
 Chrome, Manifest V3, built with WXT.
 
 - Host access at install: a short list of AI chat sites, kept in one file. "Protect every site" asks for the wider optional permission.
-- On paste, typing and file drop into an editable field (`textarea`, `input`, `contenteditable`):
-  - without the vault, it applies the format rules and offers to mask;
-  - with the vault, it sends the text to `claimtag-host` over native messaging and inserts the masked text.
-- Popup: on or off for the current site, the last items masked (masks only), the vault's status.
+- What is pasted, dropped, attached or typed (`textarea`, `input`, `contenteditable`, also in a shadow root or a frame) is held back until it was checked. The page then gets an event of the same kind with the checked content.
+  - Secrets in the vault: `claimtag-host` answers with places and masks over native messaging, and the text is changed without a question. The text itself is not sent back.
+  - What looks like a secret: the search of `docs/DETECTION.md` runs in the extension as WebAssembly (`cmd/claimtag-engine`). The user is asked.
+  - When the vault does not answer, or a text is too large for it, the user is asked before anything goes in.
+- Popup: on or off for the current site, the last items found (names, masks and notes only), the vault's status.
 - Sites on the allow list are left alone.
 - No remote code, no analytics, no network request of its own.
 

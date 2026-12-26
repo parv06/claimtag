@@ -1,8 +1,7 @@
-// Rules mode: with no vault to ask, the extension can only recognise the
-// published formats of provider keys. The formats are the same file the
-// command-line tool uses.
+// Key formats alone: what is left when the search itself (engine.ts) cannot
+// run. The formats are the same file the command-line tool uses.
 import data from '../../rules/formats.json';
-import type { Found } from './messages';
+import type { Edit } from './edits';
 
 interface Format {
   id: string;
@@ -15,18 +14,32 @@ const formats = (data as { formats: Format[] }).formats.map((f) => ({
   re: new RegExp(f.pattern, 'g'),
 }));
 
-export interface RuleResult {
-  text: string; // the text with each finding replaced
-  found: Found[];
+// blockEnd returns where a private key ends whose first line begins at
+// `start`: behind its last line, or where the lines stop to look like a key.
+// The format knows the first line only, and the key is in the others.
+function blockEnd(text: string, start: number, end: number): number {
+  const last = /-----END [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----/g;
+  last.lastIndex = end;
+  const m = last.exec(text);
+  const next = text.indexOf('-----BEGIN ', end);
+  if (m && (next < 0 || m.index < next)) return m.index + m[0].length;
+  let at = end;
+  for (const [i, line] of text.slice(end, next < 0 ? undefined : next).split('\n').entries()) {
+    if (i === 0) {
+      at += /^[A-Za-z0-9+/=\\ -]*/.exec(line)![0].length; // in JSON the whole key is on this line
+      if (at < end + line.trimEnd().length) break;
+    } else if (/^\s*(?:[A-Za-z0-9+/=\\]*|[A-Za-z-]{1,20}: .{0,200})\s*$/.test(line)) {
+      at += 1 + line.length;
+    } else {
+      break;
+    }
+  }
+  return end + text.slice(end, at).trimEnd().length;
 }
 
-export function placeholder(name: string): string {
-  return `[${name} removed by claimtag]`;
-}
-
-// applyRules replaces every string that has the form of a provider key.
+// applyRules finds every string that has the form of a provider key.
 // A claimtag mask is never a finding.
-export function applyRules(text: string): RuleResult {
+export function applyRules(text: string): Edit[] {
   const spans: { start: number; end: number; name: string }[] = [];
   for (const f of formats) {
     f.re.lastIndex = 0;
@@ -35,18 +48,21 @@ export function applyRules(text: string): RuleResult {
         f.re.lastIndex++;
         continue;
       }
-      spans.push({ start: m.index, end: m.index + m[0].length, name: f.name });
+      let end = m.index + m[0].length;
+      if (f.id === 'private-key') end = blockEnd(text, m.index, end);
+      spans.push({ start: m.index, end, name: f.name });
     }
   }
   spans.sort((a, b) => a.start - b.start || b.end - a.end);
-  let out = '';
+  const numbers = new Map<string, number>(); // of a value: equal ones get the same
+  const out: Edit[] = [];
   let at = 0;
-  const found: Found[] = [];
   for (const s of spans) {
     if (s.start < at) continue; // inside an earlier finding
-    out += text.slice(at, s.start) + placeholder(s.name);
+    const value = text.slice(s.start, s.end);
+    if (!numbers.has(value)) numbers.set(value, numbers.size + 1);
+    out.push({ start: s.start, end: s.end, with: `[hidden by claimtag: ${s.name} (${numbers.get(value)})]`, name: s.name });
     at = s.end;
-    if (!found.some((f) => f.name === s.name)) found.push({ name: s.name, mask: placeholder(s.name) });
   }
-  return { text: out + text.slice(at), found };
+  return out;
 }

@@ -3,7 +3,8 @@ Copyright 2026 The claimtag authors
 
 claimtag is licensed under the MIT License (see LICENSE).
 
-The programs are built with the Go standard library and with these Go
+The programs, and the search for secrets that the browser extension carries,
+are built with the Go standard library, and the programs with these Go
 modules. All of them are under the BSD 3-clause licence that follows:
   golang.org/x/crypto
   golang.org/x/sys

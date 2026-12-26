@@ -18,25 +18,85 @@ export const fixtures = JSON.parse(readFileSync(join(repo, 'fixtures/secrets.jso
 };
 
 // The test page stands in for a chat site. window.got records everything
-// the page itself received.
+// the page itself received. It has the kinds of fields and buttons that such
+// sites are made of.
 const PAGE = `<!doctype html><meta charset="utf-8"><title>test chat</title>
-<textarea id="box" rows="4" cols="60"></textarea>
+<textarea id="box" rows="4" cols="60"></textarea> <button id="send">Send</button> <div id="sendtoo">Send, too</div>
 <div id="rich" contenteditable="true" style="border:1px solid;min-height:40px"></div>
-<form id="form"><input id="line" name="q" size="60"></form>
-<input id="file" type="file">
+<form id="form"><input id="line" name="q" size="60"> <button id="go">Go</button></form>
+<input id="file" type="file" multiple> <button id="pick">Attach</button>
 <div id="zone" style="border:1px dashed;height:60px">drop here</div>
+<div id="own" contenteditable="true" style="border:1px solid;min-height:40px"></div>
+<div id="model" contenteditable="true" style="border:1px solid;min-height:40px;white-space:pre-wrap"></div>
+<div id="parts" contenteditable="true" style="border:1px solid"><p>one</p><p>two</p></div>
+<x-field id="shadow"></x-field>
+<iframe id="frame" width="400" height="60"></iframe>
+<textarea id="lines" rows="3"></textarea>
 <script>
-  window.got = { sent: [], files: [], pasteSeen: 0 };
+  window.got = { sent: [], files: [], pasted: [], early: [], seen: [] };
+  const $ = (id) => document.getElementById(id);
   const read = (f) => f.text().then((t) => window.got.files.push({ name: f.name, text: t }));
-  document.getElementById('box').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); window.got.sent.push(e.target.value); }
+  const text = (e) => e.clipboardData.getData('text/plain') + e.clipboardData.getData('text/html');
+  // A page's first listener for a paste, before all others.
+  window.addEventListener('paste', (e) => { if (e.isTrusted || text(e)) window.got.early.push(text(e)); }, true);
+  const send = () => window.got.sent.push($('box').value);
+  $('box').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+  $('box').addEventListener('paste', (e) => { window.got.pasted.push(text(e)); for (const f of e.clipboardData.files) read(f); });
+  $('send').addEventListener('click', send);
+  $('sendtoo').addEventListener('click', send);
+  $('form').addEventListener('submit', (e) => { e.preventDefault(); window.got.sent.push($('line').value); });
+  for (const event of ['input', 'change']) $('file').addEventListener(event, (e) => { window.got.seen.push(event); if (event === 'change') for (const f of e.target.files) read(f); });
+  $('pick').addEventListener('click', () => {
+    const input = document.createElement('input'); // never put into the page
+    input.type = 'file';
+    input.onchange = () => { for (const f of input.files) read(f); };
+    input.click();
   });
-  document.getElementById('box').addEventListener('paste', () => window.got.pasteSeen++);
-  document.getElementById('form').addEventListener('submit', (e) => { e.preventDefault(); window.got.sent.push(document.getElementById('line').value); });
-  document.getElementById('file').addEventListener('change', (e) => { for (const f of e.target.files) read(f); });
-  const zone = document.getElementById('zone');
+  const zone = $('zone');
   zone.addEventListener('dragover', (e) => e.preventDefault());
   zone.addEventListener('drop', (e) => { e.preventDefault(); for (const f of e.dataTransfer.files) read(f); });
+
+  // An editor that does its own thing with a paste.
+  $('own').addEventListener('paste', (e) => {
+    e.preventDefault();
+    const p = document.createElement('p');
+    p.textContent = '> ' + e.clipboardData.getData('text/plain');
+    $('own').append(p);
+  });
+
+  // An editor that keeps its text in a model, draws every word by itself, and
+  // undoes what others change in the page.
+  {
+    const el = $('model');
+    let text = '', drawing = false;
+    const place = (node, offset) => { const r = document.createRange(); r.setStart(el, 0); r.setEnd(node, offset); return r.toString().length; };
+    const draw = (cursor) => {
+      drawing = true;
+      el.replaceChildren(...(text.match(/\\S+|\\s+/g) || []).map((w) => { const s = document.createElement('span'); s.textContent = w; return s; }));
+      let left = cursor;
+      for (const s of el.childNodes) {
+        if (left <= s.textContent.length) { getSelection().collapse(s.firstChild, left); break; }
+        left -= s.textContent.length;
+      }
+      setTimeout(() => (drawing = false), 0);
+    };
+    el.addEventListener('beforeinput', (e) => {
+      e.preventDefault();
+      const r = e.getTargetRanges()[0];
+      const from = place(r.startContainer, r.startOffset), to = place(r.endContainer, r.endOffset);
+      const typed = e.inputType.startsWith('insert') ? (e.data ?? (e.dataTransfer ? e.dataTransfer.getData('text/plain') : '')) : '';
+      text = text.slice(0, from) + typed + text.slice(to);
+      draw(from + typed.length);
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: e.inputType, data: typed }));
+    });
+    new MutationObserver(() => { if (!drawing && el.textContent !== text) draw(text.length); }).observe(el, { childList: true, characterData: true, subtree: true });
+    window.modelText = () => text;
+  }
+
+  customElements.define('x-field', class extends HTMLElement {
+    constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<textarea id="within" rows="2"></textarea>'; }
+  });
+  $('frame').contentDocument.designMode = 'on';
 </script>`;
 
 export interface World {
@@ -45,6 +105,8 @@ export interface World {
   extensionId: string;
   url: string;
   popup(): Promise<Page>;
+  lock(): void;
+  unlock(): void;
   close(): Promise<void>;
 }
 
@@ -60,7 +122,8 @@ function claimtag(env: NodeJS.ProcessEnv, args: string[], input = '', passphrase
   if (res.status !== 0) throw new Error(`claimtag ${args[0]} failed: ${res.stderr}`);
 }
 
-export async function start(opts: { vault: boolean }): Promise<World> {
+// bridge "silent" is one that never answers, "broken" one that ends at once.
+export async function start(opts: { vault: boolean; bridge?: 'silent' | 'broken' }): Promise<World> {
   if (!existsSync(join(extensionDir, 'manifest.json'))) throw new Error('build the test extension first: npm run build:test');
   // The system's temporary folder (TMPDIR where it is set), and nothing
   // beside the repository.
@@ -70,6 +133,7 @@ export async function start(opts: { vault: boolean }): Promise<World> {
   const profile = join(work, 'profile');
   const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: work, CLAIMTAG_HOME: join(work, 'ct') };
   let daemon: ChildProcess | undefined;
+  const passFile = join(work, 'fake-passphrase');
 
   if (opts.vault) {
     mkdirSync(env.CLAIMTAG_HOME!);
@@ -81,10 +145,8 @@ export async function start(opts: { vault: boolean }): Promise<World> {
       if (Date.now() > until) throw new Error('claimtagd did not start');
       await new Promise((r) => setTimeout(r, 50));
     }
-    const passFile = join(work, 'fake-passphrase');
     writeFileSync(passFile, fixtures.passphrase + '\n', { mode: 0o600 });
     claimtag(env, ['init'], '', passFile);
-    rmSync(passFile);
     for (const s of fixtures.secrets) claimtag(env, ['add', s.name], s.value + '\n');
   }
 
@@ -105,7 +167,12 @@ export async function start(opts: { vault: boolean }): Promise<World> {
   const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
   const extensionId = new URL(worker.url()).hostname;
 
-  if (opts.vault) {
+  if (opts.vault || opts.bridge) {
+    let host = join(bin, 'claimtag-host');
+    if (opts.bridge) {
+      host = join(work, 'bridge.sh');
+      writeFileSync(host, opts.bridge === 'silent' ? '#!/bin/sh\nexec cat >/dev/null\n' : '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+    }
     // The browser looks for the bridge's manifest inside its profile folder,
     // so the test writes nothing outside its own work folder.
     const dir = join(profile, 'NativeMessagingHosts');
@@ -115,7 +182,7 @@ export async function start(opts: { vault: boolean }): Promise<World> {
       JSON.stringify({
         name: 'io.claimtag.host',
         description: 'test',
-        path: join(bin, 'claimtag-host'),
+        path: host,
         type: 'stdio',
         allowed_origins: [`chrome-extension://${extensionId}/`],
       }),
@@ -134,6 +201,8 @@ export async function start(opts: { vault: boolean }): Promise<World> {
       await p.goto(`chrome-extension://${extensionId}/popup.html`);
       return p;
     },
+    lock: () => claimtag(env, ['lock']),
+    unlock: () => claimtag(env, ['unlock'], '', passFile),
     async close() {
       await context.close();
       server.close();
@@ -168,8 +237,29 @@ export async function dropFile(page: Page, selector: string, name: string, text:
   );
 }
 
-export const got = (page: Page) =>
-  page.evaluate(() => (window as unknown as { got: { sent: string[]; files: { name: string; text: string }[]; pasteSeen: number } }).got);
+interface Got {
+  sent: string[];
+  files: { name: string; text: string }[];
+  pasted: string[]; // what the field's own listener for a paste was given
+  early: string[]; // the same for a listener on the window
+  seen: string[]; // events of the file button
+}
+
+export const got = (page: Page) => page.evaluate(() => (window as unknown as { got: Got }).got);
+
+// pasteAll sends a paste event with several kinds of data and with files.
+export async function pasteAll(page: Page, selector: string, strings: Record<string, string>, files: { name: string; type?: string; text: string }[] = []) {
+  await page.locator(selector).evaluate(
+    (el, [data, list]) => {
+      const dt = new DataTransfer();
+      for (const [type, text] of Object.entries(data)) dt.setData(type, text);
+      for (const f of list) dt.items.add(new File([f.text], f.name, { type: f.type ?? '' }));
+      (el as HTMLElement).focus();
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true, composed: true }));
+    },
+    [strings, files] as const,
+  );
+}
 
 // dropText sends a drop event that carries text, as when a selection is dragged into a field.
 export async function dropText(page: Page, selector: string, text: string) {

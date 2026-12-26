@@ -2,7 +2,7 @@
 
 An original that is in your vault is found for certain: the text is compared with it, in clear and in the usual encodings (`PERFORMANCE.md`). This page is about the other kind: a secret nobody has told the vault about yet. For that there is no comparison, only a judgement by what a text looks like. It is made on your machine. No key is ever tried out at its provider, because that would send it there.
 
-Used by the hook of an AI tool, by `claimtag scan` and with it by every hook of a version control system, by `claimtag import`, and by `claimtag mask-file` for its warning.
+Used by the hook of an AI tool, by `claimtag scan` and with it by every hook of a version control system, by `claimtag import`, by `claimtag mask-file` for its warning, and by the browser extension, which carries it and needs no vault for it. The extension asks about what is certain or likely.
 
 ## How sure a find is
 
