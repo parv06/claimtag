@@ -27,6 +27,21 @@ func orNone(s string) string {
 	return s
 }
 
+// stray looks at what is left of the command line after the options. It
+// finds the first word that is not understood, or says that the version
+// was asked for, which the word "version" alone does.
+func stray(rest []string) (word string, found, version bool) {
+	switch {
+	case len(rest) == 0:
+		return "", false, false
+	case rest[0] != "version":
+		return rest[0], true, false
+	case len(rest) > 1:
+		return rest[1], true, false
+	}
+	return "", false, true
+}
+
 func main() {
 	p := paths.Resolve()
 	fs := flag.NewFlagSet("claimtagd", flag.ExitOnError)
@@ -45,7 +60,15 @@ func main() {
 	agentListeners := fs.String("agent-listeners", "refuse", "'refuse' or 'allow' a destination on this machine (http://127.0.0.1:PORT, a local database) when the program that listens there was started by an AI tool: whoever listens on the port receives the original")
 	version := fs.Bool("version", false, "print the version and exit")
 	fs.Parse(os.Args[1:])
-	if *version {
+	// The service takes options only. A word such as "version" or "status"
+	// must not be passed over in silence: the service would start, with its
+	// usual files, for somebody who asked a question.
+	word, found, asked := stray(fs.Args())
+	if found {
+		fmt.Fprintf(os.Stderr, "claimtagd: %q is not understood. The service takes options only (claimtagd --help); the commands are in the program claimtag.\n", word)
+		os.Exit(2)
+	}
+	if *version || asked {
 		fmt.Println("claimtagd", daemon.Version)
 		if commit := buildinfo.Commit(); commit != "" {
 			fmt.Println(commit)
