@@ -4,7 +4,12 @@ package audit
 
 import (
 	"encoding/json"
+	"fmt"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"claimtag/internal/identity"
 )
@@ -17,6 +22,7 @@ const (
 	GotOriginal = "original"
 	GotUpstream = "upstream-response"
 	GotMetadata = "metadata"
+	GotRecovery = "recovery-key" // a new recovery key, made by the service
 )
 
 // Results of a request.
@@ -55,6 +61,43 @@ type Entry struct {
 	SecretIDs []string       `json:"secret_ids,omitempty"`
 	Received  string         `json:"received"`
 	Dest      *Dest          `json:"dest,omitempty"`
+}
+
+// Printable makes text fit to be shown in a terminal. Text in the log comes
+// from callers and from the names of their programs, and a character that
+// moves the cursor, starts an escape sequence or turns the direction of the
+// text could make an entry look like another one. Every character that is
+// not a visible one becomes a question mark.
+func Printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == ' ' || (unicode.IsGraphic(r) && r != unicode.ReplacementChar) {
+			return r
+		}
+		return '?'
+	}, s)
+}
+
+// PrintableJSON does the same for a line of the log that is shown as JSON:
+// such a character is written as its \u escape, which means the same to a
+// program that reads the line.
+func PrintableJSON(line []byte) []byte {
+	out := make([]byte, 0, len(line))
+	for len(line) > 0 {
+		r, n := utf8.DecodeRune(line)
+		switch {
+		case r < utf8.RuneSelf && (r >= ' ' && r != 0x7f || r == '\t'):
+			out = append(out, line[0])
+		case r >= utf8.RuneSelf && unicode.IsGraphic(r) && r != unicode.ReplacementChar:
+			out = append(out, line[:n]...)
+		case r > 0xffff:
+			hi, lo := utf16.EncodeRune(r)
+			out = fmt.Appendf(out, "\\u%04x\\u%04x", hi, lo)
+		default:
+			out = fmt.Appendf(out, "\\u%04x", r)
+		}
+		line = line[n:]
+	}
+	return out
 }
 
 // MaxSize is how large the log file may grow before it is put aside; see
