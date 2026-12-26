@@ -98,7 +98,11 @@ export class Client {
       conn.setTimeout(5000, () => finish(null));
       conn.on('error', () => finish(null)); // the service is not running
       conn.on('connect', () => conn.write(Buffer.concat([head, body])));
-      conn.on('data', (chunk) => {
+      // A socket gives bytes unless an encoding was set on it, and none is
+      // set here. Newer type definitions of Node say "text or bytes" all the
+      // same, so both are taken and text is turned back into bytes.
+      conn.on('data', (data: Buffer | string) => {
+        const chunk = typeof data === 'string' ? Buffer.from(data) : data;
         chunks.push(chunk);
         size += chunk.length;
         if (size < 4) return;
