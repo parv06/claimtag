@@ -26,15 +26,29 @@ import (
 )
 
 func init() {
-	register("scan", "scan [FILE...] | --project [DIR] | --staged | --ai-tools  [--strict] [--json | --sarif]",
+	register("scan", "scan [FILE...] | --project [DIR] | --staged | --changed | --commits | --ai-tools  [--strict] [--json | --sarif]",
 		"report originals and strings that look like keys; changes nothing (see 'claimtag scan --help')", cmdScan)
 }
 
 const scanHelp = `usage: claimtag scan [FILE...]         the files, or standard input
        claimtag scan --project [DIR]   every text file under DIR (default: here)
        claimtag scan --staged          what 'git commit' would record
+       claimtag scan --changed [DIR]   the files the next commit would hold, in a
+                                       working copy of git, Mercurial or Subversion
+       claimtag scan --commits [REV...]  every version of a file that these commits
+                                       brought, and their messages; with no REV,
+                                       the whole history of this git repository
        claimtag scan --ai-tools        the settings files AI tools keep in your
                                        home folder and in this project
+
+For hooks ('claimtag precommit install' writes the first three; docs/VCS.md):
+
+       claimtag scan --message FILE       the message of the commit being made
+       claimtag scan --pushed REMOTE      git's pre-push: the commits on their way out
+       claimtag scan --hg-commit          Mercurial's pretxncommit: the commit being made
+       claimtag scan --received           git's pre-receive, on a server
+       claimtag scan --svn-commit REPOS TXN   Subversion's pre-commit, on a server
+       claimtag scan --tortoise-svn ...   TortoiseSVN's pre-commit, on your side
 
 Reports three things and changes nothing:
 
@@ -47,7 +61,8 @@ Reports three things and changes nothing:
 A value is never printed: a finding names the file, the line and the kind.
 
   --strict       exit with an error for key-shape and secret-name findings
-                 too (an original always is one; --staged implies --strict)
+                 too (an original always is one; every scan of something that
+                 is about to be recorded or sent implies --strict)
   --json         print the findings as JSON
   --sarif        print the findings as SARIF 2.1.0, for code scanning
   --exclude GLOB skip paths that match; may be repeated
@@ -832,8 +847,12 @@ func (s *scanner) sarif() ([]byte, error) {
 		var loc location
 		loc.PhysicalLocation.ArtifactLocation.URI = filepath.ToSlash(f.Path)
 		loc.PhysicalLocation.Region.StartLine = f.Line
+		text := "This line " + f.sentence()
+		if f.Commit != "" {
+			text += " (commit " + f.Commit + ")"
+		}
 		results = append(results, result{RuleID: "claimtag/" + f.Kind, Level: level,
-			Message: msg{"This line " + f.sentence()}, Locations: []location{loc}})
+			Message: msg{text}, Locations: []location{loc}})
 	}
 	doc := map[string]any{
 		"$schema": "https://json.schemastore.org/sarif-2.1.0.json",
@@ -863,6 +882,14 @@ func cmdScan(args []string) error {
 	fset.SetOutput(io.Discard)
 	project := fset.Bool("project", false, "")
 	staged := fset.Bool("staged", false, "")
+	changed := fset.Bool("changed", false, "")
+	commits := fset.Bool("commits", false, "")
+	message := fset.String("message", "", "")
+	pushed := fset.String("pushed", "", "")
+	received := fset.Bool("received", false, "")
+	hgCommit := fset.Bool("hg-commit", false, "")
+	svnCommit := fset.Bool("svn-commit", false, "")
+	tortoise := fset.Bool("tortoise-svn", false, "")
 	ai := fset.Bool("ai-tools", false, "")
 	strict := fset.Bool("strict", false, "")
 	needVault := fset.Bool("require-vault", false, "")
@@ -879,28 +906,46 @@ func cmdScan(args []string) error {
 		}
 		return err
 	}
+	given := map[string]bool{}
+	fset.Visit(func(f *flag.Flag) { given[f.Name] = true })
 	modes := 0
-	for _, on := range []bool{*project, *staged, *ai} {
+	for _, on := range []bool{*project, *staged, *changed, *commits, given["message"], given["pushed"], *received, *hgCommit, *svnCommit, *tortoise, *ai} {
 		if on {
 			modes++
 		}
 	}
 	if modes > 1 {
-		return errors.New("--project, --staged and --ai-tools are three different scans: give one")
+		return errors.New("--project, --staged, --changed, --commits, --ai-tools and the scans for hooks are different scans: give one")
 	}
 	if *asJSON && *asSARIF {
 		return errors.New("--json and --sarif are two formats: give one")
 	}
 	dir := "."
-	if modes == 1 && len(files) > 1 {
+	switch {
+	case *svnCommit:
+		if len(files) != 2 {
+			return errors.New("usage: claimtag scan --svn-commit REPOS TXN, the two values that Subversion gives its pre-commit hook")
+		}
+	case *commits, *tortoise: // any number: the names of commits, or what the hook is given
+	case given["message"] || given["pushed"] || *received || *hgCommit:
+		if len(files) > 0 {
+			return fmt.Errorf("this scan takes no further argument, and was given %q", files[0])
+		}
+	case modes == 1 && len(files) > 1:
 		return errors.New("give one folder at most")
-	}
-	if modes == 1 && len(files) == 1 {
+	case modes == 1 && len(files) == 1:
 		dir = files[0]
 	}
 
 	s := newScanner()
 	whole := modes == 1 // a whole tree: the report lists findings, not every clean file
+	// waits is set when something is recorded or sent if this scan ends well.
+	// Then what could not be checked counts as a finding.
+	waits := *staged || *changed || given["message"] || given["pushed"] || *received || *hgCommit || *svnCommit || *tortoise
+	if waits {
+		*strict = true
+	}
+	lookedAt := ""
 	switch {
 	case *project:
 		info, err := os.Stat(dir)
@@ -912,8 +957,51 @@ func cmdScan(args []string) error {
 			return err
 		}
 	case *staged:
-		*strict = true
 		if err := s.staged(dir, ignoreList(exclude)); err != nil {
+			return err
+		}
+	case *changed:
+		if lookedAt, err = s.changed(dir, ignoreList(exclude)); err != nil {
+			return err
+		}
+	case given["message"]:
+		if err := s.message(*message); err != nil {
+			return err
+		}
+	case given["pushed"]:
+		lines, err := parsePushLines(os.Stdin)
+		if err != nil {
+			return err
+		}
+		if err := s.revs(dir, pushedRevs(dir, *pushed, lines), exclude); err != nil {
+			return err
+		}
+	case *received:
+		tips, err := parseReceived(os.Stdin)
+		if err != nil {
+			return err
+		}
+		if err := s.revs(dir, receivedRevs(tips), exclude); err != nil {
+			return err
+		}
+	case *commits:
+		revs, err := namedRevs(files)
+		if err != nil {
+			return err
+		}
+		if err := s.commits(dir, revs, ignoreList(exclude), false); err != nil {
+			return err
+		}
+	case *hgCommit:
+		if err := s.hgCommit(dir, os.Getenv("HG_NODE"), ignoreList(exclude)); err != nil {
+			return err
+		}
+	case *tortoise:
+		if err := s.tortoise(files, ignoreList(exclude)); err != nil {
+			return err
+		}
+	case *svnCommit:
+		if err := s.svnCommit(files[0], files[1], ignoreList(exclude)); err != nil {
 			return err
 		}
 	case *ai:
@@ -967,6 +1055,15 @@ func cmdScan(args []string) error {
 		if s.ignored == nil {
 			out["ignored"] = []string{}
 		}
+		if s.commitCount > 0 {
+			out["commits"] = s.commitCount
+		}
+		if s.stopped != "" {
+			out["stopped"] = s.stopped
+		}
+		if lookedAt != "" {
+			out["looked_at"] = lookedAt
+		}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(out); err != nil {
@@ -979,6 +1076,9 @@ func cmdScan(args []string) error {
 		}
 		fmt.Println(string(doc))
 	default:
+		if lookedAt != "" {
+			fmt.Println(lookedAt)
+		}
 		s.print(whole)
 	}
 	if note := s.vaultNote(); note != "" {
@@ -995,10 +1095,14 @@ func cmdScan(args []string) error {
 		return errors.New("originals found")
 	case others > 0 && *strict:
 		return errors.New("strings that look like secrets found")
+	case s.stopped != "":
+		return errors.New(s.stopped)
 	case *staged && len(s.skipped) > 0:
 		// A commit waits for this scan: a file it could not check is not a
 		// file it found clean.
 		return fmt.Errorf("%d staged file(s) could not be checked, so this scan cannot say that the commit is clean. They are listed as skipped", len(s.skipped))
+	case waits && len(s.skipped) > 0:
+		return fmt.Errorf("%d file(s) could not be checked, so this scan cannot say that they are clean. They are listed as skipped", len(s.skipped))
 	}
 	return nil
 }

@@ -59,7 +59,7 @@ _claimtag() {
     precommit) subs=(install uninstall status); flags=(--project --require-vault --yes) ;;
     recover) subs=(); flags=(--passphrase-fd --recovery-key-fd --passphrase-only --no-recovery-key --allow-pipe) ;;
     reveal) subs=(); flags=(--passphrase-fd --allow-pipe) ;;
-    scan) subs=(); flags=(--project --staged --ai-tools --strict --json --sarif --exclude --require-vault --help) ;;
+    scan) subs=(); flags=(--project --staged --changed --commits --ai-tools --message --pushed --received --hg-commit --svn-commit --tortoise-svn --strict --json --sarif --exclude --require-vault --help) ;;
     service) subs=(install uninstall status); flags=(--yes) ;;
     status) subs=(); flags=(--json) ;;
     tpm) subs=(status bind unbind); flags=(--json --passphrase-fd --no-recovery-key --allow-pipe) ;;

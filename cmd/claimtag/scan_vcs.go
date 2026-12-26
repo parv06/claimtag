@@ -5,6 +5,7 @@ package main
 // files of a working copy, for git, Mercurial and Subversion.
 
 import (
+	"archive/tar"
 	"bufio"
 	"bytes"
 	"encoding/xml"
@@ -164,6 +165,66 @@ var (
 	maxPushFiles       = 20000
 	maxPushBytes int64 = 1 << 30
 )
+
+// noLimit is the variable that lifts the limit above. It is a variable and
+// not an option, because the command stands in a hook: the owner writes
+// CLAIMTAG_NO_SCAN_LIMIT=1 in front of 'git push', and changes no file.
+const noLimit = "CLAIMTAG_NO_SCAN_LIMIT"
+
+// revs scans the commits of a push. With none, nothing is sent.
+func (s *scanner) revs(dir string, revs []string, exclude []string) error {
+	if len(revs) == 0 {
+		return nil
+	}
+	return s.commits(dir, revs, ignoreList(exclude), os.Getenv(noLimit) == "")
+}
+
+// parseReceived reads what git writes to a pre-receive hook on the server:
+// for each name the id it had, the id it is to get, and the name. It
+// returns the new ids.
+func parseReceived(r io.Reader) ([]string, error) {
+	var tips []string
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 1<<16), 1<<20)
+	for sc.Scan() {
+		line := strings.TrimRight(sc.Text(), "\r")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		f := strings.SplitN(line, " ", 3)
+		if len(f) != 3 || !objectID(f[0]) || !objectID(f[1]) || f[2] == "" {
+			return nil, fmt.Errorf("git gave the hook a line in a form this version does not know: %q", line)
+		}
+		if !zeroID(f[1]) { // zeros: the name is deleted, and nothing arrives
+			tips = append(tips, f[1])
+		}
+	}
+	return tips, sc.Err()
+}
+
+// receivedRevs names the commits that arrive with a push, seen from the
+// server: what the new ids lead to, less all it had before. The names do
+// not move until the hook has ended, so --all is still the state before.
+func receivedRevs(tips []string) []string {
+	if len(tips) == 0 {
+		return nil
+	}
+	return append(append([]string(nil), tips...), "--not", "--all")
+}
+
+// namedRevs checks what was typed after --commits. With nothing, it is
+// everything that a branch, a tag or a stash of this repository leads to.
+func namedRevs(revs []string) ([]string, error) {
+	if len(revs) == 0 {
+		return []string{"--all"}, nil
+	}
+	for _, r := range revs {
+		if r == "" || strings.HasPrefix(r, "-") || strings.ContainsAny(r, "\n\x00") {
+			return nil, fmt.Errorf("%q does not name a commit. Examples: main, v1.0..main, HEAD~20..HEAD", r)
+		}
+	}
+	return append(append([]string(nil), revs...), "--"), nil
+}
 
 // batch is one 'git cat-file --batch': it is asked for one object after the
 // other, and answers each with a line and the object's content.
@@ -328,7 +389,7 @@ func (s *scanner) commits(dir string, revs []string, ig ignoreList, limited bool
 			}
 		case "blob":
 			if limited && (files >= maxPushFiles || size+n > maxPushBytes) {
-				s.stopped = fmt.Sprintf("the commits add more than this check takes on by itself: it stopped after %d version(s) of files and %d MiB, and did not look at the rest. To check all of it, however long that takes, run the same command with CLAIMTAG_NO_SCAN_LIMIT=1 set", files, size>>20)
+				s.stopped = fmt.Sprintf("the commits add more than this check takes on by itself: it stopped after %d version(s) of files and %d MiB, and did not look at the rest. To check all of it, however long that takes, put "+noLimit+"=1 in front of the command", files, size>>20)
 				return stop(nil)
 			}
 			files++
@@ -410,7 +471,7 @@ func findVCS(dir string) (kind, root string) {
 	}
 }
 
-var vcsNames = map[string]string{"git": "git", "hg": "Mercurial", "svn": "Subversion"}
+var vcsNames = map[string]string{"git": "git", "hg": "Mercurial", "svn": "Subversion", "svnlook": "Subversion"}
 
 // tool runs a program of a version-control system in dir and returns what
 // it printed. A plain sentence says when the program is not installed.
@@ -427,12 +488,20 @@ func tool(dir string, limit int64, name string, args ...string) ([]byte, error) 
 // toolStream is tool for output that is read while it comes.
 func toolStream(dir string, read func(io.Reader) error, name string, args ...string) error {
 	if _, err := exec.LookPath(name); err != nil {
+		if name == "svnlook" {
+			return errors.New("the svnlook command of Subversion was not found. Subversion starts its hooks without a PATH: set one at the top of the hook")
+		}
 		return fmt.Errorf("the %s command was not found, and this folder is under %s. Install it, or name the files to check: claimtag scan FILE", name, vcsNames[name])
 	}
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
 	// Mercurial: no settings of the user change what is printed.
 	cmd.Env = append(os.Environ(), "HGPLAIN=1")
+	if name == "svnlook" {
+		// A server's hook has no locale, and then every name with a letter
+		// outside ASCII is printed in a form that names no file.
+		cmd.Env = append(cmd.Env, "LC_ALL=C.UTF-8")
+	}
 	var errb bytes.Buffer
 	cmd.Stderr = &errb
 	out, err := cmd.StdoutPipe()
@@ -648,26 +717,227 @@ func (s *scanner) hgCommit(dir, node string, ig ignoreList) error {
 	if err != nil {
 		return err
 	}
+	depth := map[string]how{}
 	for _, rel := range paths {
+		depth[rel] = full
+		if ig.match(rel) {
+			s.ignored = append(s.ignored, rel)
+			depth[rel] = knownOnly
+		}
+	}
+	return s.hgFiles(root, node, paths, depth)
+}
+
+// hgFiles scans files as a commit of Mercurial holds them. hg takes a tenth
+// of a second or more to start, so it is asked for many files at once: as a
+// tar archive on its standard output, which names each of them.
+func (s *scanner) hgFiles(root, node string, paths []string, depth map[string]how) error {
+	const maxNames = 16 << 10 // of one command line; Windows allows 32 KiB
+	for len(paths) > 0 {
+		args := []string{"archive", "--no-decode", "--config", "ui.archivemeta=False", "-r", node, "-t", "tar", "-p", "c"}
+		n, size := 0, 0
+		for n < len(paths) && (n == 0 || size+len(paths[n]) < maxNames) {
+			args = append(args, "-I", "path:"+paths[n])
+			size += len(paths[n]) + 10
+			n++
+		}
+		asked := paths[:n]
+		paths = paths[n:]
+		seen := map[string]bool{}
+		var scanErr error
+		err := toolStream(root, func(r io.Reader) error {
+			for t := tar.NewReader(r); ; {
+				h, err := t.Next()
+				if err == io.EOF {
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				rel := strings.TrimPrefix(h.Name, "c/")
+				if h.Typeflag == tar.TypeReg {
+					if scanErr = s.content(rel, aiToolFiles[rel], t, depth[rel]); scanErr != nil {
+						return scanErr
+					}
+				}
+				seen[rel] = true
+			}
+		}, "hg", append(args, "-")...)
+		if scanErr != nil {
+			return scanErr
+		}
+		why := "hg archive did not give its content"
+		if err != nil {
+			why = err.Error()
+		}
+		for _, rel := range asked {
+			if !seen[rel] {
+				s.skipped = append(s.skipped, rel+": "+why)
+			}
+		}
+	}
+	return nil
+}
+
+// ---- a commit of Subversion, seen from TortoiseSVN's hook ----
+
+// tortoise scans what TortoiseSVN is about to commit. args are what it adds
+// to the command of a pre-commit hook: a file with the chosen paths, one on
+// each line; the depth; a file with the message; and a folder.
+func (s *scanner) tortoise(args []string, ig ignoreList) error {
+	if len(args) != 4 {
+		return fmt.Errorf("--tortoise-svn is for the pre-commit hook of TortoiseSVN, which adds four values (PATH DEPTH MESSAGEFILE CWD). %d were given", len(args))
+	}
+	if err := s.message(args[2]); err != nil {
+		return err
+	}
+	list, err := os.ReadFile(args[0])
+	if err != nil {
+		return err
+	}
+	_, root := findVCS(args[3])
+	if root == "" {
+		root = args[3]
+	}
+	ig = append(ig, readIgnore(root, nil)...)
+	list = bytes.TrimPrefix(list, []byte("\xef\xbb\xbf"))
+	for _, line := range strings.Split(string(list), "\n") {
+		path := filepath.FromSlash(strings.TrimRight(line, "\r"))
+		if path == "" {
+			continue
+		}
+		info, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			continue // a file that this commit deletes
+		}
+		if err != nil {
+			s.skipped = append(s.skipped, path+": "+err.Error())
+			continue
+		}
+		files := []string{path}
+		if info.IsDir() {
+			files = nil
+			if args[1] != "3" {
+				continue // the folder itself: its content is listed by name
+			}
+			// The whole tree below it goes along.
+			err := filepath.WalkDir(path, func(p string, e os.DirEntry, err error) error {
+				if err != nil {
+					s.skipped = append(s.skipped, p+": "+err.Error())
+					return nil
+				}
+				if e.IsDir() && e.Name() == ".svn" {
+					return filepath.SkipDir
+				}
+				if e.Type().IsRegular() {
+					files = append(files, p)
+				}
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+		}
+		var rels []string
+		for _, f := range files {
+			if rel, err := filepath.Rel(root, f); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				rels = append(rels, rel)
+			} else {
+				s.skipped = append(s.skipped, f+": not inside "+root)
+			}
+		}
+		if _, err := s.onDisk(root, rels, ig); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ---- a commit of Subversion, seen from the server ----
+
+// parseSvnlookChanged reads 'svnlook changed': a letter for the content, one
+// for the properties, two more columns, and the path. It returns the files
+// whose content is new or changed. A folder ends in a slash.
+func parseSvnlookChanged(out []byte) ([]string, error) {
+	var paths []string
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimRight(line, "\r")
+		if line == "" {
+			continue
+		}
+		if len(line) < 5 || line[3] != ' ' || !strings.ContainsRune("ADU_", rune(line[0])) {
+			return nil, fmt.Errorf("svnlook changed printed a line in a form this version does not know: %q", line)
+		}
+		path := line[4:]
+		if (line[0] == 'A' || line[0] == 'U') && !strings.HasSuffix(path, "/") {
+			paths = append(paths, path)
+		}
+	}
+	return paths, nil
+}
+
+// svnCommit scans a commit that Subversion's server is about to record: the
+// content of every file it adds or changes, and its message. repos and txn
+// are what the server gives its pre-commit hook. The server has no vault,
+// so shapes and names are what this can find there.
+func (s *scanner) svnCommit(repos, txn string, ig ignoreList) error {
+	if repos == "" || strings.HasPrefix(repos, "-") || txn == "" || strings.HasPrefix(txn, "-") {
+		return errors.New("--svn-commit needs the repository's path and the transaction's name, as Subversion gives them to its pre-commit hook")
+	}
+	repos, err := filepath.Abs(repos)
+	if err != nil {
+		return err
+	}
+	msg, err := tool(repos, maxFileSize, "svnlook", "log", "-t", txn, repos)
+	if err != nil {
+		return err
+	}
+	err = s.text(messageName, msg)
+	secmem.Wipe(msg)
+	if err != nil {
+		return err
+	}
+	out, err := tool(repos, 64<<20, "svnlook", "changed", "-t", txn, repos)
+	if err != nil {
+		return err
+	}
+	paths, err := parseSvnlookChanged(out)
+	if err != nil {
+		return err
+	}
+	for n, rel := range paths {
+		if n >= maxPushFiles && os.Getenv(noLimit) == "" {
+			s.stopped = fmt.Sprintf("the commit changes more files than this check takes on by itself: it stopped after %d of %d. Commit in smaller parts, or set %s=1 in the hook", n, len(paths), noLimit)
+			return nil
+		}
 		depth := full
 		if ig.match(rel) {
 			s.ignored = append(s.ignored, rel)
 			depth = knownOnly
 		}
-		files, scanned := s.files, len(s.scanned)
-		var scanErr error
-		hgErr := toolStream(root, func(r io.Reader) error {
-			scanErr = s.content(rel, aiToolFiles[rel], r, depth)
-			return nil
-		}, "hg", "cat", "-r", node, "--", rel)
-		if scanErr != nil {
-			return scanErr
+		if err := s.fromTool(rel, depth, repos, "svnlook", "cat", "-t", txn, repos, rel); err != nil {
+			return err
 		}
-		if hgErr != nil {
-			// What was read is not known to be all of the file.
-			s.files, s.scanned = files, s.scanned[:scanned]
-			s.skipped = append(s.skipped, rel+": "+hgErr.Error())
-		}
+	}
+	return nil
+}
+
+// fromTool scans the content of one file that a program prints. A file the
+// program could not print to its end is listed as skipped: what was read of
+// it is not known to be all.
+func (s *scanner) fromTool(rel string, depth how, dir, name string, args ...string) error {
+	files, scanned := s.files, len(s.scanned)
+	var scanErr error
+	toolErr := toolStream(dir, func(r io.Reader) error {
+		scanErr = s.content(rel, aiToolFiles[rel], r, depth)
+		return nil
+	}, name, args...)
+	if scanErr != nil {
+		return scanErr
+	}
+	if toolErr != nil {
+		s.files, s.scanned = files, s.scanned[:scanned]
+		s.skipped = append(s.skipped, rel+": "+toolErr.Error())
 	}
 	return nil
 }

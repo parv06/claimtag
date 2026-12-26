@@ -40,7 +40,7 @@ var completions = map[string]struct{ subs, flags string }{
 	"remove":     {"", ""},
 	"reveal":     {"", "--passphrase-fd --allow-pipe"},
 	"run":        {"", ""},
-	"scan":       {"", "--project --staged --ai-tools --strict --json --sarif --exclude --require-vault --help"},
+	"scan":       {"", "--project --staged --changed --commits --ai-tools --message --pushed --received --hg-commit --svn-commit --tortoise-svn --strict --json --sarif --exclude --require-vault --help"},
 	"service":    {"install uninstall status", "--yes"},
 	"status":     {"", "--json"},
 	"tpm":        {"status bind unbind", "--json --passphrase-fd --no-recovery-key --allow-pipe"},
