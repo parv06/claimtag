@@ -57,6 +57,7 @@ Limits of the work the hook does for one call: at most 16,384 words of a command
 - **A hook runs as the user, beside the AI tool.** The tool, or a program it starts, can read a protected file without calling any tool the hook sees. The hook stops the ordinary route, not a determined one. See `THREAT-MODEL.md`.
 - **Only known secrets are masked**, in clear or in an ordinary encoding. See `PERFORMANCE.md`.
 - **A stopped prompt was still typed.** It can remain in the tool's own history files on disk.
+- **Sizes.** A tool's output is masked at any depth of its structure, in the names of fields as well as in values. One text of more than 8 MiB is not checked, because the vault takes no more in one message: the rest of the output is still masked, and the audit log gets a line (`hook:mask-output`, or `hook:check-input` for what a tool is about to write). An event of more than 32 MiB is not read at all. Before a tool runs, and for a prompt, such an event is refused with a message that says so, since nothing in it was judged; after a tool has run, its output goes on as it is and the log says so.
 - **The `claimtag` command must be on PATH** for the hooks and the MCP server to start. What a tool does when it is not there is in the next section.
 - **A program the tool starts can ask the vault for things.** `reveal`, `bind` and `remove` are refused to it, and `claimtag unprotect` refuses to run under it. `bind` and `reveal` need the passphrase as well, which is the gate that holds when the program has cut its link to the tool.
 

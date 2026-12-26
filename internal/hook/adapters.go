@@ -63,7 +63,7 @@ func guessToolEvent(ev *Event, tool string, in map[string]any) {
 	roots := 0
 	var walk func(key string, v any, depth int)
 	walk = func(key string, v any, depth int) {
-		if depth > 64 {
+		if depth > maxDepth {
 			return
 		}
 		switch t := v.(type) {

@@ -6,6 +6,9 @@
 package hook
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -674,14 +677,22 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 		}
 		// An original in what the tool is about to write or run means it is
 		// about to be stored or sent somewhere. The mask belongs there.
+		unchecked := 0
 		for _, text := range append([]string{ev.Command}, ev.Texts...) {
 			if text == "" {
 				continue
 			}
-			if _, found, err := v.Mask(text); err == nil && len(found) > 0 {
+			_, found, err := v.Mask(text)
+			if errors.Is(err, ErrTooLarge) {
+				unchecked++
+			}
+			if err == nil && len(found) > 0 {
 				v.Note("deny-original", "refused", ev.Tool+" input held an original")
 				return Decision{Deny: true, Found: found, Reason: "claimtag: the input of this " + ev.Tool + " call contains the original of " + names(found) + ". Use the mask in its place."}
 			}
+		}
+		if unchecked > 0 {
+			v.Note("check-input", "error", fmt.Sprintf("%s input: %d part(s) of more than %d MiB were not checked for originals", ev.Tool, unchecked, MaxText>>20))
 		}
 		return Decision{}
 
@@ -689,13 +700,24 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 		if ev.Output == nil {
 			return Decision{}
 		}
-		masked, found, err := maskTree(ev.Output, v, 0)
-		if err != nil || len(found) == 0 {
+		m := &masking{vault: v}
+		masked, err := m.tree(ev.Output, 0)
+		if err != nil {
+			return Decision{}
+		}
+		if m.unchecked > 0 {
+			// The owner is told: this output went to the tool as it was.
+			v.Note("mask-output", "error", fmt.Sprintf("%s output: %d part(s) of more than %d MiB were not checked", ev.Tool, m.unchecked, MaxText>>20))
+		}
+		if len(m.found) == 0 {
 			return Decision{}
 		}
 		v.Note("mask-output", "ok", ev.Tool+" output held an original")
-		return Decision{Replaced: true, Output: masked, OutputText: flatten(masked), Found: found,
-			Context: "claimtag replaced " + names(found) + " in this tool output. The original is not available; work with the mask."}
+		context := "claimtag replaced " + names(m.found) + " in this tool output. The original is not available; work with the mask."
+		if m.unchecked > 0 {
+			context += fmt.Sprintf(" %d part(s) of this output were too large to check and are as the tool gave them.", m.unchecked)
+		}
+		return Decision{Replaced: true, Output: masked, OutputText: flatten(masked), Found: m.found, Context: context}
 	}
 	return Decision{}
 }
@@ -716,55 +738,91 @@ func ReadRegistered(file string) []string {
 	return out
 }
 
-// maskTree masks every string inside a decoded JSON value and keeps its structure.
-func maskTree(v any, vault Vault, depth int) (any, []Found, error) {
-	if depth > 64 {
-		return v, nil, nil
+// MaxText is the most text the vault checks in one call.
+const MaxText = 8 << 20
+
+// ErrTooLarge is what a Vault's Mask returns for a text over MaxText.
+var ErrTooLarge = errors.New("too large to check in one piece")
+
+// maxDepth is how deep the JSON of a tool can be nested. The decoder refuses
+// more than this, so nothing that was decoded lies deeper.
+const maxDepth = 10000
+
+// masking masks a decoded JSON value: every string in it, at any depth, and
+// the names of an object's fields as well.
+type masking struct {
+	vault Vault
+	found []Found
+	// unchecked counts the strings that were too large to check. They are
+	// left as they were, and the caller says so.
+	unchecked int
+}
+
+func (m *masking) text(t string) (string, error) {
+	if t == "" {
+		return t, nil
+	}
+	masked, found, err := m.vault.Mask(t)
+	if errors.Is(err, ErrTooLarge) {
+		m.unchecked++
+		return t, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	m.found = append(m.found, found...)
+	return masked, nil
+}
+
+func (m *masking) tree(v any, depth int) (any, error) {
+	if depth > maxDepth {
+		m.unchecked++
+		return v, nil
 	}
 	switch t := v.(type) {
 	case string:
-		if t == "" {
-			return t, nil, nil
-		}
-		masked, found, err := vault.Mask(t)
-		if err != nil {
-			return nil, nil, err
-		}
-		return masked, found, nil
+		return m.text(t)
 	case []any:
 		out := make([]any, len(t))
-		var all []Found
 		for i, item := range t {
-			m, found, err := maskTree(item, vault, depth+1)
+			masked, err := m.tree(item, depth+1)
 			if err != nil {
-				return nil, nil, err
+				return nil, err
 			}
-			out[i], all = m, append(all, found...)
+			out[i] = masked
 		}
-		return out, all, nil
+		return out, nil
 	case map[string]any:
 		out := make(map[string]any, len(t))
-		var all []Found
 		keys := make([]string, 0, len(t))
 		for k := range t {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			m, found, err := maskTree(t[k], vault, depth+1)
+			// A name can hold an original as well as a value can: a
+			// table that is keyed by token, a dump of an environment.
+			name, err := m.text(k)
 			if err != nil {
-				return nil, nil, err
+				return nil, err
 			}
-			out[k], all = m, append(all, found...)
+			masked, err := m.tree(t[k], depth+1)
+			if err != nil {
+				return nil, err
+			}
+			for _, taken := out[name]; taken; _, taken = out[name] {
+				name += "_" // two names that are one after masking: both are kept
+			}
+			out[name] = masked
 		}
-		return out, all, nil
+		return out, nil
 	}
-	return v, nil, nil
+	return v, nil
 }
 
 // strings collects every string inside a decoded JSON value.
 func stringsIn(v any, depth int) []string {
-	if depth > 64 {
+	if depth > maxDepth {
 		return nil
 	}
 	switch t := v.(type) {
@@ -838,4 +896,84 @@ func Run(agent string, raw []byte, hint Hint, v Vault, p Policy) (out Answer) {
 		ev.Cwd = hint.Cwd
 	}
 	return a.Render(ev, Decide(ev, v, p))
+}
+
+// MaxEvent is the largest event the hook reads.
+const MaxEvent = 32 << 20
+
+// Oversize answers an event that was larger than MaxEvent. head is as much
+// of it as was read. Nothing in such an event was judged: not which file the
+// call opens, not what it writes. Before a tool runs, and for a prompt, that
+// is a refusal. After a tool has run, its output goes on as it is, and the
+// log says so.
+func Oversize(agent string, head []byte, hint Hint, v Vault) (out Answer) {
+	defer func() {
+		if recover() != nil {
+			out = Answer{}
+		}
+	}()
+	a, ok := Adapters[agent]
+	if !ok {
+		return Answer{}
+	}
+	if hint.Getenv == nil {
+		hint.Getenv = func(string) string { return "" }
+	}
+	// The adapter says what kind of event this is, from the short fields
+	// that come before the one that made it large.
+	probe, err := json.Marshal(topStrings(head))
+	if err != nil {
+		return Answer{}
+	}
+	ev, err := a.Parse(probe, hint)
+	if err != nil {
+		return Answer{}
+	}
+	if ev.Cwd == "" {
+		ev.Cwd = hint.Cwd
+	}
+	tool := ev.Tool
+	if tool == "" || len(tool) > 64 {
+		tool = "a tool"
+	}
+	what := "this call"
+	switch ev.Kind {
+	case PreTool:
+	case Prompt:
+		what, tool = "this prompt", "a prompt"
+	case PostTool:
+		v.Note("mask-output", "error", fmt.Sprintf("%s output of more than %d MiB was not checked", tool, MaxEvent>>20))
+		return Answer{}
+	default:
+		return Answer{}
+	}
+	v.Note("deny-oversize", "refused", fmt.Sprintf("%s of more than %d MiB could not be checked", tool, MaxEvent>>20))
+	return a.Render(ev, Decision{Deny: true, Reason: fmt.Sprintf(
+		"claimtag: %s is larger than %d MiB and could not be checked, so it is refused. Do the same in smaller steps.", what, MaxEvent>>20)})
+}
+
+// topStrings returns the short strings at the top level of a JSON object of
+// which only the beginning may be there.
+func topStrings(head []byte) map[string]string {
+	out := map[string]string{}
+	dec := json.NewDecoder(bytes.NewReader(head))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return out
+	}
+	for dec.More() {
+		k, err := dec.Token()
+		key, ok := k.(string)
+		if err != nil || !ok {
+			return out
+		}
+		var value json.RawMessage
+		if dec.Decode(&value) != nil {
+			return out // the value that was cut off
+		}
+		var s string
+		if len(value) <= 1024 && json.Unmarshal(value, &s) == nil {
+			out[key] = s
+		}
+	}
+	return out
 }

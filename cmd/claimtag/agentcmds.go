@@ -45,6 +45,9 @@ func (c *vaultClient) claim() *audit.Claimed {
 }
 
 func (c *vaultClient) Mask(text string) (string, []hook.Found, error) {
+	if len(text) > hook.MaxText {
+		return "", nil, hook.ErrTooLarge // more than the vault takes in one message
+	}
 	resp, err := ipc.Call(socketPath(), &ipc.Request{Op: ipc.OpMaskText, Text: []byte(text), Claimed: c.claim()})
 	if err != nil {
 		return "", nil, err
@@ -177,7 +180,7 @@ func cmdHook(args []string) error {
 	if _, ok := hook.Adapters[*agent]; !ok {
 		return fmt.Errorf("unknown agent %q; one of: %s", *agent, strings.Join(hook.AdapterNames(), ", "))
 	}
-	raw, err := io.ReadAll(io.LimitReader(os.Stdin, 32<<20))
+	raw, err := io.ReadAll(io.LimitReader(os.Stdin, hook.MaxEvent+1))
 	if err != nil {
 		return nil
 	}
@@ -194,7 +197,14 @@ func cmdHook(args []string) error {
 	// hook lets the call through.
 	var notes []*ipc.Note
 	client := &vaultClient{agent: *agent, event: event, later: &notes}
-	out := hook.Run(*agent, raw, hook.Hint{Event: *eventName, Getenv: os.Getenv, Cwd: cwd}, client, policy())
+	hint := hook.Hint{Event: *eventName, Getenv: os.Getenv, Cwd: cwd}
+	var out hook.Answer
+	if len(raw) > hook.MaxEvent {
+		// Too large to read, so not judged: see hook.Oversize.
+		out = hook.Oversize(*agent, raw[:hook.MaxEvent], hint, client)
+	} else {
+		out = hook.Run(*agent, raw, hint, client, policy())
+	}
 	if len(out.Stdout) > 0 {
 		os.Stdout.Write(append(out.Stdout, '\n'))
 	}
