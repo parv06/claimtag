@@ -51,6 +51,7 @@ First public version of the source. No release has been tagged and no package ha
 - `claimtag import` stores the password of an address (`postgres://user:PASSWORD@host/db`) as `NAME_PASSWORD` and leaves the address in the file with the mask in it. It stored the whole address before, which no program could use.
 - `claimtag import` leaves stand-ins and words that every example uses (`changeme`, `postgres`) alone, as `claimtag scan` does, and says which. Stored as secrets they would be replaced by masks in every text.
 - `claimtag import` ends with exit status 1 when a value was not imported, and can be run again after it was stopped half way.
+- The matcher is faster and allocates far less: 81 MB/s for source code with ten secrets (it was 47), 145 MB/s for log text (84), 7 MB/s for text that is nearly all base64 (3, with a tenth of the memory). A decoder now first asks whether it would change the text at all and builds its copy only then. What is found did not change: old and new decoders gave the same result on 400,000 inputs put together at random and on 1.5 million fuzzed ones.
 
 ### Added
 

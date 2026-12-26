@@ -50,15 +50,20 @@ An exact matcher gives a false alarm only when a secret's bytes really occur in 
 
 | Input | Secrets | Throughput | Memory allocated per MB of input |
 | --- | --- | --- | --- |
-| Go source, 8 MB in 700 files | 1 | 53 MB/s | 21 MB |
-| Go source | 10 | 47 MB/s | 21 MB |
-| Go source | 100 | 8 to 25 MB/s (two runs) | 21 MB |
-| Plain log text, 4 MB | 10 | 84 MB/s | 3.4 MB |
-| Text that is nearly all base64, 1 MB | 10 | 3 MB/s | 600 MB |
+| Go source, 10 MB in 700 files | 1 | 96 MB/s | 1.7 MB |
+| Go source | 10 | 81 MB/s | 1.7 MB |
+| Go source | 100 | 32 MB/s | 1.7 MB |
+| Plain log text, 4 MB | 10 | 145 MB/s | 1 MB |
+| Data that is not text (random bytes), 4 MB | 10 | 26 MB/s | 11 MB |
+| Text that is nearly all base64, 1 MB | 10 | 7 MB/s | 59 MB |
 
-A typical tool output of 100 kB takes about 2 ms with ten secrets. Text that is nearly all base64, such as a file of certificates or a JSON document with attachments, is the slow case: every run is decoded at four alignments, and each result is searched and decoded again. 100 kB of it takes about 35 ms.
+A typical tool output of 100 kB takes about 1 ms with ten secrets. Text that is nearly all base64, such as a file of certificates or a JSON document with attachments, is the slow case: every run is decoded at four alignments, and each result is searched and decoded again. 100 kB of it takes about 15 ms.
 
-The allocation figure is high: every decoded view records where each of its bytes came from. It is short-lived garbage, not held memory.
+Data that is not text is the second slow case, and `claimtag scan` meets it in pictures, archives and database files. Random bytes hold, by chance, the two bytes of a soft hyphen every 65,000 bytes or so; the matcher takes that character out as it does other invisible ones, so it builds and searches a second reading of nearly every such file.
+
+A decoded view records where each of its bytes came from, which costs nine bytes for a byte of text. A decoder is therefore run twice: once only to learn whether it would change anything, and a second time, to build the view, where it would. Most text decodes to itself, and for that text nothing is built. The views a decoder does build are short-lived, and it fills the same one again for each.
+
+The figures before 26 December 2026, when every decoder built its view first and asked afterwards: 47 MB/s for Go source with ten secrets, 84 MB/s for log text, 3 MB/s for base64 with 600 MB allocated for each MB. The decoders of both versions were compared on 400,000 inputs put together at random and on 1.5 million fuzzed ones: the same views, byte for byte and place for place.
 
 ## Streaming
 
