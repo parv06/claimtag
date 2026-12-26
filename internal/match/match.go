@@ -32,6 +32,28 @@ type Hit struct {
 	Form string `json:"form"`
 }
 
+// WholeBlock reports whether the secret sat inside a compressed block. Such a
+// block cannot be changed in one place: the mask stands where the whole block
+// stood, and everything else the block held is gone from the masked text.
+func (h Hit) WholeBlock() bool {
+	return strings.Contains(h.Form, "gzip") || strings.Contains(h.Form, "zlib")
+}
+
+// InEncodedText reports whether the secret was written in base64, hex or
+// base32 and left compressed blocks aside. The mask stands where the
+// secret's own letters stood, so the text around it no longer decodes.
+func (h Hit) InEncodedText() bool {
+	if h.WholeBlock() {
+		return false
+	}
+	for _, enc := range []string{"base64", "hex", "base32"} {
+		if strings.Contains(h.Form, enc) {
+			return true
+		}
+	}
+	return false
+}
+
 type pattern struct {
 	id, mask string
 	value    []byte // lives in locked memory

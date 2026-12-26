@@ -38,6 +38,7 @@ First public version of the source. No release has been tagged and no package ha
 
 ### Fixed
 
+- `claimtag mask-file` replaced a whole compressed block by the mask when a secret sat inside it (gzip or zlib, also wrapped in base64), and everything else in the block was lost, with no copy kept. Such a file is now left as it is, the command says why and fails; `--whole-blocks` asks for the old behaviour. For a secret in base64, hex or base32 text the report now says that the text no longer decodes.
 - `claimtag doctor` called the clipboard guard "ok" as soon as its unit file existed, also when the guard was switched off or had stopped at a fault. It now asks the session's service manager and says which it is. A settings file that is there but cannot be read, or is not valid JSON, was taken for a tool that is not set up; it is now reported as what it is, once, without its content.
 - The clipboard guard took the clipboard over with the display's time after its check. A copy made in the few milliseconds in between was replaced by the mask of the older one. The guard now takes the clipboard as of the time before it read: the display passes the request over when there is a newer copy.
 - A program that sent its copy in pieces without end kept the clipboard guard for good, and no later copy was checked. One copy now has 30 seconds in all. The guard says when it gave up on a copy, also on one whose program did not answer.

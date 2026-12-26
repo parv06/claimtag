@@ -237,26 +237,33 @@ func cmdMaskFile(args []string) error {
 	fs := flag.NewFlagSet("mask-file", flag.ContinueOnError)
 	shape := fs.Bool("shape", false, "use same-shape masks where a secret has one")
 	check := fs.Bool("check", false, "change nothing; exit with an error if a file holds an original")
+	wholeBlocks := fs.Bool("whole-blocks", false, "where a secret sits inside a compressed block, put the mask in place of the whole block")
 	files, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(files) == 0 {
-		return errors.New("usage: claimtag mask-file FILE... [--shape] [--check]")
+		return errors.New("usage: claimtag mask-file FILE... [--shape] [--check] [--whole-blocks]")
 	}
 	names := namesByID()
-	dirty := 0
+	dirty, kept := 0, 0
 	for _, path := range files {
-		n, err := maskOneFile(path, *shape, *check, names)
+		n, left, err := maskOneFile(path, *shape, *check, *wholeBlocks, names)
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
 		if n > 0 {
 			dirty++
 		}
+		if left {
+			kept++
+		}
 	}
 	if *check && dirty > 0 {
 		return fmt.Errorf("%d file(s) hold an original", dirty)
+	}
+	if kept > 0 {
+		return fmt.Errorf("%d file(s) were not changed and still hold an original", kept)
 	}
 	return nil
 }
@@ -295,45 +302,78 @@ func replaceFile(real string, mode os.FileMode, content []byte) error {
 	return nil
 }
 
-func maskOneFile(path string, shape, check bool, names map[string]string) (int, error) {
+// maskOneFile masks one file in place. found is how many originals it held.
+// left says that it was not changed although it holds one: a secret inside a
+// compressed block is not replaced unless wholeBlocks says so, because the
+// mask would take the place of the whole block and of all else in it, and no
+// copy of the file is kept.
+func maskOneFile(path string, shape, check, wholeBlocks bool, names map[string]string) (found int, left bool, err error) {
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	info, err := os.Stat(real)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if !info.Mode().IsRegular() {
-		return 0, errors.New("not a regular file")
+		return 0, false, errors.New("not a regular file")
 	}
 	if info.Size() > maxFileSize {
-		return 0, fmt.Errorf("larger than %d MiB", maxFileSize>>20)
+		return 0, false, fmt.Errorf("larger than %d MiB", maxFileSize>>20)
 	}
 	data, err := os.ReadFile(real)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	resp, err := call(&ipc.Request{Op: ipc.OpMaskText, Text: data, Shape: shape})
 	secmem.Wipe(data)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	warnUnknownKeys(path, resp.Text)
 	if len(resp.Hits) == 0 {
 		fmt.Printf("%s: nothing to mask\n", path)
-		return 0, nil
+		return 0, false, nil
 	}
 	summary := hitSummary(resp.Hits, names)
+	blocks, encoded, forms := 0, 0, map[string]bool{}
+	for _, h := range resp.Hits {
+		switch {
+		case h.WholeBlock():
+			blocks++
+			forms[h.Form] = true
+		case h.InEncodedText():
+			encoded++
+		}
+	}
 	if check {
 		fmt.Printf("%s: holds %d original(s): %s\n", path, len(resp.Hits), summary)
-		return len(resp.Hits), nil
+		return len(resp.Hits), false, nil
+	}
+	if blocks > 0 && !wholeBlocks {
+		var how []string
+		for f := range forms {
+			how = append(how, f)
+		}
+		sort.Strings(how)
+		fmt.Printf("%s: not changed. It holds %d original(s): %s\n", path, len(resp.Hits), summary)
+		fmt.Printf("    %d of them inside a compressed block (%s). The mask would take the place of the whole block,\n", blocks, strings.Join(how, ", "))
+		fmt.Println("    and everything else in the block would be gone: this command keeps no copy of the file.")
+		fmt.Println("    Unpack the block, mask what is in it and pack it again. Or run again with --whole-blocks.")
+		return len(resp.Hits), true, nil
 	}
 	if err := replaceFile(real, info.Mode().Perm(), resp.Text); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	fmt.Printf("%s: masked %d original(s): %s\n", path, len(resp.Hits), summary)
-	return len(resp.Hits), nil
+	if blocks > 0 {
+		fmt.Printf("    %d compressed block(s) were replaced whole by the mask.\n", blocks)
+	}
+	if encoded > 0 {
+		fmt.Printf("    %d of them stood in base64, hex or base32 text. A mask is not written in that encoding, so that text no longer decodes.\n", encoded)
+	}
+	return len(resp.Hits), false, nil
 }
 
 // hitSummary turns hits into "NAME x2, OTHER x1".
