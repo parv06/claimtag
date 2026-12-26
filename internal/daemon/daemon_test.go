@@ -3,6 +3,7 @@ package daemon
 import (
 	"claimtag/internal/vault"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -368,5 +369,46 @@ func TestWrongPassphrasesAreSlowedDown(t *testing.T) {
 	}
 	if srv.pass.fails != 0 {
 		t.Errorf("an empty passphrase was counted as a guess: %d", srv.pass.fails)
+	}
+}
+
+// Unlock on a vault that is already open must not answer "yes" to any
+// passphrase: that answer would count as a right one and end the count of
+// wrong tries, and a guesser could go on without ever waiting.
+func TestUnlockOnAnOpenVaultDoesNotEndTheCount(t *testing.T) {
+	sock, srv := startServer(t, 0)
+	clock := time.Unix(1_800_000_000, 0)
+	srv.now = func() time.Time { return clock }
+	do(t, sock, &ipc.Request{Op: ipc.OpInit, Passphrase: []byte(testPass)})
+	do(t, sock, &ipc.Request{Op: ipc.OpAdd, Name: "KEY", Value: []byte("FAKE-value-for-the-guessing-test-0005")})
+	guess := func(n int) *ipc.Response {
+		return do(t, sock, &ipc.Request{Op: ipc.OpReveal, Name: "KEY", Passphrase: []byte(fmt.Sprintf("a-wrong-guess-%d", n))})
+	}
+	for round := 0; round < 3; round++ {
+		for i := 0; i < 2; i++ {
+			if r := guess(round*2 + i); r.OK || (round == 0 && r.Code != ipc.CodeWrongPass) {
+				t.Fatalf("round %d, guess %d: %+v", round, i, r)
+			}
+		}
+		// The vault is open. Unlock with a wrong passphrase, and with none.
+		for _, p := range []string{"not-the-passphrase", ""} {
+			if r := do(t, sock, &ipc.Request{Op: ipc.OpUnlock, Passphrase: []byte(p)}); r.OK {
+				t.Fatalf("round %d: unlock on an open vault accepted the passphrase %q", round, p)
+			}
+		}
+	}
+	if srv.pass.fails < freeTries {
+		t.Fatalf("after twelve wrong passphrases the count is %d", srv.pass.fails)
+	}
+	if r := guess(99); r.Code != ipc.CodeTooManyTries {
+		t.Fatalf("a guess after twelve wrong ones was looked at: code %q, error %q", r.Code, r.Error)
+	}
+	// The right passphrase still unlocks an open vault, and ends the count.
+	clock = clock.Add(maxPassWait)
+	if r := do(t, sock, &ipc.Request{Op: ipc.OpUnlock, Passphrase: []byte(testPass)}); !r.OK {
+		t.Fatalf("unlock on an open vault with the right passphrase: %+v", r)
+	}
+	if srv.pass.fails != 0 {
+		t.Errorf("the right passphrase did not end the count: %d", srv.pass.fails)
 	}
 }

@@ -326,11 +326,14 @@ func (v *Vault) Rekey(sealer keyseal.Sealer) error {
 func (v *Vault) Unlock(sealer keyseal.Sealer) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.aead != nil {
-		return nil
-	}
 	if sealer.Kind() != v.f.SealKind {
 		return fmt.Errorf("this vault is sealed with %q", v.f.SealKind)
+	}
+	if v.aead != nil {
+		// Already open. The passphrase is still looked at: an answer of
+		// "yes" to anything would let a guesser start a new count of tries
+		// whenever it liked.
+		return v.check(sealer)
 	}
 	dk, err := secmem.New(64)
 	if err != nil {
@@ -368,6 +371,10 @@ func (v *Vault) Check(sealer keyseal.Sealer) error {
 	if v.aead == nil {
 		return ErrLocked
 	}
+	return v.check(sealer)
+}
+
+func (v *Vault) check(sealer keyseal.Sealer) error {
 	tmp, err := secmem.New(64)
 	if err != nil {
 		return err
