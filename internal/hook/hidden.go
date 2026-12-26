@@ -259,11 +259,41 @@ func writesStandIn(ev Event, v Vault) Decision {
 
 // batch looks once more at the output of a group of tool calls, as the model
 // is about to read it. What an earlier hook could change was changed. What is
-// left is the output of calls that failed: no hook can change that, but this
-// one can stop the tool before it is sent.
+// left is the output of calls that failed: no hook of a plugin can change
+// that, but this one can stop the tool before it is sent.
 func batch(ev Event, v Vault, p Policy) Decision {
-	var d Decision
-	var tools []string
+	tools, d := leftover(ev, v, p)
+	if len(tools) == 0 {
+		return Decision{}
+	}
+	d.Deny = true
+	d.Reason = fmt.Sprintf("claimtag stopped here, before the next request to the model. The output of a call that failed (%s) holds %s. A plugin cannot mask such output, and it has not been sent. %s To have such output masked instead of this, set up the hooks for the whole machine: claimtag agents install claude-code --system.", strings.Join(tools, ", "), d.what(), claudeBack)
+	v.Note("stop-batch", "refused", "the output of a failed call held "+batchLog(d))
+	return d
+}
+
+// request looks at the texts of a conversation as they are about to be sent.
+// What the model wrote is compared with the vault alone: an example of a key
+// that it made up must not block the session for good.
+func request(ev Event, v Vault, p Policy) Decision {
+	parts, d := leftover(ev, v, p)
+	for _, text := range ev.Texts {
+		if len(text) <= MaxText {
+			_, found, _ := v.Mask(text)
+			d.Found = append(d.Found, found...)
+		}
+	}
+	if len(parts) == 0 && len(d.Found) == 0 {
+		return Decision{}
+	}
+	d.Deny = true
+	d.Reason = fmt.Sprintf("claimtag stopped this request before it went to the model: the conversation holds %s. Every further request would carry it. It can be the output of a command that you typed with \"!\", or a file that was put in as it is. Go back to a point before it with /rewind, or start again with /clear. If it was no secret, leave the tool and start it with CLAIMTAG_HIDE_UNKNOWN=off.", d.what())
+	v.Note("stop-request", "refused", "the conversation held "+batchLog(d))
+	return d
+}
+
+// leftover returns the tools whose output holds a secret.
+func leftover(ev Event, v Vault, p Policy) (tools []string, d Decision) {
 	for _, call := range ev.Calls {
 		if call.Output == nil {
 			continue
@@ -284,13 +314,7 @@ func batch(ev Event, v Vault, p Policy) Decision {
 		d.Hidden = append(d.Hidden, m.hider.Hidden...)
 		tools = append(tools, call.Tool)
 	}
-	if len(tools) == 0 {
-		return Decision{}
-	}
-	d.Deny = true
-	d.Reason = fmt.Sprintf("claimtag stopped here, before the next request to the model. The output of a call that failed (%s) holds %s. It could not be masked and has not been sent yet. Go back to a point before it, or start a new session. If you go on here, it is sent.", strings.Join(tools, ", "), d.what())
-	v.Note("stop-batch", "refused", "the output of a failed call held "+batchLog(d))
-	return d
+	return tools, d
 }
 
 var lineNumbers = regexp.MustCompile(`(?m)^ *[0-9]+(?:\t|→)`)

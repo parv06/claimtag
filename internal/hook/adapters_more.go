@@ -105,6 +105,9 @@ func init() {
 		ToolName string   `json:"tool_name"`
 		Input    any      `json:"tool_input"`
 		Output   any      `json:"tool_output"`
+		Attached []struct {
+			FilePath string `json:"file_path"`
+		} `json:"attachments"`
 	}
 	Adapters["grok-build"] = Adapter{
 		Name: "grok-build",
@@ -122,15 +125,25 @@ func init() {
 				ev.Kind = SessionStart
 			case "beforeSubmitPrompt":
 				ev.Kind, ev.Prompt = Prompt, g.Prompt
+				var attached []string
+				for _, a := range g.Attached {
+					if a.FilePath != "" {
+						attached = append(attached, a.FilePath)
+					}
+				}
+				ev.Files = grokFiles(attached)
 			case "beforeShellExecution":
 				ev.Kind, ev.Command = PreTool, g.Command
-			case "beforeReadFile":
+				ev.Files = Files{Unmasked: true}
+			case "beforeReadFile", "beforeTabFileRead":
 				// The file's content comes with the event: a file that still
-				// holds an original is not handed to the model.
+				// holds a secret is not handed to the model. The second event
+				// is the one of the completions while the user types.
 				ev.Kind, ev.Paths = PreTool, []string{g.FilePath}
 				if g.Content != "" {
 					ev.Texts = []string{g.Content}
 				}
+				ev.Files = Files{Unmasked: true}
 			case "beforeMCPExecution":
 				// An MCP tool's arguments are not known: every text in them
 				// is checked for an original, and as a path.
@@ -205,6 +218,12 @@ func init() {
 		ToolName string         `json:"tool_name"`
 		Input    map[string]any `json:"tool_input"`
 		Response map[string]any `json:"tool_response"`
+		Request  struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content any    `json:"content"`
+			} `json:"messages"`
+		} `json:"llm_request"`
 	}
 	Adapters["gemini-cli"] = Adapter{
 		Name: "gemini-cli",
@@ -219,15 +238,29 @@ func init() {
 				ev.Kind = SessionStart
 			case "BeforeAgent":
 				ev.Kind, ev.Prompt = Prompt, g.Prompt
+				ev.Files = geminiFiles(hint.Home)
 			case "BeforeTool":
 				ev.Kind = PreTool
 				guessToolEvent(&ev, g.ToolName, g.Input)
+				ev.Files = geminiFiles(hint.Home)
 			case "AfterTool":
 				guessToolEvent(&ev, g.ToolName, g.Input)
 				ev.Kind = PostTool
 				// llmContent is what the model reads.
 				if g.Response != nil && g.Response["llmContent"] != nil {
 					ev.Output = g.Response["llmContent"]
+				}
+			case "BeforeModel":
+				// The texts alone are shown here, without the calls and
+				// what they returned. A request that is written back would
+				// lose those, so it can be stopped and not masked.
+				ev.Kind = Request
+				for _, m := range g.Request.Messages {
+					if text, ok := m.Content.(string); ok && m.Role == "model" {
+						ev.Texts = append(ev.Texts, text)
+					} else {
+						ev.Calls = append(ev.Calls, Event{Kind: PostTool, Tool: m.Role, Output: m.Content})
+					}
 				}
 			default:
 				return ev, ErrNotForUs
@@ -240,6 +273,10 @@ func init() {
 				if d.Context != "" {
 					return jsonAnswer(map[string]any{"hookSpecificOutput": map[string]any{
 						"hookEventName": "SessionStart", "additionalContext": d.Context}})
+				}
+			case Request:
+				if d.Deny {
+					return jsonAnswer(map[string]any{"decision": "deny", "reason": d.Reason})
 				}
 			case Prompt, PreTool:
 				if d.Deny {
@@ -290,9 +327,11 @@ func init() {
 				ev.Kind = SessionStart
 			case "UserPromptSubmit":
 				ev.Kind, ev.Prompt = Prompt, w.Prompt
+				ev.Files = windsurfFiles(hint.Home)
 			case "PreToolUse":
 				ev.Kind = PreTool
 				guessToolEvent(&ev, w.ToolName, w.Input)
+				ev.Files = Files{Unmasked: true}
 			case "PostToolUse":
 				guessToolEvent(&ev, w.ToolName, w.Input)
 				ev.Kind = PostTool
@@ -362,9 +401,11 @@ func init() {
 				if ev.Prompt == "" {
 					ev.Prompt = hint.Getenv("USER_PROMPT")
 				}
+				ev.Files = kiroFiles(hint.Home)
 			case "PreToolUse":
 				ev.Kind = PreTool
 				guessToolEvent(&ev, k.ToolName, k.Input)
+				ev.Files = Files{Unmasked: true}
 			case "PostToolUse":
 				guessToolEvent(&ev, k.ToolName, k.Input)
 				ev.Kind = PostTool

@@ -27,6 +27,7 @@ type Hint struct {
 	Event  string              // from --event
 	Getenv func(string) string // the hook's environment
 	Cwd    string              // the hook's working folder
+	Home   string              // the owner's home folder; Run fills it in
 }
 
 // Answer is what the hook gives back to the tool.
@@ -232,6 +233,10 @@ type claudeEvent struct {
 	Response any            `json:"tool_response"`
 	Prompt   string         `json:"prompt"`
 	Calls    []claudeEvent  `json:"tool_calls"`
+	// Transcript is the file in which the tool keeps this session.
+	Transcript string `json:"transcript_path"`
+	// Instructions is what the user typed after /compact.
+	Instructions string `json:"custom_instructions"`
 }
 
 // toolEvent fills in the paths, command and texts of a tool call, from the
@@ -268,6 +273,9 @@ func toolEvent(ev *Event, tool string, in map[string]any) {
 		}
 	case "Bash", "PowerShell":
 		ev.Command = str(in, "command")
+	case "Skill":
+		ev.Skill = str(in, "skill")
+		guessToolEvent(ev, tool, in)
 	default:
 		// MCP tools, web tools and anything new. Their arguments are not
 		// known: every text they carry is checked for an original, and as
@@ -288,7 +296,7 @@ func from(dir, pattern string) string {
 func init() {
 	Adapters["claude-code"] = Adapter{
 		Name: "claude-code",
-		Parse: func(raw []byte, _ Hint) (Event, error) {
+		Parse: func(raw []byte, hint Hint) (Event, error) {
 			var c claudeEvent
 			if err := json.Unmarshal(raw, &c); err != nil {
 				return Event{}, err
@@ -299,9 +307,24 @@ func init() {
 				ev.Kind = SessionStart
 			case "UserPromptSubmit":
 				ev.Kind, ev.Prompt = Prompt, c.Prompt
+				ev.Files = claudeFiles(hint.Home, c.Transcript, hint.Getenv)
+				ev.Files.Mentions = claudeMentions(hint.Home, hint.Getenv)
+				ev.Session = claudeSession(c.Transcript)
+			case "PreCompact":
+				ev.Kind, ev.Prompt, ev.Compact = Prompt, c.Instructions, true
+				ev.Files = claudeFiles(hint.Home, c.Transcript, hint.Getenv)
+				ev.Session = claudeSession(c.Transcript)
 			case "PreToolUse":
 				ev.Kind = PreTool
 				toolEvent(&ev, c.Tool, c.Input)
+				ev.Files = claudeFiles(hint.Home, "", hint.Getenv)
+			case "PreSkillShellCommand":
+				// A command in the text of a skill runs while the skill
+				// loads. What it prints goes into the conversation, and no
+				// later event shows it to a hook.
+				ev.Kind = PreTool
+				toolEvent(&ev, c.Tool, c.Input)
+				ev.Files = Files{Unmasked: true}
 			case "PostToolUse":
 				toolEvent(&ev, c.Tool, c.Input) // which file it read, which command it ran
 				ev.Kind, ev.Output = PostTool, c.Response
@@ -335,6 +358,9 @@ func init() {
 				if !d.Deny {
 					return Answer{}
 				}
+				if ev.Compact {
+					return jsonAnswer(map[string]any{"decision": "block", "reason": d.Reason})
+				}
 				// A prompt cannot be rewritten, only stopped. The original
 				// prompt is kept off the screen.
 				return jsonAnswer(map[string]any{"decision": "block", "reason": d.Reason, "hookSpecificOutput": map[string]any{
@@ -350,9 +376,16 @@ func init() {
 					return Answer{}
 				}
 				// The replacement keeps the structure the tool returned, with
-				// only the text inside it changed.
+				// only the text inside it changed. After a command that failed,
+				// which only the hooks of the managed settings are shown, the
+				// output comes as a plain text, and has to go back in the form
+				// that the tool returns.
+				output := d.Output
+				if text, ok := output.(string); ok && (ev.Tool == "Bash" || ev.Tool == "PowerShell") {
+					output = map[string]any{"stdout": text, "stderr": "", "interrupted": false, "isImage": false}
+				}
 				return jsonAnswer(map[string]any{"hookSpecificOutput": map[string]any{
-					"hookEventName": "PostToolUse", "updatedToolOutput": d.Output, "additionalContext": d.Context}})
+					"hookEventName": "PostToolUse", "updatedToolOutput": output, "additionalContext": d.Context}})
 			}
 			return Answer{}
 		},
@@ -367,7 +400,7 @@ func init() {
 func init() {
 	Adapters["codex"] = Adapter{
 		Name: "codex",
-		Parse: func(raw []byte, _ Hint) (Event, error) {
+		Parse: func(raw []byte, hint Hint) (Event, error) {
 			var c claudeEvent // the same field names
 			if err := json.Unmarshal(raw, &c); err != nil {
 				return Event{}, err
@@ -378,9 +411,15 @@ func init() {
 				ev.Kind = SessionStart
 			case "UserPromptSubmit":
 				ev.Kind, ev.Prompt = Prompt, c.Prompt
+				ev.Files = codexFiles(hint.Home, hint.Getenv)
+				ev.Session = codexSession(c.Transcript)
+			case "PreCompact":
+				ev.Kind, ev.Compact = Prompt, true
+				ev.Files = codexFiles(hint.Home, hint.Getenv)
+				ev.Session = codexSession(c.Transcript)
 			case "PreToolUse":
 				ev.Kind, ev.Tool = PreTool, c.Tool
-				switch c.Tool {
+				switch c.Tool { // instruction files are read at the start alone
 				case "Bash", "PowerShell", "shell":
 					ev.Command = str(c.Input, "command")
 				case "apply_patch":
@@ -409,6 +448,9 @@ func init() {
 			case Prompt:
 				if !d.Deny {
 					return Answer{}
+				}
+				if ev.Compact {
+					return jsonAnswer(map[string]any{"continue": false, "stopReason": d.Reason})
 				}
 				return jsonAnswer(map[string]any{"decision": "block", "reason": d.Reason})
 			case PreTool:

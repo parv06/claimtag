@@ -30,7 +30,7 @@ func ownFile(project, path string, doc any, what string) ([]change, error) {
 // hasClaimtag reports whether a list of hook entries already calls claimtag.
 func hasClaimtag(list []any) bool {
 	raw, _ := json.Marshal(list)
-	return bytes.Contains(raw, []byte("claimtag hook"))
+	return bytes.Contains(raw, []byte("claimtag hook")) || bytes.Contains(raw, []byte("claimtag")) && bytes.Contains(raw, []byte("hook --agent"))
 }
 
 // mergeHooks adds one entry per event to the hooks object of a shared
@@ -138,6 +138,7 @@ func init() {
 				"beforeSubmitPrompt":   cmd(10),
 				"beforeShellExecution": cmd(10),
 				"beforeReadFile":       cmd(10),
+				"beforeTabFileRead":    cmd(10),
 				"beforeMCPExecution":   cmd(10),
 				"preToolUse":           write,
 				"postToolUse":          cmd(20),
@@ -167,6 +168,7 @@ func init() {
 				"BeforeAgent":  group("", 10000),
 				"BeforeTool":   group(".*", 10000),
 				"AfterTool":    group(".*", 20000),
+				"BeforeModel":  group("", 20000),
 			}, nil)
 		},
 	}

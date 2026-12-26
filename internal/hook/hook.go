@@ -31,6 +31,9 @@ const (
 	// Batch is the moment after a group of tool calls and before their
 	// output goes to the model, in tools that have one.
 	Batch
+	// Request is the moment before each request to the model, in tools that
+	// show a hook what they are about to send.
+	Request
 )
 
 // Event is one hook event, in the form every adapter translates into.
@@ -58,14 +61,25 @@ type Event struct {
 	Texts []string
 	// Prompt is what the user typed.
 	Prompt string
+	// Compact is set for a Prompt that asks for a summary of the session, as
+	// /compact does: the whole conversation goes out with it.
+	Compact bool
 	// Output is what a tool returned, as decoded JSON: a string, or a
 	// structure with strings inside it.
 	Output any
 	// Calls are the tool calls of a Batch, with the output of each as the
-	// model will read it.
+	// model will read it. For a Request they are the texts of the
+	// conversation, and Texts those that the model wrote itself.
 	Calls []Event
 	// Cwd is the folder the AI tool works in.
 	Cwd string
+	// Files are the files that this AI tool puts into the conversation by
+	// itself, and Skill the name of a skill that a call loads: see files.go.
+	Files Files
+	Skill string
+	// Session gives what stands in the session as it came, for a tool that
+	// lets some output past its hooks.
+	Session Session
 }
 
 // Found names a secret that was seen in a text. It never holds a value.
@@ -580,35 +594,8 @@ func (p Policy) wordTouches(w, cwd string) string {
 // themselves, with no tool call that a hook could check. Claude Code's hooks
 // page says so in as many words. The prompt is the one place to stop it.
 func (p Policy) mentionTouches(prompt, cwd string) string {
-	for i := 0; i < len(prompt); i++ {
-		if prompt[i] != '@' {
-			continue
-		}
-		// "@" starts a mention at the start of the text or after a space or
-		// an opening mark; "name@host" is not one.
-		if i > 0 && !strings.ContainsRune(" \t\r\n([{<\"'`,;:", rune(prompt[i-1])) {
-			continue
-		}
-		rest := prompt[i+1:]
-		var path string
-		if strings.HasPrefix(rest, "\"") {
-			end := strings.IndexByte(rest[1:], '"')
-			if end < 0 {
-				continue
-			}
-			path = rest[1 : 1+end]
-		} else {
-			end := strings.IndexAny(rest, " \t\r\n")
-			if end < 0 {
-				end = len(rest)
-			}
-			// What follows a path in a sentence is not part of it.
-			path = strings.TrimRight(rest[:end], ".,;:!?)]}>\"'`")
-		}
-		if path == "" {
-			continue
-		}
-		if prot := p.protects(p.expand(path, cwd)); prot != "" {
+	for _, name := range mentions(prompt) {
+		if prot := p.protects(p.expand(name, cwd)); prot != "" {
 			return prot
 		}
 	}
@@ -677,7 +664,10 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 			v.Note("block-prompt", "refused", "the prompt held an original")
 			return Decision{Deny: true, Reason: reason, Found: found}
 		}
-		return promptGuess(ev.Prompt, v, p)
+		if d := promptGuess(ev.Prompt, v, p); d.Deny {
+			return d
+		}
+		return contents(ev, v, p)
 
 	case PreTool:
 		// One count for the whole event of the folders that may be listed
@@ -761,6 +751,9 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 		if d := writesStandIn(ev, v); d.Deny {
 			return d
 		}
+		if d := opened(ev, v, p); d.Deny {
+			return d
+		}
 		if unchecked > 0 {
 			v.Note("check-input", "error", fmt.Sprintf("%s input: %d part(s) of more than %d MiB were not checked for originals", ev.Tool, unchecked, MaxText>>20))
 		}
@@ -804,6 +797,8 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 
 	case Batch:
 		return batch(ev, v, p)
+	case Request:
+		return request(ev, v, p)
 	}
 	return Decision{}
 }
@@ -1001,6 +996,7 @@ func Run(agent string, raw []byte, hint Hint, v Vault, p Policy) (out Answer) {
 	if hint.Getenv == nil {
 		hint.Getenv = func(string) string { return "" }
 	}
+	hint.Home = p.Home
 	ev, err := a.Parse(raw, hint)
 	if err != nil {
 		return Answer{}

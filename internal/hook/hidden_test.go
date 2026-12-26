@@ -219,7 +219,7 @@ func TestFailedCallsAreNotSent(t *testing.T) {
 			continue
 		}
 		reason, _ := m["reason"].(string)
-		if m["decision"] != "block" || !strings.Contains(reason, c.stop) || !strings.Contains(reason, "has not been sent yet") {
+		if m["decision"] != "block" || !strings.Contains(reason, c.stop) || !strings.Contains(reason, "has not been sent") {
 			t.Errorf("%s: %s", c.what, out)
 		}
 		if all := out + strings.Join(v.notes, ""); strings.Contains(all, secret) || strings.Contains(all, unknownKey) || len(v.notes) != 1 {
