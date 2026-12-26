@@ -79,7 +79,13 @@ type Vault interface {
 // Policy is the list of places no AI tool may open.
 type Policy struct {
 	Home      string
-	Protected []string // absolute paths
+	Protected []string // absolute paths, with every link in them followed
+
+	// realHome is Home with every link in it followed, when that is another
+	// path (a home folder on a second disk, /var and /private/var on macOS).
+	// The protected paths are kept in that form, so one that lies in the home
+	// folder has to be recognised under either name of it.
+	realHome string
 
 	// disk counts down the folders one event may still list to follow
 	// wildcards through links; nil means a fresh count for each pattern.
@@ -133,6 +139,11 @@ func isRoot(path string) bool { return filepath.Dir(path) == path }
 // registered paths.
 func NewPolicy(home string, registered []string) Policy {
 	p := Policy{Home: home}
+	if home != "" {
+		if r := real(filepath.Clean(home)); norm(r) != norm(filepath.Clean(home)) {
+			p.realHome = r
+		}
+	}
 	seen := map[string]bool{}
 	add := func(path string) {
 		path = real(filepath.Clean(path))
@@ -228,13 +239,47 @@ func (p Policy) protects(abs string) string {
 	return ""
 }
 
+// Real follows every link in a path as far as the path exists. The protected
+// paths are kept in this form, so a path that is compared with them has to be
+// brought into it first.
+func Real(path string) string { return real(filepath.Clean(path)) }
+
+// homes are the names of the home folder: as the system gives it, and with
+// every link followed when that differs.
+func (p Policy) homes() []string {
+	var out []string
+	for _, h := range []string{p.Home, p.realHome} {
+		if h = strings.TrimRight(h, `/\`); h != "" {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+// HomeIsLink reports whether the home folder is reached through a link.
+func (p Policy) HomeIsLink() bool { return p.realHome != "" }
+
+// HomeRel returns what follows the home folder in a path that lies inside
+// it, with forward slashes: ".ssh" for ~/.ssh, under either name of the home
+// folder. The home folder itself is not inside it.
+func (p Policy) HomeRel(path string) (string, bool) {
+	for _, home := range p.homes() {
+		if norm(path) != norm(home) && under(path, home) {
+			return filepath.ToSlash(strings.TrimLeft(path[len(home):], `/\`)), true
+		}
+	}
+	return "", false
+}
+
 // show writes a protected path the way a person would: ~/.ssh.
 func (p Policy) show(path string) string {
-	if p.Home != "" && norm(path) == norm(p.Home) {
-		return "~"
+	for _, home := range p.homes() {
+		if norm(path) == norm(home) {
+			return "~"
+		}
 	}
-	if p.Home != "" && path != p.Home && under(path, p.Home) {
-		return "~/" + filepath.ToSlash(path[len(p.Home)+1:])
+	if rel, ok := p.HomeRel(path); ok {
+		return "~/" + rel
 	}
 	return path
 }
@@ -317,8 +362,12 @@ func (p Policy) textNames(text, cwd string, r *reader) string {
 	for _, text := range []string{text, strings.Join(r.said, " ")} {
 		for _, prot := range p.Protected {
 			forms := []string{prot}
-			if p.Home != "" && prot != p.Home && under(prot, p.Home) {
-				forms = append(forms, "~/"+filepath.ToSlash(prot[len(p.Home)+1:]))
+			if rel, ok := p.HomeRel(prot); ok {
+				forms = append(forms, "~/"+rel)
+				if p.HomeIsLink() {
+					// The same folder under the home folder's other name.
+					forms = append(forms, filepath.Join(p.Home, filepath.FromSlash(rel)))
+				}
 			}
 			// On macOS and Windows the text is compared without regard to case,
 			// and on Windows without regard to which slash is used. norm keeps
