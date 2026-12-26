@@ -100,3 +100,22 @@ func TestCallSaysWhenNoAnswerCame(t *testing.T) {
 		t.Fatalf("a request over the limit: %v after %v", err, time.Since(began))
 	}
 }
+
+// A caller that has to answer somebody else in time gives up on a service
+// that does not answer.
+func TestCallWithinGivesUpInTime(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the service's socket is not a file on this system")
+	}
+	held := make(chan struct{})
+	sock := listen(t, func(conn net.Conn) { <-held }) // takes the connection and says nothing
+	defer close(held)
+	start := time.Now()
+	_, err := CallWithin(sock, &Request{Op: OpStatus}, 300*time.Millisecond)
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("gave up after %v, with a limit of 300ms", took)
+	}
+	if !errors.Is(err, ErrNoAnswer) {
+		t.Errorf("err = %v, want ErrNoAnswer", err)
+	}
+}

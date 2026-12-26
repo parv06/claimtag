@@ -202,12 +202,18 @@ var ErrNoAnswer = errors.New("no answer from claimtagd")
 
 // Call sends one request to the service at socket and returns its response.
 func Call(socket string, req *Request) (*Response, error) {
-	conn, err := net.DialTimeout("unix", socket, 3*time.Second)
+	return CallWithin(socket, req, 60*time.Second)
+}
+
+// CallWithin is Call with a limit on the whole exchange, for a caller that
+// has to answer somebody else in time.
+func CallWithin(socket string, req *Request, limit time.Duration) (*Response, error) {
+	conn, err := net.DialTimeout("unix", socket, min(limit, 3*time.Second))
 	if err != nil {
 		return nil, fmt.Errorf("%w (socket %s)", ErrNotRunning, socket)
 	}
 	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(60 * time.Second))
+	conn.SetDeadline(time.Now().Add(limit))
 	werr := Write(conn, req)
 	if werr != nil {
 		// The service turns some callers away without reading what they
@@ -217,7 +223,7 @@ func Call(socket string, req *Request) (*Response, error) {
 		if !errors.As(werr, &sent) {
 			return nil, werr // nothing was sent: the request itself is at fault
 		}
-		conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		conn.SetReadDeadline(time.Now().Add(min(limit, 2*time.Second)))
 	}
 	var resp Response
 	if err := Read(conn, &resp); err != nil {
