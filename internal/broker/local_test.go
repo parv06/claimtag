@@ -73,6 +73,43 @@ func TestOriginalIsNotSentToAProgramAnAIToolStarted(t *testing.T) {
 	}
 }
 
+// The same for a key that a gate puts in. A request that brings its own key
+// may go to such a program (a model that runs on this machine, started by an
+// AI tool, is nothing unusual), and the connection it leaves open must not be
+// the one on which the key from the vault goes out.
+func TestGateKeyIsNotSentToAProgramAnAIToolStarted(t *testing.T) {
+	var tool atomic.Value
+	tool.Store("Claude Code")
+	pretendListener(t, func(int) string { return tool.Load().(string) })
+	ai := newAIService(t, "https://elsewhere.test")
+	w := setupWith(t, nil, daemon.Config{AllowAgentCallers: true}, Config{Gates: MergeGates(true, []GateSpec{{Name: "ai", Upstream: ai.URL}})})
+	w.call(&ipc.Request{Op: ipc.OpBind, Name: "OTHER", Binding: &vault.Binding{Alias: "aikey", Scheme: "https",
+		Host: strings.TrimPrefix(ai.URL, "https://"), Methods: []string{"POST"}, PathPrefix: "/v1", Header: "X-Api-Key"}})
+	withMask := func(r *http.Request) { r.Header.Set("X-Api-Key", w.otherMask) }
+
+	if got := w.ask("/v1/messages", `{}`, nil); got.status != 200 {
+		t.Fatalf("a request with the tool's own key: %d %s", got.status, got.body)
+	}
+	before := ai.count()
+	got := w.ask("/v1/messages", `{}`, withMask)
+	if got.status != http.StatusBadGateway || !strings.Contains(got.body, "was started by Claude Code") {
+		t.Errorf("status %d, body %q", got.status, got.body)
+	}
+	if n := ai.count(); n != before {
+		t.Fatalf("%d request(s) reached a program that an AI tool started", n-before)
+	}
+	if l := w.lastLog(); l.Result != "error" || !strings.Contains(l.Reason, "was started by Claude Code") {
+		t.Errorf("the log: %+v", l)
+	}
+	tool.Store("")
+	if got := w.ask("/v1/messages", `{}`, withMask); got.status != 200 {
+		t.Fatalf("status %d, body %q", got.status, got.body)
+	}
+	if req, _ := ai.last(t); req.Header.Get("X-Api-Key") != otherValue {
+		t.Error("the key did not arrive")
+	}
+}
+
 func TestPGOriginalIsNotSentToAProgramAnAIToolStarted(t *testing.T) {
 	var dbPort atomic.Int64
 	pretendListener(t, func(port int) string {

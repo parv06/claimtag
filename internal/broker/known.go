@@ -112,7 +112,12 @@ func (l *knownListener) identify(c *knownConn) {
 		return
 	}
 	c.info = peerInfo{peer: identity.Peer{UID: -1, GID: -1}}
-	if remote, ok := c.RemoteAddr().(*net.TCPAddr); ok {
+	if local, ok := c.Conn.(*net.UnixConn); ok {
+		peer, err := identity.FromConn(local)
+		if err == nil {
+			c.info = peerInfo{peer: peer, found: true, socket: true}
+		}
+	} else if remote, ok := c.RemoteAddr().(*net.TCPAddr); ok {
 		c.info.peer, c.info.found = l.lookup(remote, l.local)
 	}
 	<-l.looks

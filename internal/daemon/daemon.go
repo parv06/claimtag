@@ -65,16 +65,19 @@ type Server struct {
 	log *audit.Logger
 	ln  *net.UnixListener
 
-	mu      sync.Mutex
-	v       *vault.Vault   // nil until a vault file exists
-	m       *match.Matcher // replaces originals with standard masks
-	mShape  *match.Matcher // the same, preferring same-shape masks
-	timer   *time.Timer
-	closed  bool
-	extra   []Extension
-	wg      sync.WaitGroup
-	brokerA string
-	pgA     string
+	mu       sync.Mutex
+	v        *vault.Vault   // nil until a vault file exists
+	m        *match.Matcher // replaces originals with standard masks
+	mShape   *match.Matcher // the same, preferring same-shape masks
+	timer    *time.Timer
+	closed   bool
+	extra    []Extension
+	wg       sync.WaitGroup
+	brokerA  string
+	pgA      string
+	brokerS  string
+	gates    []ipc.Gate
+	gateKeys string
 
 	warnings []string // about this machine's set-up; fixed at start
 
@@ -223,20 +226,38 @@ func (s *Server) OwnerUID() int { return s.uid }
 // be a program that an AI tool started.
 func (s *Server) AgentListenersAllowed() bool { return s.cfg.AllowAgentListeners }
 
-// Listen opens the socket. A socket file left by a service that is gone is replaced.
+// Listen opens the socket.
 func (s *Server) Listen() error {
-	sock := s.cfg.Paths.Socket
-	if _, err := os.Lstat(sock); err == nil {
+	ln, err := s.OpenSocket(s.cfg.Paths.Socket)
+	if err != nil {
+		return err
+	}
+	s.ln = ln
+	if s.accept == nil {
+		s.accept = ln.AcceptUnix
+	}
+	return nil
+}
+
+// OpenSocket opens a socket that the owner can reach. A socket file left by a
+// service that is gone is replaced; any other file stays, and is an error.
+func (s *Server) OpenSocket(sock string) (*net.UnixListener, error) {
+	if there, err := os.Lstat(sock); err == nil {
+		if there.Mode().IsRegular() && there.Size() > 0 {
+			return nil, fmt.Errorf("%s is there already and is no socket", sock)
+		}
 		if c, err := net.DialTimeout("unix", sock, time.Second); err == nil {
 			c.Close()
-			return errors.New("claimtagd is already running on " + sock)
+			return nil, errors.New("claimtagd is already running on " + sock)
 		}
+		// A folder goes only when it is empty. Docker makes one when a
+		// container asks for the socket while the service is not running.
 		if err := os.Remove(sock); err != nil {
-			return err
+			return nil, fmt.Errorf("%s is there already and is no socket: %w", sock, err)
 		}
 	}
 	if len(sock) > paths.MaxSocketPath() {
-		return fmt.Errorf("the socket's path is too long for this system (%d characters, at most %d): set CLAIMTAG_HOME to a shorter folder", len(sock), paths.MaxSocketPath())
+		return nil, fmt.Errorf("the socket's path is too long for this system (%d characters, at most %d): set CLAIMTAG_HOME to a shorter folder", len(sock), paths.MaxSocketPath())
 	}
 	// The socket is for the service's own user only. When the service
 	// answers another user, that user must be able to connect, so the
@@ -244,14 +265,27 @@ func (s *Server) Listen() error {
 	// which comes from the operating system.
 	ln, err := listenSocket(sock, s.uid != identity.CurrentUID())
 	if err != nil {
-		return err
+		return nil, err
 	}
 	ln.SetUnlinkOnClose(true)
-	s.ln = ln
-	if s.accept == nil {
-		s.accept = ln.AcceptUnix
+	return ln, nil
+}
+
+// ShareFolder makes the folder for a socket that a container may have. It
+// holds nothing else, so the folder as a whole can be given to a container, and
+// the container finds the new socket there when the service starts again.
+func (s *Server) ShareFolder(dir string) error {
+	mode := os.FileMode(0o700)
+	if s.uid != identity.CurrentUID() {
+		mode = 0o755 // the owner is another user, and has to get in
 	}
-	return nil
+	switch err := os.Mkdir(dir, mode); {
+	case errors.Is(err, os.ErrExist):
+		return nil
+	case err != nil:
+		return err
+	}
+	return os.Chmod(dir, mode) // whatever the service's umask is
 }
 
 // Serve answers requests until Close.
@@ -313,6 +347,24 @@ func (s *Server) SetBrokerAddr(addr string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.brokerA = addr
+}
+
+// SetBrokerSocket records the path of the broker's socket for status.
+func (s *Server) SetBrokerSocket(path string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.brokerS = path
+}
+
+// SetGates records the broker's gates for status, and whether they take a
+// tool's key from the vault only.
+func (s *Server) SetGates(gates []ipc.Gate, vaultKeys bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.gates, s.gateKeys = gates, ""
+	if vaultKeys {
+		s.gateKeys = "vault"
+	}
 }
 
 // SetPGBrokerAddr records the PostgreSQL broker's address for status.
@@ -567,7 +619,7 @@ func (s *Server) dispatch(req *ipc.Request) (*ipc.Response, audit.Entry) {
 
 	switch req.Op {
 	case ipc.OpStatus:
-		st := &ipc.Status{Version: Version, Initialized: s.v != nil, Locked: true, Broker: s.brokerA, PGBroker: s.pgA,
+		st := &ipc.Status{Version: Version, Initialized: s.v != nil, Locked: true, Broker: s.brokerA, BrokerSocket: s.brokerS, PGBroker: s.pgA, Gates: s.gates, GateKeys: s.gateKeys,
 			LockFailures: secmem.LockFailures(), Dumpable: dumpable(), Warnings: s.warnings}
 		if s.v != nil {
 			st.Locked, st.Secrets, st.Seal = s.v.Locked(), s.v.Count(), sealName(s.v.SealKind())

@@ -218,7 +218,10 @@ type logLine struct {
 	}
 }
 
-func (w *world) brokerLog() []logLine {
+func (w *world) brokerLog() []logLine { return w.logOf("broker") }
+
+// logOf returns the lines of the audit log for one kind of work.
+func (w *world) logOf(op string) []logLine {
 	w.t.Helper()
 	raw, err := os.ReadFile(w.auditPath)
 	if err != nil {
@@ -235,7 +238,7 @@ func (w *world) brokerLog() []logLine {
 		if err := json.Unmarshal(line, &l); err != nil {
 			w.t.Fatalf("audit line is not JSON: %v", err)
 		}
-		if l.Op == "broker" {
+		if l.Op == op {
 			out = append(out, l)
 		}
 	}

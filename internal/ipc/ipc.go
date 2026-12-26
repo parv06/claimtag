@@ -111,12 +111,21 @@ type Note struct {
 
 // Status describes the service.
 type Status struct {
-	Version      string `json:"version"`
-	Initialized  bool   `json:"initialized"`
-	Locked       bool   `json:"locked"`
-	Secrets      int    `json:"secrets"`
-	Broker       string `json:"broker,omitempty"`
+	Version     string `json:"version"`
+	Initialized bool   `json:"initialized"`
+	Locked      bool   `json:"locked"`
+	Secrets     int    `json:"secrets"`
+	Broker      string `json:"broker,omitempty"`
+	// BrokerSocket is a socket on which the same broker answers, for a
+	// program in a container that has no network.
+	BrokerSocket string `json:"broker_socket,omitempty"`
 	PGBroker     string `json:"pg_broker,omitempty"`
+	// Gates are the ways to AI services on which originals are taken out
+	// of what is sent. They hold addresses and never a secret.
+	Gates []Gate `json:"gates,omitempty"`
+	// GateKeys is "vault" when the gates pass on no other key than one that
+	// they put in themselves.
+	GateKeys     string `json:"gate_keys,omitempty"`
 	LockFailures int64  `json:"memory_lock_failures"`
 	Dumpable     bool   `json:"dumpable"`
 	// Seal says what opens the vault: "passphrase", or "chip" for the
@@ -125,6 +134,18 @@ type Status struct {
 	// Warnings are things about this machine's set-up that weaken the vault,
 	// each as one sentence.
 	Warnings []string `json:"warnings,omitempty"`
+}
+
+// Gate is one way to an AI service through the broker's address.
+type Gate struct {
+	Name string `json:"name"`
+	// URL is the address a tool is given in place of the service's own.
+	URL string `json:"url"`
+	// Upstream is where the gate sends what it was given.
+	Upstream string `json:"upstream"`
+	// Given says that an option of the service named this gate; the others
+	// are the well-known services the program knows by itself.
+	Given bool `json:"given,omitempty"`
 }
 
 // Chip describes the machine's security chip and the vault's tie to it.

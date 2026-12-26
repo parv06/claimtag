@@ -18,6 +18,10 @@ var (
 	schemeRE = regexp.MustCompile(`^[A-Za-z0-9-]{0,32}$`)
 )
 
+// GateAlias is the first part of a path on the broker's address that no
+// binding may have: what follows it names a gate to an AI service.
+const GateAlias = "gate"
+
 // SchemePostgres marks a binding to a PostgreSQL server instead of an HTTP API.
 const SchemePostgres = "postgres"
 
@@ -72,6 +76,9 @@ func (b *Binding) AllowsMethod(m string) bool {
 func (b *Binding) Validate() error {
 	if !aliasRE.MatchString(b.Alias) {
 		return errors.New("an alias is 1 to 32 lower-case letters, digits or '-'")
+	}
+	if b.Alias == GateAlias {
+		return errors.New("the alias 'gate' is taken: the broker's addresses under /gate/ lead to AI services. Choose another alias")
 	}
 	b.Scheme = strings.ToLower(b.Scheme)
 	b.Host = strings.ToLower(b.Host)

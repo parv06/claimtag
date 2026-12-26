@@ -27,6 +27,7 @@ import (
 	"claimtag/internal/audit"
 	"claimtag/internal/daemon"
 	"claimtag/internal/identity"
+	"claimtag/internal/scrub"
 	"claimtag/internal/vault"
 )
 
@@ -40,6 +41,21 @@ type Config struct {
 	// MaxConns is how many connections are held open at one time. Zero
 	// means the usual number.
 	MaxConns int
+	// Gates are the ways to AI services, see gate.go. None means that the
+	// broker has no gate.
+	Gates []GateSpec
+	// Socket is the path of a socket on which the broker answers as well. A
+	// container without a network can have it, and nothing else, as its way
+	// out. Empty: there is none.
+	Socket string
+	// GateKnownOnly makes the gates take out the originals of the vault and
+	// nothing else; GatePersonal, also the numbers of people.
+	GateKnownOnly, GatePersonal bool
+	// GateVaultKeys makes the gates refuse a request that shows a key which
+	// is not the mask of one in the vault. What goes out then goes to the
+	// owner's account at the service and to no other: a tool that was talked
+	// into it could otherwise send texts to somebody else's account.
+	GateVaultKeys bool
 }
 
 // Broker is the running broker.
@@ -53,6 +69,27 @@ type Broker struct {
 	// Two clients, so that a pooled connection to a private address is never
 	// reused for a binding that does not allow one.
 	public, private *http.Client
+	// The gates by name, fixed at the start, and the places for bodies that
+	// are being searched.
+	gates     map[string]*gate
+	gateSlots chan struct{}
+	scrubber  *scrub.Scrubber
+	vaultKeys bool // Config.GateVaultKeys
+	// The gates have clients of their own: a model may take long to answer.
+	// A request with a key from the vault has a pair for itself, which looks
+	// at who listens on this machine before it connects. The other pair does
+	// not look, so a connection that it has open is never used for a key.
+	gatePlain, gateKeyed clientPair
+}
+
+// A clientPair is one client for public addresses and one for private ones.
+type clientPair struct{ public, private *http.Client }
+
+func (p clientPair) to(local bool) *http.Client {
+	if local {
+		return p.private
+	}
+	return p.public
 }
 
 type peerKey struct{}
@@ -60,6 +97,8 @@ type peerKey struct{}
 type peerInfo struct {
 	peer  identity.Peer
 	found bool
+	// socket: the connection came over the broker's socket.
+	socket bool
 }
 
 // Start opens the listener and serves in the background.
@@ -76,8 +115,12 @@ func Start(srv *daemon.Server, cfg Config) (*Broker, error) {
 		return nil, err
 	}
 	b := &Broker{srv: srv, ln: ln, addr: ln.Addr().String(), tcp: ln.Addr().(*net.TCPAddr), uid: srv.OwnerUID()}
-	b.public = b.client(cfg.RootCAs, false)
-	b.private = b.client(cfg.RootCAs, true)
+	b.public = b.client(cfg.RootCAs, false, srv.AgentListenersAllowed(), 5*time.Minute)
+	b.private = b.client(cfg.RootCAs, true, srv.AgentListenersAllowed(), 5*time.Minute)
+	if err := b.setGates(cfg); err != nil {
+		ln.Close()
+		return nil, err
+	}
 	b.hs = &http.Server{
 		Handler:           b,
 		ReadHeaderTimeout: 10 * time.Second,
@@ -92,14 +135,36 @@ func Start(srv *daemon.Server, cfg Config) (*Broker, error) {
 			return context.WithValue(ctx, peerKey{}, info)
 		},
 	}
+	listeners := []net.Listener{ln}
+	if cfg.Socket != "" {
+		sock, err := srv.OpenSocket(cfg.Socket)
+		if err != nil {
+			ln.Close()
+			return nil, err
+		}
+		listeners = append(listeners, sock)
+		srv.SetBrokerSocket(cfg.Socket)
+	}
 	srv.SetBrokerAddr(b.addr)
 	srv.AddExtension(b)
-	kl := newKnownListener(ln, b.tcp, b.uid, cfg.MaxConns, func(peer identity.Peer, found bool) string {
-		return srv.TurnedAway("broker", &peer, found)
-	})
-	go kl.run()
-	go b.hs.Serve(kl)
+	for _, ln := range listeners {
+		kl := newKnownListener(ln, b.tcp, b.uid, cfg.MaxConns, func(peer identity.Peer, found bool) string {
+			return srv.TurnedAway("broker", &peer, found)
+		})
+		go kl.run()
+		go b.hs.Serve(kl)
+	}
 	return b, nil
+}
+
+// self is the address at which a caller reached the broker. Over the socket
+// that is the address of what stands in front of it: 'claimtag run' in a
+// container.
+func (b *Broker) self(r *http.Request) string {
+	if info, _ := r.Context().Value(peerKey{}).(peerInfo); info.socket && literalLoopback(r.Host) {
+		return r.Host
+	}
+	return b.addr
 }
 
 // Addr returns the address the broker listens on, as host:port.
@@ -113,8 +178,9 @@ func (b *Broker) Close() {
 
 // VaultChanged drops idle upstream connections when the vault locks or changes.
 func (b *Broker) VaultChanged() {
-	b.public.CloseIdleConnections()
-	b.private.CloseIdleConnections()
+	for _, c := range []*http.Client{b.public, b.private, b.gatePlain.public, b.gatePlain.private, b.gateKeyed.public, b.gateKeyed.private} {
+		c.CloseIdleConnections()
+	}
 }
 
 // privateAddr reports whether ip is an address a public host name should
@@ -226,16 +292,16 @@ func upstreamDialer(allowPrivate, agentListeners bool) func(ctx context.Context,
 	}
 }
 
-func (b *Broker) client(roots *x509.CertPool, allowPrivate bool) *http.Client {
+func (b *Broker) client(roots *x509.CertPool, allowPrivate, agentListeners bool, wait time.Duration) *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{
 			Proxy:                 nil, // never through a proxy, whatever the environment says
-			DialContext:           upstreamDialer(allowPrivate, b.srv.AgentListenersAllowed()),
+			DialContext:           upstreamDialer(allowPrivate, agentListeners),
 			TLSClientConfig:       &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
 			ForceAttemptHTTP2:     true,
 			DisableCompression:    true,
 			TLSHandshakeTimeout:   15 * time.Second,
-			ResponseHeaderTimeout: 5 * time.Minute,
+			ResponseHeaderTimeout: wait,
 			IdleConnTimeout:       90 * time.Second,
 			MaxIdleConnsPerHost:   4,
 		},
@@ -279,8 +345,12 @@ var methodOverrides = []string{"X-Http-Method-Override", "X-Http-Method", "X-Met
 // ServeHTTP handles one request and writes one audit entry for it when it is
 // done; an answer that takes long gets a first entry before that.
 func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	entry := audit.Entry{Op: "broker", Received: audit.GotNothing}
 	info, _ := r.Context().Value(peerKey{}).(peerInfo)
+	if isGatePath(r.URL.Path) {
+		b.serveGate(w, r, info)
+		return
+	}
+	entry := audit.Entry{Op: "broker", Received: audit.GotNothing}
 	peer := info.peer
 	entry.Caller = &peer
 
@@ -305,8 +375,10 @@ func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]string{"error": "claimtag broker: " + ref.reason})
 }
 
-func (b *Broker) serve(w http.ResponseWriter, r *http.Request, entry *audit.Entry, info peerInfo) *refusal {
-	// 1. Who is asking, and is this a request made for the broker.
+// admit says whether a request is one that the broker answers at all: from
+// the owner, made for the broker's own address, and not by a web page. It
+// is the same for a binding and for a gate.
+func (b *Broker) admit(r *http.Request, info peerInfo) *refusal {
 	if !info.found {
 		return refused(http.StatusForbidden, "the caller could not be identified")
 	}
@@ -314,9 +386,9 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request, entry *audit.Entr
 		return refused(http.StatusForbidden, "this vault belongs to another user")
 	}
 	if r.Method == http.MethodConnect || r.URL.Host != "" || r.URL.Scheme != "" {
-		return refused(http.StatusBadRequest, "the broker is not a proxy; call http://"+b.addr+"/<alias>/...")
+		return refused(http.StatusBadRequest, "the broker is not a proxy; call http://"+b.self(r)+"/<alias>/...")
 	}
-	if r.Host != b.addr {
+	if r.Host != b.self(r) {
 		return refused(http.StatusMisdirectedRequest, "the Host header is not the broker's own address")
 	}
 	if _, has := r.Header["Origin"]; has {
@@ -325,22 +397,20 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request, entry *audit.Entr
 	if _, has := r.Header["Sec-Fetch-Site"]; has {
 		return refused(http.StatusForbidden, "requests from a web page are refused (Sec-Fetch-Site header)")
 	}
+	return nil
+}
+
+func (b *Broker) serve(w http.ResponseWriter, r *http.Request, entry *audit.Entry, info peerInfo) *refusal {
+	// 1. Who is asking, and is this a request made for the broker.
+	if ref := b.admit(r, info); ref != nil {
+		return ref
+	}
 
 	// 2. The path: /<alias>/<rest>, with nothing that could be read two ways.
+	if ref := twoWays(r.URL); ref != nil {
+		return ref
+	}
 	escaped := r.URL.EscapedPath()
-	lower := strings.ToLower(escaped)
-	for _, bad := range []string{"%2e", "%2f", "%5c", "%00", "\\"} {
-		if strings.Contains(lower, bad) {
-			return refused(http.StatusBadRequest, "the path holds an encoded dot, slash or backslash")
-		}
-	}
-	for _, seg := range strings.Split(r.URL.Path, "/") {
-		// Some servers drop what follows a ';' in a segment before they
-		// resolve '..': to them "/v1/..;/admin" is "/admin".
-		if name, _, _ := strings.Cut(seg, ";"); name == "." || name == ".." {
-			return refused(http.StatusBadRequest, "the path holds a '.' or '..' segment")
-		}
-	}
 	alias, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
 	rest = "/" + rest
 	escapedRest := "/"
@@ -368,47 +438,13 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request, entry *audit.Entr
 	entry.SecretIDs = []string{meta.ID}
 	entry.Dest = &audit.Dest{Alias: bd.Alias, Host: bd.Host, Method: r.Method, PathPrefix: bd.PathPrefix}
 
-	if !bd.AllowsMethod(r.Method) {
-		return refused(http.StatusMethodNotAllowed, "the binding does not allow the method "+r.Method)
-	}
-	// Some servers take the method from a header or from the query in place
-	// of the one the request was made with. Such a wish has to be for a
-	// method the binding allows as well. What it asked for is not repeated:
-	// the text is the caller's.
-	for _, name := range methodOverrides {
-		for _, wish := range r.Header.Values(name) {
-			if !bd.AllowsMethod(strings.ToUpper(strings.TrimSpace(wish))) {
-				return refused(http.StatusMethodNotAllowed, "the header "+name+" asks for a method the binding does not allow")
-			}
-		}
-	}
-	for _, wish := range r.URL.Query()["_method"] {
-		if !bd.AllowsMethod(strings.ToUpper(strings.TrimSpace(wish))) {
-			return refused(http.StatusMethodNotAllowed, "the query asks for a method (_method) the binding does not allow")
-		}
-	}
-	if !underPrefix(rest, bd.PathPrefix) {
-		return refused(http.StatusForbidden, "the path is outside the binding's prefix "+bd.PathPrefix)
+	if ref := bindingAllows(bd, r, rest); ref != nil {
+		return ref
 	}
 
 	// 4. The mask, in the bound header and nowhere else.
-	values := r.Header.Values(bd.Header)
-	if len(values) != 1 {
-		return refused(http.StatusForbidden, "the header "+bd.Header+" must be present once, holding the mask")
-	}
-	token := strings.TrimSpace(values[0])
-	if bd.HeaderScheme != "" {
-		scheme, after, found := strings.Cut(token, " ")
-		if !found || !strings.EqualFold(scheme, bd.HeaderScheme) {
-			return refused(http.StatusForbidden, "the header "+bd.Header+" must read '"+bd.HeaderScheme+" <mask>'")
-		}
-		token = strings.TrimSpace(after)
-	}
-	if !sameString(token, meta.Mask) && !(meta.ShapeMask != "" && sameString(token, meta.ShapeMask)) {
-		if _, known := v.ByMask(token); known {
-			return refused(http.StatusForbidden, "the mask belongs to another secret")
-		}
-		return refused(http.StatusForbidden, "the header does not hold a mask of this vault")
+	if ref := holdsMask(v, meta, r.Header); ref != nil {
+		return ref
 	}
 
 	// 5. The outgoing request, to the bound host only.
@@ -420,31 +456,8 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request, entry *audit.Entr
 	out.ContentLength = r.ContentLength
 	out.Header = r.Header.Clone()
 	stripHop(out.Header)
-	out.Header.Del(bd.Header)
-	// The answer must be readable, so that an echoed original can be replaced.
-	out.Header.Set("Accept-Encoding", "identity")
-	// And whole: a host that repeats the original could otherwise be asked
-	// for it in two halves, and half an original is not recognised.
-	out.Header.Del("Range")
-	out.Header.Del("If-Range")
-	err = v.WithValue(meta.Name, func(now vault.Meta, value []byte) error {
-		if now.ID != meta.ID {
-			return errSecretChanged // the name was given to another secret meanwhile
-		}
-		// net/http needs the header as a string, so the original is copied
-		// to the ordinary heap here. See docs/CRYPTO.md, "In memory".
-		if bd.HeaderScheme != "" {
-			out.Header.Set(bd.Header, bd.HeaderScheme+" "+string(value))
-		} else {
-			out.Header.Set(bd.Header, string(value))
-		}
-		return nil
-	})
-	if errors.Is(err, errSecretChanged) || errors.Is(err, vault.ErrNotFound) {
-		return refused(http.StatusConflict, "the secret changed while the request was under way")
-	}
-	if err != nil {
-		return refused(http.StatusServiceUnavailable, "the vault is locked")
+	if ref := putIn(v, meta, out.Header); ref != nil {
+		return ref
 	}
 
 	client := b.public
@@ -474,6 +487,117 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request, entry *audit.Entr
 	defer still.Stop()
 
 	// 6. The answer, with the original replaced wherever the host echoed it.
+	return b.maskedAnswer(w, resp, entry)
+}
+
+// twoWays refuses a path that the host could read in another way than the
+// broker does.
+func twoWays(u *url.URL) *refusal {
+	lower := strings.ToLower(u.EscapedPath())
+	for _, bad := range []string{"%2e", "%2f", "%5c", "%00", "\\"} {
+		if strings.Contains(lower, bad) {
+			return refused(http.StatusBadRequest, "the path holds an encoded dot, slash or backslash")
+		}
+	}
+	for _, seg := range strings.Split(u.Path, "/") {
+		// Some servers drop what follows a ';' in a segment before they
+		// resolve '..': to them "/v1/..;/admin" is "/admin".
+		if name, _, _ := strings.Cut(seg, ";"); name == "." || name == ".." {
+			return refused(http.StatusBadRequest, "the path holds a '.' or '..' segment")
+		}
+	}
+	return nil
+}
+
+// bindingAllows says whether a binding allows the method and the path of a
+// request.
+func bindingAllows(bd *vault.Binding, r *http.Request, path string) *refusal {
+	if !bd.AllowsMethod(r.Method) {
+		return refused(http.StatusMethodNotAllowed, "the binding does not allow the method "+r.Method)
+	}
+	// Some servers take the method from a header or from the query in place
+	// of the one the request was made with. Such a wish has to be for a
+	// method the binding allows as well. What it asked for is not repeated:
+	// the text is the caller's.
+	for _, name := range methodOverrides {
+		for _, wish := range r.Header.Values(name) {
+			if !bd.AllowsMethod(strings.ToUpper(strings.TrimSpace(wish))) {
+				return refused(http.StatusMethodNotAllowed, "the header "+name+" asks for a method the binding does not allow")
+			}
+		}
+	}
+	for _, wish := range r.URL.Query()["_method"] {
+		if !bd.AllowsMethod(strings.ToUpper(strings.TrimSpace(wish))) {
+			return refused(http.StatusMethodNotAllowed, "the query asks for a method (_method) the binding does not allow")
+		}
+	}
+	if !underPrefix(path, bd.PathPrefix) {
+		return refused(http.StatusForbidden, "the path is outside the binding's prefix "+bd.PathPrefix)
+	}
+	return nil
+}
+
+// holdsMask says whether the header that a secret is bound to holds the mask of
+// that secret, after the binding's scheme when it has one.
+func holdsMask(v *vault.Vault, meta *vault.Meta, h http.Header) *refusal {
+	bd := meta.Binding
+	values := h.Values(bd.Header)
+	if len(values) != 1 {
+		return refused(http.StatusForbidden, "the header "+bd.Header+" must be present once, holding the mask")
+	}
+	token := strings.TrimSpace(values[0])
+	if bd.HeaderScheme != "" {
+		scheme, after, found := strings.Cut(token, " ")
+		if !found || !strings.EqualFold(scheme, bd.HeaderScheme) {
+			return refused(http.StatusForbidden, "the header "+bd.Header+" must read '"+bd.HeaderScheme+" <mask>'")
+		}
+		token = strings.TrimSpace(after)
+	}
+	if !sameString(token, meta.Mask) && !(meta.ShapeMask != "" && sameString(token, meta.ShapeMask)) {
+		if _, known := v.ByMask(token); known {
+			return refused(http.StatusForbidden, "the mask belongs to another secret")
+		}
+		return refused(http.StatusForbidden, "the header does not hold a mask of this vault")
+	}
+	return nil
+}
+
+// putIn writes the original of a secret into the header it is bound to, and
+// asks for an answer that can be read.
+func putIn(v *vault.Vault, meta *vault.Meta, h http.Header) *refusal {
+	bd := meta.Binding
+	h.Del(bd.Header)
+	// The answer must be readable, so that an echoed original can be replaced.
+	h.Set("Accept-Encoding", "identity")
+	// And whole: a host that repeats the original could otherwise be asked
+	// for it in two halves, and half an original is not recognised.
+	h.Del("Range")
+	h.Del("If-Range")
+	err := v.WithValue(meta.Name, func(now vault.Meta, value []byte) error {
+		if now.ID != meta.ID {
+			return errSecretChanged // the name was given to another secret meanwhile
+		}
+		// net/http needs the header as a string, so the original is copied
+		// to the ordinary heap here. See docs/CRYPTO.md, "In memory".
+		if bd.HeaderScheme != "" {
+			h.Set(bd.Header, bd.HeaderScheme+" "+string(value))
+		} else {
+			h.Set(bd.Header, string(value))
+		}
+		return nil
+	})
+	if errors.Is(err, errSecretChanged) || errors.Is(err, vault.ErrNotFound) {
+		return refused(http.StatusConflict, "the secret changed while the request was under way")
+	}
+	if err != nil {
+		return refused(http.StatusServiceUnavailable, "the vault is locked")
+	}
+	return nil
+}
+
+// maskedAnswer passes an answer on, with every original in it replaced by its
+// mask.
+func (b *Broker) maskedAnswer(w http.ResponseWriter, resp *http.Response, entry *audit.Entry) *refusal {
 	stripHop(resp.Header)
 	resp.Header.Del("Content-Length")
 	echoed := 0
@@ -497,7 +621,7 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request, entry *audit.Entr
 		w.Header().Set("X-Claimtag-Unscanned", "1")
 		w.WriteHeader(resp.StatusCode)
 		io.Copy(flusher{w}, resp.Body)
-		entry.Reason = "the answer was compressed and could not be examined"
+		entry.Reason = addReason(entry.Reason, "the answer was compressed and could not be examined")
 		return nil
 	}
 	mw, ok := b.srv.MaskWriter(flusher{w})
@@ -509,12 +633,19 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request, entry *audit.Entr
 	closeErr := mw.Close()
 	echoed += len(mw.Hits())
 	if echoed > 0 {
-		entry.Reason = fmt.Sprintf("the answer held an original %d time(s); replaced by the mask", echoed)
+		entry.Reason = addReason(entry.Reason, fmt.Sprintf("the answer held an original %d time(s); replaced by the mask", echoed))
 	}
 	if copyErr != nil || closeErr != nil {
 		return &refusal{reason: "the answer was cut short", failed: true}
 	}
 	return nil
+}
+
+func addReason(was, more string) string {
+	if was == "" {
+		return more
+	}
+	return was + "; " + more
 }
 
 // underPrefix reports whether path lies under prefix, counted in whole
