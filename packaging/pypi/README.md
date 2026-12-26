@@ -14,6 +14,6 @@ This gives you the development setup: the vault runs as you. The Debian package 
 
 Read "What this does not stop" in the project's README before you rely on it.
 
-Licence: Apache-2.0.
+Licence: MIT.
 
 Linux is the tested system. macOS and Windows support is experimental; see `docs/PLATFORMS.md` in the source repository.

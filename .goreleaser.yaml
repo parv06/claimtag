@@ -99,7 +99,7 @@ nfpms:
       Keeps real secrets away from AI tools.
       Project files hold random masks. The originals live in a local vault
       and leave it only for a destination the owner approved.
-    license: Apache-2.0
+    license: MIT
     section: utils
     priority: optional
     # The commit's date on the package and on every file in it.

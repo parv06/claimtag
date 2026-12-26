@@ -2,7 +2,7 @@
   "name": "claimtag",
   "version": "0.0.0",
   "description": "Keeps real secrets away from AI tools: project files hold masks, a local vault holds the originals.",
-  "license": "Apache-2.0",
+  "license": "MIT",
   "keywords": ["secrets", "security", "ai", "env", "vault", "mask"],
   "os": ["linux", "darwin", "win32"],
   "cpu": ["x64", "arm64"],

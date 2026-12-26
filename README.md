@@ -1,7 +1,7 @@
 # claimtag
 
 [![ci](https://github.com/parv06/claimtag/actions/workflows/ci.yml/badge.svg)](https://github.com/parv06/claimtag/actions/workflows/ci.yml)
-[![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Platforms: Linux, macOS, Windows](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey.svg)
 ![Status: early](https://img.shields.io/badge/status-early-orange.svg)
 
@@ -335,4 +335,4 @@ Please report a weakness privately. See [SECURITY.md](SECURITY.md).
 
 ## Licence
 
-Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+MIT. See [LICENSE](LICENSE). [NOTICE](NOTICE) holds the licence of the Go modules that the programs are built with.

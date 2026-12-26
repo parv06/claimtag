@@ -4,7 +4,7 @@
   "description": "Shows which secret a claimtag mask stands for, and warns when a secret the vault knows is written in clear.",
   "version": "0.1.0",
   "publisher": "claimtag",
-  "license": "Apache-2.0",
+  "license": "MIT",
   "private": true,
   "engines": { "vscode": "^1.96.0" },
   "categories": ["Other"],
