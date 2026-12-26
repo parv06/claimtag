@@ -13,26 +13,84 @@ import (
 // the place a link leads to, not the folder above the link. Taking ".."
 // out of the text first, as filepath.Clean does, gets that wrong:
 // /proc/self/cwd/../x is not /proc/self/x.
+//
+// On Windows a path has more spellings than links account for: see whole
+// and plainWindows. There every part that exists is replaced by the name
+// the system has for it.
 func physical(abs string) string {
+	if backslashes {
+		abs = plainWindows(abs)
+	}
 	vol := filepath.VolumeName(abs)
 	cur := vol + string(filepath.Separator)
 	for _, part := range splitPath(abs[len(vol):]) {
+		if backslashes {
+			part = plainPart(part)
+		}
 		switch part {
-		case ".":
+		case ".", "":
 			continue
 		case "..":
 			cur = filepath.Dir(cur) // cur holds no link any more: this is the real parent
 			continue
 		}
 		next := filepath.Join(cur, part)
-		if info, err := os.Lstat(next); err == nil && info.Mode()&os.ModeSymlink != 0 {
-			if r, err := filepath.EvalSymlinks(next); err == nil {
-				next = r
-			}
+		if r, ok := resolvePart(next); ok {
+			next = r
 		}
 		cur = next
 	}
 	return cur
+}
+
+// plainWindows rewrites the other ways Windows has of writing a path on a
+// drive into the plain one. \\?\C:\x and \\.\C:\x are C:\x, and
+// \\?\UNC\server\share is \\server\share. The share C$ of this very
+// machine, reached as \\localhost\C$ or \\127.0.0.1\C$, is drive C; the
+// machine's other names and addresses are not known here.
+func plainWindows(path string) string {
+	s := strings.ReplaceAll(path, "/", `\`)
+	cut := func(prefix string) (rest string, ok bool) {
+		if len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix) {
+			return s[len(prefix):], true
+		}
+		return "", false
+	}
+	for _, prefix := range []string{`\\?\UNC\`, `\\.\UNC\`} {
+		if rest, ok := cut(prefix); ok {
+			s = `\\` + rest
+			break
+		}
+	}
+	for _, prefix := range []string{`\\?\`, `\\.\`, `\??\`} {
+		if rest, ok := cut(prefix); ok && len(rest) >= 2 && isDriveLetter(rest[0]) && rest[1] == ':' {
+			s = rest
+			break
+		}
+	}
+	for _, host := range []string{`\\localhost\`, `\\127.0.0.1\`} {
+		if rest, ok := cut(host); ok && len(rest) >= 2 && isDriveLetter(rest[0]) && rest[1] == '$' && (len(rest) == 2 || rest[2] == '\\') {
+			s = rest[:1] + `:\` + strings.TrimPrefix(rest[2:], `\`)
+			break
+		}
+	}
+	return s
+}
+
+func isDriveLetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+
+// plainPart is a part of a Windows path without what does not belong to the
+// file's name: after a colon comes the name of a stream inside the file
+// (secret.txt::$DATA is the content of secret.txt, and .ssh:$I30 the folder
+// .ssh), and dots and spaces at the end are dropped by Windows itself.
+func plainPart(part string) string {
+	if part == "." || part == ".." {
+		return part
+	}
+	if i := strings.IndexByte(part, ':'); i >= 0 {
+		part = part[:i]
+	}
+	return strings.TrimRight(part, ". ")
 }
 
 // splitPath cuts a path into its parts. On Windows either slash separates.

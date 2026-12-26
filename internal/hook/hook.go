@@ -178,7 +178,7 @@ type Decision struct {
 func real(path string) string {
 	rest := ""
 	for p := path; ; {
-		if r, err := filepath.EvalSymlinks(p); err == nil {
+		if r, ok := whole(p); ok {
 			return filepath.Join(r, rest)
 		}
 		parent := filepath.Dir(p)
