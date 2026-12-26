@@ -1,0 +1,57 @@
+name: platforms-retry
+# When GitHub has no macOS or Windows machine free, it ends the job after
+# fifteen minutes with "The job was not acquired by Runner": the job never
+# ran, and the run counts as failed. This workflow sees that and starts the
+# run's unfinished jobs again, up to three times.
+#
+# It acts only when a job got no machine at all. A run in which every job ran
+# is left alone, whatever the tests said. It reads the run's number and
+# nothing else from it: no code of the run is fetched or executed here.
+on:
+  workflow_run:
+    workflows: [platforms]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  retry:
+    name: start jobs again that no machine took
+    # Only this repository's own branch, never a pull request, and not a run
+    # that a newer commit ended (that one counts as cancelled, not failed).
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 4 &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.event != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Look for jobs that never ran, and start them again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          COMMIT: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -eu
+          # A job that no machine took: ended, no runner, not one step.
+          never='[.jobs[] | select(.conclusion == "cancelled" and (.runner_id // 0) == 0 and ((.steps // []) | length) == 0) | .name] | join(", ")'
+          names=$(gh api "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" --jq "$never")
+          if [ -z "$names" ]; then
+            echo "Every job of run $RUN got a machine. Nothing to start again."
+            exit 0
+          fi
+          # A newer commit has a run of its own, and starting this one again
+          # would end that one.
+          head=$(gh api "repos/$REPO/commits/main" --jq .sha)
+          if [ "$head" != "$COMMIT" ]; then
+            echo "Run $RUN is for $COMMIT, and main is at $head now. Left alone."
+            exit 0
+          fi
+          echo "No machine took: $names (run $RUN, try $ATTEMPT of 4). Starting the unfinished jobs again."
+          gh api -X POST "repos/$REPO/actions/runs/$RUN/rerun-failed-jobs"

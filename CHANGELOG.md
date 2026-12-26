@@ -74,6 +74,11 @@ First public version of the source. No release has been tagged and no package ha
 - `claimtag import` leaves stand-ins and words that every example uses (`changeme`, `postgres`) alone, as `claimtag scan` does, and says which. Stored as secrets they would be replaced by masks in every text.
 - `claimtag import` ends with exit status 1 when a value was not imported, and can be run again after it was stopped half way.
 - The matcher is faster and allocates far less: 81 MB/s for source code with ten secrets (it was 47), 145 MB/s for log text (84), 7 MB/s for text that is nearly all base64 (3, with a tenth of the memory). A decoder now first asks whether it would change the text at all and builds its copy only then. What is found did not change: old and new decoders gave the same result on 400,000 inputs put together at random and on 1.5 million fuzzed ones.
+- The audit log no longer grows without end: at 16 MiB the file is put aside as `audit.log.1` and a new one is begun.
+- The fixed socket of the packaged service (`/run/claimtag/claimtagd.sock`) is tried on Linux only.
+- Fake key-shaped values in tests are written so that secret scanners do not take them for keys.
+- The release archives no longer record the login name of whoever built them, nor the dates of the files on that machine: every file carries the commit's date and `root`.
+- The macOS and Windows tests on GitHub are a workflow of their own, `platforms`, so that the `ci` result speaks for Linux alone. macOS is asked for on both processors, a second workflow starts a job again when GitHub had no machine for it (that happened twice on 25 December 2026), and the jobs also run once a week.
 
 ### Added
 
@@ -107,13 +112,6 @@ First public version of the source. No release has been tagged and no package ha
 - `claimtag passphrase`: changes the passphrase. The vault gets a new data key and every secret is encrypted again.
 - **Releases that can be checked.** Pushing a version tag builds every file twice on two machines, compares them, has GitHub sign where they came from, and leaves a draft release for a person to publish (`.github/workflows/release.yml`). The same commit gives the same archives, `.deb`, npm package and wheels byte for byte: `scripts/repro-check.sh` checks that on every push, and `scripts/verify-release.sh` lets anyone rebuild a release and compare. See `docs/RELEASE.md`.
 - 51 more key formats (66 in all), among them xAI, Groq, Google OAuth, PyPI, Docker Hub, Shopify, DigitalOcean, Supabase, Doppler, HashiCorp Vault, Terraform Cloud, Tailscale, 1Password, age, Slack and Discord webhooks.
-
-### Changed
-
-- The audit log no longer grows without end: at 16 MiB the file is put aside as `audit.log.1` and a new one is begun.
-- The fixed socket of the packaged service (`/run/claimtag/claimtagd.sock`) is tried on Linux only.
-- Fake key-shaped values in tests are written so that secret scanners do not take them for keys.
-- The release archives no longer record the login name of whoever built them, nor the dates of the files on that machine: every file carries the commit's date and `root`.
 
 ### Known limits
 

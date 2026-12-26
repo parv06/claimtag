@@ -8,16 +8,27 @@ name: platforms
 #
 # A job that GitHub ends with "The job was not acquired by Runner" never ran:
 # all of GitHub's machines of that kind were taken. That happened to the macOS
-# job on ARM in December 2026, which is why macOS is asked for on both
-# processors. Start the workflow again by hand to give it another try.
+# job on ARM twice on 25 December 2026, after fifteen minutes of waiting each
+# time. Three things answer it: macOS is asked for on both processors, which
+# are separate sets of machines; the workflow "platforms-retry" starts such a
+# job again, up to three times; and the jobs also run once a week at an hour
+# when few others ask for a machine.
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "37 5 * * 0"
   workflow_dispatch:
 
 permissions:
   contents: read
+
+# A newer commit ends the run of an older one: nobody needs its result, and
+# its jobs would only wait in the same queue.
+concurrency:
+  group: platforms-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   macos:
