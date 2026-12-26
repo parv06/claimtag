@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"claimtag/internal/keyseal"
@@ -132,7 +133,9 @@ func TestRekeyNeedsAnUnlockedVaultAndLeavesItAloneOnFailure(t *testing.T) {
 		t.Fatalf("after a failed Rekey the passphrase is refused: %v", err)
 	}
 	// The folder cannot be written: the new file cannot be put in place.
-	if os.Geteuid() != 0 {
+	// Not as root, whom a mode does not stop, and not on Windows, where a
+	// folder's mode does not stop a file from being made in it.
+	if os.Geteuid() != 0 && runtime.GOOS != "windows" {
 		dir := filepath.Dir(path)
 		os.Chmod(dir, 0o500)
 		err := v.Rekey(sealer("another passphrase FAKE"))

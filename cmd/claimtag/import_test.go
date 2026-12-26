@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -338,7 +339,8 @@ func TestMaskImported(t *testing.T) {
 	if got := read(); got != strings.Replace(want, "# note", "# masked-by-the-vault", 1) {
 		t.Errorf("the file:\n%q", got)
 	}
-	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o640 {
+	// Windows keeps no such modes: every file that can be written reads as 0666 there.
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o640 && runtime.GOOS != "windows" {
 		t.Errorf("the mode of the file changed: %v", info.Mode().Perm())
 	}
 
