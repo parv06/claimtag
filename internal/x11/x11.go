@@ -104,6 +104,18 @@ type Conn struct {
 	xfixesEvnt byte
 }
 
+var errOtherUser = errors.New("its socket is held by another user of this machine")
+
+// allowedServer says whether a display whose socket is held by user uid may
+// be used by user self. A real X server runs as the user or as root. Root
+// itself may use anybody's display.
+func allowedServer(uid, self int) error {
+	if uid == self || uid == 0 || self == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w (user id %d), not by you and not by root", errOtherUser, uid)
+}
+
 // Dial connects to a local display such as ":0". authFile is the Xauthority
 // file; when it is empty, $XAUTHORITY and then ~/.Xauthority are used.
 func Dial(display, authFile string) (*Conn, error) {
@@ -112,13 +124,27 @@ func Dial(display, authFile string) (*Conn, error) {
 		return nil, err
 	}
 	var sock net.Conn
+	var refused error
 	// The socket in /tmp, then the one with an abstract name (Linux).
 	for _, addr := range []string{"/tmp/.X11-unix/X" + number, "@/tmp/.X11-unix/X" + number} {
-		if sock, err = net.DialTimeout("unix", addr, 5*time.Second); err == nil {
-			break
+		c, dialErr := net.DialTimeout("unix", addr, 5*time.Second)
+		if dialErr != nil {
+			err = dialErr
+			continue
 		}
+		// Before a byte is sent: the first thing sent is the authorisation.
+		if checkErr := checkServer(c); checkErr != nil {
+			c.Close()
+			refused = fmt.Errorf("display %s is not used: %w", display, checkErr)
+			continue
+		}
+		sock = c
+		break
 	}
-	if err != nil {
+	if sock == nil && refused != nil {
+		return nil, refused
+	}
+	if sock == nil {
 		return nil, fmt.Errorf("no X server answers on display %s: %w", display, err)
 	}
 	host, _ := os.Hostname()
