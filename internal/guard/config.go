@@ -191,15 +191,19 @@ func (c *Config) Resolve(home func(user string) (string, error), ownerFile strin
 // covered says whether one of the patterns matches the path or a folder
 // above it.
 func covered(patterns []string, path string) bool {
-	for p := path; ; p = filepath.Dir(p) {
+	for p := path; ; {
 		for _, pat := range patterns {
 			if ok, _ := filepath.Match(pat, p); ok {
 				return true
 			}
 		}
-		if p == "/" || p == "." || p == "" {
+		// The top is the folder that is its own parent: "/" here. Asking
+		// for that, and not for the name, ends the walk on every system.
+		up := filepath.Dir(p)
+		if up == p || p == "." || p == "" {
 			return false
 		}
+		p = up
 	}
 }
 
@@ -212,10 +216,15 @@ func (c *Config) Protects(path string) bool {
 // list: when it appears, what is listed may appear inside it next.
 func (c *Config) LeadsTo(path string) bool {
 	for _, pat := range c.Include {
-		for p := filepath.Dir(pat); p != "/" && p != "." && p != ""; p = filepath.Dir(p) {
+		for p := filepath.Dir(pat); p != "/" && p != "." && p != ""; {
 			if ok, _ := filepath.Match(p, path); ok {
 				return true
 			}
+			up := filepath.Dir(p)
+			if up == p {
+				break
+			}
+			p = up
 		}
 	}
 	return false
@@ -324,7 +333,7 @@ func (c *Config) OnTheWay() []string {
 					}
 				}
 			}
-			if found || p == "/" || p == "." {
+			if found || p == "/" || p == "." || filepath.Dir(p) == p {
 				break
 			}
 		}

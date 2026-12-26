@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -49,6 +50,7 @@ rescan 30
 }
 
 func TestResolve(t *testing.T) {
+	needsLinuxPaths(t)
 	home := func(name string) (string, error) {
 		if name == "ada" || name == "bob" {
 			return "/home/" + name, nil
@@ -100,6 +102,7 @@ func TestResolve(t *testing.T) {
 }
 
 func TestProtects(t *testing.T) {
+	needsLinuxPaths(t)
 	c := &Config{Include: []string{"/h/.ssh/id_*", "/h/.aws", "/h/.netrc", "/p/*/.env"}, Exclude: []string{"/h/.ssh/*.pub", "/h/.aws/cli"}}
 	for path, want := range map[string]bool{
 		"/h/.ssh/id_ed25519":       true,
@@ -125,6 +128,7 @@ func TestProtects(t *testing.T) {
 }
 
 func TestTargets(t *testing.T) {
+	needsLinuxPaths(t)
 	root := t.TempDir()
 	root, _ = filepath.EvalSymlinks(root)
 	file := func(rel string) {
@@ -203,6 +207,7 @@ func TestTargets(t *testing.T) {
 }
 
 func TestOnTheWay(t *testing.T) {
+	needsLinuxPaths(t)
 	root := t.TempDir()
 	os.MkdirAll(filepath.Join(root, "home/ada/.config"), 0o700)
 	os.MkdirAll(filepath.Join(root, "home/ada/.aws"), 0o700)
@@ -319,6 +324,7 @@ func TestRecorderNeverWaits(t *testing.T) {
 // With no owner line, ~ stands for the home of the owner in the vault's
 // owner file. A file that names two owners is refused, not guessed from.
 func TestResolveReadsTheOwnerFile(t *testing.T) {
+	needsLinuxPaths(t)
 	dir := t.TempDir()
 	file := filepath.Join(dir, "owner")
 	home := func(user string) (string, error) { return "/home/" + user, nil }
@@ -341,5 +347,15 @@ func TestResolveReadsTheOwnerFile(t *testing.T) {
 	}
 	if err := parse().Resolve(home, filepath.Join(dir, "missing")); err == nil || !strings.Contains(err.Error(), "no owner is named") {
 		t.Errorf("no file: %v", err)
+	}
+}
+
+// The guard runs on Linux only, and its settings name paths that begin with
+// "/". On Windows that is not a full path and the folders in it are divided
+// by another sign, so a test of such settings has nothing to say there.
+func needsLinuxPaths(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the guard's settings name Linux paths, and the guard runs on Linux only")
 	}
 }
