@@ -271,7 +271,7 @@ Also not stopped:
 - **Shell commands an AI tool runs.** The hook reads the command's text. A path built at run time gets past it. On Linux the file-open guard closes this for the key files it is told about, when you have turned it on; a job the tool hands to `cron`, `systemd-run` or a container still gets through.
 - **Failed commands, and tools that do not let a hook change output.** Their output reaches the model unmasked. See the table in `docs/INTEGRATIONS.md`.
 - **Images, PDFs and archives** in the browser, sites the extension has no permission for, and desktop apps.
-- **A program running as you**, wherever the vault runs as you too: the development setup on Linux, and every setup on macOS and Windows. It can stop the vault or replace its programs. The Linux `.deb` narrows this with a separate system user.
+- **A program running as you**, wherever the vault runs as you too: the development setup on Linux, and every setup on macOS and Windows. It can stop the vault or replace its programs. The Linux `.deb` narrows this with a separate system user. That vault in turn sees less of your programs: it knows them by name and not by file, and cannot tell which of them holds a local port ([docs/INSTALL.md](docs/INSTALL.md), "What the service may do").
 - **A secret that already leaked.** If a key was in git history or an old chat before you installed this, change it at its provider.
 
 ## How the claims are checked
@@ -279,10 +279,10 @@ Also not stopped:
 - `go test -race ./...` and `go test -race -tags e2e ./e2e/` in this repository. The end-to-end tests run the real programs and scan every file and every line of output for an original.
 - The test bench in [`leak-bench/`](leak-bench/) runs the leak routes against the tool and reports which ones leak, including the ones that still do. Run it with `cd leak-bench && python3 run.py --tool claimtag`.
 - The browser extension has Playwright tests against a real vault; the editor plugins have their own tests.
-- `packaging/test-deb.sh` installs, uses, removes and purges the `.deb` in a throwaway container.
+- `packaging/test-deb.sh` installs, uses, removes and purges the `.deb` in a throwaway container. `packaging/test-units.sh` does it under a real systemd: the vault runs as its own user there, as on your machine, and the owner, another user and a stand-in AI tool each ask it for things, through the socket and through the broker.
 - Once a week the tests of the matcher and of the mask code are tested themselves: a tool changes the code in small ways and counts how many changes the tests notice. The last count was 93 of 100; [CONTRIBUTING.md](CONTRIBUTING.md#tests-of-the-tests) says what the others were. Every night the matcher and the PostgreSQL broker's reader of SQL are fed odd input for some minutes.
 
-All of the above was run on Linux. Not checked yet: an outside review; macOS and Windows on real machines; the AI tools themselves (the hook formats were tested against events written after each tool's documentation, not against the running tools, except that Claude Code's plugin validator passes); and Firefox and Edge.
+All of the above was run on Linux. On macOS and Windows the unit tests ran once on real machines, GitHub's, on 26 December 2026: all but three tests passed on macOS and all but one on Windows. Those four are corrected, and the corrections have not run there yet; nor have the end-to-end tests ([docs/PLATFORMS.md](docs/PLATFORMS.md)). Not checked yet: an outside review; a person using it on macOS or Windows; the AI tools themselves (the hook formats were tested against events written after each tool's documentation, not against the running tools, except that Claude Code's plugin validator passes); and Firefox and Edge.
 
 ## Questions
 
