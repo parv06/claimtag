@@ -90,6 +90,9 @@ hooks=/etc/claude-code/managed-settings.d/50-claimtag.json
 check "every user can read them, and root alone can change them" sh -c "[ \"\$(stat -c '%U %a' $hooks /etc/codex/hooks.json | sort -u)\" = 'root 644' ]"
 check "they name the program with its full path" grep -q '"/usr/bin/claimtag"' $hooks
 echo '{}' > /etc/claude-code/managed-settings.d/60-other.json
+# Somebody else's hook stands in the file that Codex has for everybody.
+sed -i '0,/"PreToolUse": \[/s||"PreToolUse": [ { "matcher": "^Bash$", "hooks": [ { "type": "command", "command": "/opt/audit" } ] },|' /etc/codex/hooks.json
+check "the hook of somebody else is in the file" sh -c 'grep -q /opt/audit /etc/codex/hooks.json && grep -q "/usr/bin/claimtag hook" /etc/codex/hooks.json'
 
 echo "== remove keeps the vault"
 stop_service
@@ -98,7 +101,9 @@ deny  "programs are gone" sh -c 'command -v claimtag || command -v claimtagd'
 check "vault is kept" test -f /var/lib/claimtag/vault.json
 deny  "the hooks of Claude Code are gone with the program they name" test -e $hooks
 check "a settings file of somebody else stays" test -f /etc/claude-code/managed-settings.d/60-other.json
-check "the entries for Codex are named" grep -q "/etc/codex/hooks.json still names" /t/remove.log
+deny  "claimtag's hooks for Codex are gone too" grep -q claimtag /etc/codex/hooks.json
+check "a hook of somebody else for Codex stays" grep -q /opt/audit /etc/codex/hooks.json
+check "hooks in the users' own settings are named" grep -q "claimtag agents remove all --user" /t/remove.log
 check "owner setting is kept" grep -qx dev /etc/claimtag/owner
 
 echo "== install again finds the secret"

@@ -4,9 +4,9 @@ set -e
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload || true
 fi
-# Hooks that "claimtag agents install --system" set up for every user name
-# the program that is gone now. Claude Code would stop every prompt, so its
-# file goes too. The file of Codex can hold hooks of others and does no harm.
+# The hooks for every user were taken out before the program went (see
+# preremove.sh). This is for the case that it did not work: Claude Code and
+# Codex stop every prompt while a hook names a program that is gone.
 hooks=/etc/claude-code/managed-settings.d/50-claimtag.json
 if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
     if [ -f "$hooks" ] && grep -q '"/usr/bin/claimtag"' "$hooks"; then
@@ -14,8 +14,11 @@ if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
         echo "claimtag: removed $hooks (the hooks of Claude Code for every user)"
     fi
     if [ -f /etc/codex/hooks.json ] && grep -q '/usr/bin/claimtag hook' /etc/codex/hooks.json; then
-        echo "claimtag: /etc/codex/hooks.json still names /usr/bin/claimtag. Take its entries out if you do not install claimtag again."
+        echo "claimtag: /etc/codex/hooks.json still names /usr/bin/claimtag, and Codex will stop every prompt. Take its entries out of that file."
     fi
+fi
+if [ "$1" = "remove" ]; then
+    echo "claimtag: hooks from 'claimtag agents install ... --user' are in the settings of each user and are still there. An AI tool that now stops every prompt has them: install claimtag again and run 'claimtag agents remove all --user'."
 fi
 # "remove" keeps the vault, so that installing again finds the secrets.
 # "purge" deletes the vault, the log, the settings and the user.

@@ -35,7 +35,7 @@ Install Go and git first, for example with Homebrew: `brew install go git`.
 
 The vault's files are in `~/Library/Application Support/claimtag/`, its log in `~/Library/Logs/claimtag/`.
 
-To remove it: `claimtag service uninstall`, then delete the three programs from `~/.local/bin` and, if you no longer need the secrets, the folder above.
+To remove it: `claimtag agents remove all --user` if you set up hooks for AI tools (they stop every prompt when the program is gone), `claimtag service uninstall`, then delete the three programs from `~/.local/bin` and, if you no longer need the secrets, the folder above.
 
 ## Windows
 
@@ -52,7 +52,7 @@ The script builds the three programs into `%LOCALAPPDATA%\Programs\claimtag` and
 
 The vault's files are in `%LOCALAPPDATA%\claimtag\`. On Windows the passphrase is always typed at the console; `--passphrase-fd` does not work there.
 
-To remove it: `claimtag service uninstall`, end `claimtagd` in Task Manager, then delete `%LOCALAPPDATA%\Programs\claimtag` and, if you no longer need the secrets, `%LOCALAPPDATA%\claimtag`.
+To remove it: `claimtag agents remove all --user` if you set up hooks for AI tools, `claimtag service uninstall`, end `claimtagd` in Task Manager, then delete `%LOCALAPPDATA%\Programs\claimtag` and, if you no longer need the secrets, `%LOCALAPPDATA%\claimtag`.
 
 ## After the install, on every system
 
@@ -187,8 +187,9 @@ What this does and does not give is in [CRYPTO.md](CRYPTO.md), "Binding to the s
 
 ### Remove
 
-    sudo apt remove claimtag      # keeps the vault, the log and the settings
-    sudo apt purge claimtag       # deletes them, and the user claimtag
+    claimtag agents remove all --user    # each user who set up hooks for AI tools
+    sudo apt remove claimtag             # keeps the vault, the log and the settings
+    sudo apt purge claimtag              # deletes them, and the user claimtag
 
 Before you purge, `claimtag reveal NAME` gives you back any secret you still need. There is no other copy.
 
