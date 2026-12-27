@@ -83,5 +83,7 @@ describe('the manifest that is built', () => {
     expect(sorted(manifest.host_permissions as string[])).toEqual(sorted(AI_SITES));
     expect(manifest.content_scripts).toHaveLength(2);
     for (const script of manifest.content_scripts!) expect(sorted(script.matches!)).toEqual(sorted(AI_SITES));
+    // WXT finds the icons by the names of their files, and says nothing when it finds none.
+    expect(Object.keys(manifest.icons ?? {})).toEqual(['16', '32', '48', '96', '128']);
   });
 });

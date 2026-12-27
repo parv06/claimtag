@@ -688,6 +688,9 @@ test.describe('without the vault (rules mode)', () => {
     const popup = await w.popup();
     await expect(popup.locator('#vault')).toContainText('No link to a vault');
     await expect(popup.locator('#search')).toContainText('What looks like a secret is found');
+    // The heading is a picture. It is there, and a screen reader still finds the name.
+    await expect(popup.getByRole('heading', { level: 1, name: 'claimtag' })).toBeVisible();
+    expect(await popup.locator('h1 img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
     await popup.close();
   });
 });

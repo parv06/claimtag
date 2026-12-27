@@ -335,7 +335,7 @@ def png(text):
 def files():
     media, extension = "docs/media/", "extension/public/"
     light, dark = logo(INK, GREEN), logo(PALE, PALE_GREEN)
-    store = png(square(512, 32))
+    listed = png(square(512, 32))        # in a list beside others, where a margin is usual
     return {
         media + "logo.svg": light,
         media + "logo-dark.svg": dark,
@@ -343,8 +343,13 @@ def files():
         media + "wordmark.svg": logo(INK, GREEN, icon=False),
         media + "wordmark-dark.svg": logo(PALE, PALE_GREEN, icon=False),
         media + "icon.svg": square(128),
-        media + "icon.png": store,
+        media + "icon.png": listed,
         media + "social-preview.png": png(preview()),
+        # A button of a browser has no room to give away. Chrome's store wants a margin at 128.
+        **{f"{extension}icon/{size}.png": png(square(size)) for size in (16, 32, 48, 96)},
+        extension + "icon/128.png": png(square(128, 8)),
+        extension + "logo.svg": light,
+        extension + "logo-dark.svg": dark,
     }
 
 
