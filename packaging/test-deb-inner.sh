@@ -91,7 +91,7 @@ check "root: the hooks of Claude Code" claimtag agents install claude-code --sys
 check "root: the hooks of Codex" claimtag agents install codex --system --yes
 hooks=/etc/claude-code/managed-settings.d/50-claimtag.json
 check "every user can read them, and root alone can change them" sh -c "[ \"\$(stat -c '%U %a' $hooks /etc/codex/hooks.json /etc/codex/requirements.toml | sort -u)\" = 'root 644' ]"
-check "the switches of Codex that the hooks need are fixed" sh -c 'grep -q "^hooks = true" /etc/codex/requirements.toml && grep -q "^unified_exec = false" /etc/codex/requirements.toml'
+check "the switches of Codex that the hooks need are fixed" sh -c 'grep -q "^hooks = true" /etc/codex/requirements.toml && grep -q "^unified_exec = false" /etc/codex/requirements.toml && grep -q "^memories = false" /etc/codex/requirements.toml'
 check "they name the program with its full path" grep -q '"/usr/bin/claimtag"' $hooks
 echo '{}' > /etc/claude-code/managed-settings.d/60-other.json
 # Somebody else's hook stands in the file that Codex has for everybody.

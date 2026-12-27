@@ -224,7 +224,7 @@ func cmdHook(args []string) error {
 	// hook lets the call through.
 	var notes []*ipc.Note
 	client := &vaultClient{agent: *agent, event: event, later: &notes}
-	hint := hook.Hint{Event: *eventName, Getenv: os.Getenv, Cwd: cwd}
+	hint := hook.Hint{Event: *eventName, Getenv: os.Getenv, Cwd: cwd, StartedAs: identity.StartedAs}
 	var out hook.Answer
 	if readErr != nil {
 		out.Failed = "claimtag could not read this event"

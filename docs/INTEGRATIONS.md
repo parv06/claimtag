@@ -226,12 +226,13 @@ A tool call is the ordinary way for a file to reach the model, and there is a ho
 | What a watched command prints | Claude Code (`Monitor`) | Keeps the message back that holds the secret. Claude Code shows you the reason. The model is not told that something is missing |
 | What a command prints before it has ended | Codex. It waits 10 seconds, or as long as the model asks for, and then hands on what is there | No hook is told of it. The hooks for the whole machine have Codex wait for the end of each command, and then it is masked. With the other hooks you are told at the end of the turn which secret went out |
 | What the model types into a running command | Codex | Refuses a command that asks for a terminal. Without one nothing can be typed into it |
+| Requests beside the conversation: a side chat, a recap, a name for the session, a goal, a memory | Claude Code, Codex | Stops those that ask a hook. Some do not. The lists are under [Claude Code](#claude-code) and [Codex](#codex) |
 | What a call that failed prints | Claude Code, Qwen Code | Claude Code: with the hooks for the whole machine it is masked. Otherwise the turn is ended before the output is sent, and a later prompt in that session is stopped too. Qwen Code: the turn is ended, and `/clear` starts a new session |
 | A file that is read with a tool whose output no hook can change | Grok Build, Windsurf, Kiro, Droid, Trae, Auggie, goose | Refuses the call when the file holds a secret, for the tool's own file reader and for a shell command that names the file (`cat`, `grep`, `sed` and their like) |
 
 What stays open here:
 
-- **`/btw` in Claude Code.** A side question is sent with the whole conversation. No hook is told of it and no setting turns it off. A secret typed there goes out, and so does the output of a `!` command that is waiting. A [gate](GATE.md) takes both out: `claimtag run --gate -- claude`.
+- **Commands that send the session and ask no hook**: `/btw`, `/subtask`, `/recap` and `/rename` in Claude Code, `/goal` and, but for the hooks for the whole machine, `/recap` in Codex. The output of a `!` command that waits for your next prompt goes out with them, and so does a secret that you type into `/btw` itself. No setting of Claude Code turns these commands off. The lists are under [Claude Code](#claude-code) and [Codex](#codex). A [gate](GATE.md) takes the secrets out of all of them: `claimtag run --gate -- claude`, `claimtag run --gate -- codex`.
 - **A command in Codex that goes on running**, with the plugin or with hooks in your own settings. Two things close it: `claimtag agents install codex --system`, and `claimtag run --gate -- codex`. In Claude Code and Gemini CLI the same was tried and does not get past the hooks. Of the other tools it is not known.
 - **`gemini --list-sessions` after a crash.** No hook runs there. When Gemini CLI was killed, or the computer went off, after a `!` command had printed a secret, and this list is the next thing you ask for, that session is sent for a summary. A new start in the window looks at the earlier sessions first.
 - **The title of a session in OpenCode 1 and Kilo Code.** The model is asked for it in a request that no plugin is shown. What you type is clean by then. What a command prints that you typed with `!` is not, and can go out that way. In OpenCode 2 that request passes the plugin like every other.
@@ -258,6 +259,7 @@ What it adds over the plugin and over hooks in your own settings:
 
 - A user, or a program that runs as the user, cannot switch the hooks off in the settings of the tool. Neither can a project. For Codex that takes the line `hooks = true` among its [requirements](https://learn.chatgpt.com/docs/enterprise/managed-configuration). Without it the option `--disable hooks`, or one line in the `.codex/config.toml` of a project that you have trusted, ended these hooks, too (seen with version 0.164.0).
 - Codex waits for the end of each command, so that its hook for output sees all of it. That is the line `unified_exec = false` among the requirements. The price: you and the model see what a command prints when it has ended, and a server has to run in the background with its output in a file. The model is told so at the start of a session. If an administrator has set `unified_exec = true` there, it stays, and the command says what that means.
+- Codex's memories stay off, with the line `memories = false` among the requirements. They are off as Codex comes. A user who switches them on has it send earlier sessions to a model, and no hook is asked: what a `!` command printed in them went out (seen with version 0.164.0). If an administrator has set `memories = true` there, it stays, and the command says what that means.
 - Claude Code runs these hooks after some calls that failed, too, and takes a changed output from them. Other hooks are only told.
 - Codex runs them without asking each user to look at them first.
 
@@ -278,7 +280,7 @@ Others of the eighteen have a place for a whole machine too (`/etc/github-copilo
 
 Each command puts the program that is installed on your machine into a container without a network, for reading only. A stand-in for the model's provider runs inside and keeps every request. The tool gets a home folder of its own, a made-up key and made-up secrets: no account is used and nothing is sent to anybody. Each scenario is played without claimtag first, which shows that the secret does leave then.
 
-Seen on 27 December 2026 with Claude Code 2.1.358, Codex 0.164.0 and Gemini CLI 0.65.0, with the plugin, with hooks in the user's own settings, with hooks for the whole machine and for Gemini CLI with hooks in a project: no request held a secret, in clear or in base64, in any of these: output of commands, of file tools, of an MCP server, of a subagent, of a command that failed, of one in the background, of one that is watched; a secret in the prompt; a file named with `@`; instruction files; slash commands and skills; a command typed with `!`; `/compact`. Three known gaps are scenarios too and are shown as gaps: `/btw`, the typed command without the setting for it, and in Codex what a command prints before it has ended. With the hooks for the whole machine that third gap is closed. With the plugin and with hooks in the user's own settings the secret goes out; the log names it then, and so does the window of Codex, also after a turn that was cut off with Esc.
+Seen on 27 December 2026 with Claude Code 2.1.358, Codex 0.164.0 and Gemini CLI 0.65.0, with the plugin, with hooks in the user's own settings, with hooks for the whole machine and for Gemini CLI with hooks in a project: no request held a secret, in clear or in base64, in any of these: output of commands, of file tools, of an MCP server, of a subagent, of a command that failed, of one in the background, of one that is watched; a secret in the prompt; a file named with `@`; instruction files; slash commands and skills; a command typed with `!`; `/compact`; a side chat of Codex. Known gaps are scenarios too and are shown as gaps. In Claude Code: `/btw`, `/rename` and `/subtask`, and with the plugin alone the typed command without the setting for it. In Codex: what a command prints before it has ended, `/goal` after a typed command, `/recap` after a stopped prompt, and memories. The hooks for the whole machine close these of Codex but for `/goal`. With the plugin and with hooks in the user's own settings the output of a running command goes out; the log names the secret then, and so does the window of Codex, also after a turn that was cut off with Esc.
 
 Some scenarios are about claimtag itself, with hooks in the user's own settings. The program is not there from the start, or a script that the model runs takes it away in the middle of a session: all three tools then stopped before anything was sent. Calls that would take the program or the hooks away, or start a session without hooks, were refused. In Claude Code a script also took the hooks out of the settings while the session ran, and another one switched all hooks off in the project: the session kept its hooks, and what came after was masked. Without claimtag's hook for `ConfigChange` the secrets left in both of these. A project whose own settings lead claimtag to another vault is played as well, with Claude Code and Gemini CLI.
 
@@ -365,7 +367,7 @@ The hooks stand in files that the AI tool can change, and a hidden instruction i
 
 - take one of claimtag's entries out of such a file or change it, or delete, move or overwrite the file or its folder;
 - put a setting from the table above into it, or a variable that claimtag goes by;
-- start an AI tool without the hooks (`claude --bare`, `codex -c features.hooks=false`, another `CLAUDE_CONFIG_DIR`), or take the plugin out with the tool's own command;
+- start an AI tool without the hooks (`claude --bare`, `claude --setting-sources ""`, `codex -c features.hooks=false`, another `CLAUDE_CONFIG_DIR`), or take the plugin out with the tool's own command;
 - change the `claimtag` program, put another one of that name into a folder where programs are looked for, uninstall it, or stop the vault;
 - put a name on the list `.claimtagignore`, so that claimtag no longer looks for unknown secrets in that file. An AI tool that is not shown a value may do that with no harm in mind, just to get on with its work.
 
@@ -420,7 +422,22 @@ Differences from the original design, and limits:
 - **Hooks fail closed.** Every hook but the one at the start of a session carries `"onFailure": "block"`: when the `claimtag` command is missing, cannot look at the event, crashes or runs out of time (10 seconds; 20 for output), Claude Code stops the prompt or the tool call and says why. After a tool call that alone would only show an error, so the hook for the whole group of calls stops the turn then. The hooks need version 2.1.332 or newer; what an older one does with them was not tried.
 - **What a watched command prints comes in messages.** With its tool `Monitor` Claude Code runs a command in the background and gives the model each line as it comes. No hook for output is asked. The hook for prompts is shown the message as if you had typed it, as a `<task-notification>` (seen with version 2.1.358). claimtag finds the command in the file of the session, judges the message as what that command printed, and keeps it back when it holds a secret: the hook for prompts can stop a text and not change it. Reports of subagents that worked in the background come the same way and are compared with the vault. Watches that a plugin starts, and those on a WebSocket, were not tried.
 - **A project can switch the hooks off**: see "What can switch the hooks off".
+- **Some commands send the session and ask no hook**: see the list below.
 - **The session on disk is not masked.** Claude Code keeps each session as plain text under `~/.claude/projects`, with the output as the tool saw it before the hook in some places. The hooks are about what is sent.
+
+**Requests beside the conversation.** They matter while something stands in the session that no hook could mask: what a command printed that you typed with `!`, and, with the plugin or with hooks in your own settings, what a call that failed printed. Your next prompt is stopped then. These were played on 27 December 2026 with version 2.1.358:
+
+| You do | What becomes of that output |
+| --- | --- |
+| A prompt, `/compact`, `/init`, `/debug`, `/loop`, `/fork` with a prompt, a command of your own | The hook for prompts stops it |
+| `/subtask`, `/btw` | **It goes out** |
+| `/rename` without a name | Claude Code makes up a name from what you typed. **The output of a `!` command goes out with it** |
+| `/recap` | Right after a `!` command nothing of it goes out: the recap is made of what was sent before. After a call that failed, and in a session that you have taken up again, **it goes out** |
+| Nothing. Claude Code makes a title for the session, a suggestion for your next prompt, a memory in the background, or a recap when you were away for some minutes | Nothing of it goes out: they are made of what was sent before |
+
+So use `/clear` before one of these commands. claimtag names them when it stops a prompt, and at the start of a session that you take up again (`--continue`, `/resume`) and that holds such output. A gate takes the secrets out of these requests; that was played with `/rename`, `/recap`, `/btw`, `/subtask`, `/compact`, titles and suggestions.
+
+**Started by an editor or by another program.** The [Agent SDK](https://code.claude.com/docs/en/agent-sdk/claude-code-features) talks to Claude Code in JSON (`--input-format stream-json`). The hooks run there as they do in the window: the output of a command came masked, and after a call that failed the next prompt was stopped. One thing is different. Such a program can leave your settings out (`settingSources` without `"user"`). Hooks in your own settings do not run then, and **the output of a command went out as it came**. The hooks for the whole machine ran all the same. This was played on 27 December 2026 with version 2.1.358 and a small client in the place of the editor. No editor was tried.
 
 ## Codex
 
@@ -433,7 +450,7 @@ Load it:
     codex plugin marketplace add /path/to/claimtag
     codex plugin add claimtag@claimtag
 
-then start Codex and approve the hooks with `/hooks`. Without the plugin: `claimtag agents install codex --user` writes the same hooks to `~/.codex/hooks.json`; they have to be approved, too. Or set them up for every user of the machine, where no approval is asked for: `claimtag agents install codex --system`.
+then start Codex and approve the hooks with `/hooks`. Without the plugin: `claimtag agents install codex --user` writes the same hooks to `~/.codex/hooks.json`; they have to be approved, too. It also writes `auto_recap = false` into `~/.codex/config.toml`, for the reason given under "Requests beside the conversation". Or set them up for every user of the machine, where no approval is asked for: `claimtag agents install codex --system`.
 
 | Event | What the hook answers |
 | --- | --- |
@@ -458,6 +475,28 @@ Differences from the original design, and limits:
 - **Codex has no setting for a hook that fails.** It carries on, except when the hook ends with status 2. So the command line of the hooks that can stop something ends that way when claimtag is missing or fails. When it runs out of time, Codex carries on. On Windows the plain command is used, and Codex carries on in both cases.
 - **A plugin with hooks is not accepted in the public Codex directory.** It stays a local install.
 - **Not verified:** the manifest's `interface` block, which only the app shows, and the plugin's MCP server.
+
+**Requests beside the conversation**, played on 27 December 2026 with version 0.164.0:
+
+| You do | What becomes of a secret |
+| --- | --- |
+| `/side`, after a `!` command has printed one | The prompt in the side chat is stopped. A side chat begins as a copy of the chat that it was opened from, and the hook is told neither which chat that is nor given a file. So claimtag looks at the sessions that were last used in the same folder. One that you left with `/new` does not count. With two windows open in the same folder, a secret in the other one can stop the side chat, too |
+| A `!` command inside a side chat, and then a prompt there | **It goes out.** A side chat keeps no file, so nobody can look. claimtag says so when the chat starts |
+| `/goal`, after a `!` command | **It goes out.** Codex starts to work on a goal without asking the hook for prompts. You are told at the end of the turn. The line `goals = false` under `[features]` in `config.toml` takes the command away |
+| A `!` command while the model is at work | **Its output goes out** with the next request of that turn. You are told at the end of it |
+| `/recap`, after a prompt that was stopped | With the plugin or with hooks in your own settings, **the prompt goes out**. Codex keeps its text in the window, makes the recap of what stands there, and switches the hooks off for it. The answer that stops the prompt says so. `/new` clears the window. The hooks for the whole machine cannot be switched off: they stop the recap, and Codex says that it could not generate one |
+| Nothing for half an hour, after such a prompt | Codex makes a recap by itself, and **the prompt went out with it**. The line `auto_recap = false` under `[tui]` in `~/.codex/config.toml` ends that. `claimtag agents install codex --user` writes it. If you have set it to `true`, that stays. With the plugin you have to write the line yourself |
+| Memories, if you have switched them on | **Earlier sessions go out**, with what `!` commands printed in them. The hooks for the whole machine keep memories off |
+| `/compact`, `/plan`, `/init`, `/review`, `/rename`, the title that Codex gives a task | Stopped, or sent without the secret |
+
+`codex exec` knows none of these commands. A gate takes the secrets out of these requests; that was played with `/recap`, `/side`, `/goal`, `/rename` and memories.
+
+**Started by an editor or by another program.** The extension for VS Code starts Codex [as a server](https://learn.chatgpt.com/docs/app-server) (`codex app-server`). The hooks run there as they do in the window, once you have approved them: the output of a command came masked, and a prompt after a `!` command, a side chat and a compaction were stopped. Two things are different:
+
+- **Nobody asks for the approval there.** Codex asks for it in the terminal. The server skips hooks that wait for one, and none of its messages said so: the output of a command went out as it came. So start `codex` in a terminal once and trust the hooks, also when you use Codex in an editor only. `claimtag doctor` warns when nothing shows an approval. The hooks for the whole machine need none.
+- A program can start a session that keeps no file (`ephemeral`). The hook cannot tell it from a side chat, so its prompt is stopped when the last session in the same folder holds a secret. A new session there ends that.
+
+This was played on 27 December 2026 with version 0.164.0 and a small client in the place of the editor. No editor was tried.
 
 ## The other tools
 

@@ -388,6 +388,10 @@ func (d *doctor) agents() {
 			d.managedOnly("codex")
 		}
 		d.codexPins(system)
+		d.codexRecap(scope{user: true, dir: d.home}, system && d.pinned)
+		if !system {
+			d.codexApproved(scope{user: true, dir: d.home})
+		}
 		d.switches("codex")
 	}
 

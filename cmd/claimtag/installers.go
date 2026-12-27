@@ -60,11 +60,12 @@ var installers = map[string]installer{
 			return []string{
 				"Add the marketplace:      codex plugin marketplace add " + repo,
 				"Install \"claimtag\" from it in the Codex app",
-				"Approve its hooks:        /hooks in the Codex CLI (Codex runs no plugin hook before you reviewed it)",
+				"Approve its hooks:        /hooks in the Codex CLI (Codex runs no plugin hook before you reviewed it, and an editor does not ask)",
+				"Switch off its recaps:    auto_recap = false under [tui] in ~/.codex/config.toml, so that a prompt that claimtag stopped does not go out in one",
 				"Or do without the plugin: claimtag agents install codex --user puts the hooks into your own settings",
 			}
 		},
-		userSteps: lines("Approve the hooks with /hooks in the Codex CLI. Codex skips them until you did, and again after every change to them."),
+		userSteps: lines("Approve the hooks with /hooks in the Codex CLI, also when you use Codex in an editor only. Codex skips them until you did, and again after every change to them."),
 		notes: []string{
 			"Codex has no file-read tool of its own: files are read through shell commands, which the hook checks on a best-effort basis.",
 			"Codex cannot rewrite tool output. When output holds a secret, the hook replaces the whole result with a message that carries the masked output.",

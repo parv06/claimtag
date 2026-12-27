@@ -298,7 +298,12 @@ func toolChanges(name string, opts installOpts) (changes []change, more []string
 		more = append(more, "'claimtag' is not on your PATH, and the hooks of a project start it by that name. Here they start nothing, and "+
 			installers[name].title+" goes on without them. Put "+filepath.Dir(self)+" on PATH, or add --user for hooks that name the program with its full path.")
 	}
-	return changesFor(setupFiles(name, program, at), at), more, nil
+	changes = changesFor(setupFiles(name, program, at), at)
+	if name == "codex" {
+		recap, notes := recapChanges(ownRecap(at), recapHead)
+		changes, more = append(changes, recap...), append(more, notes...)
+	}
+	return changes, more, nil
 }
 
 // removeAgents takes claimtag's hooks out of one tool's files, or out of the
@@ -353,6 +358,9 @@ func removals(name string, opts installOpts) ([]change, error) {
 			files[0].path = opts.settings
 		}
 		some := removalsFor(files, at)
+		if n == "codex" {
+			some = append(some, recapRemovals(ownRecap(at), recapHead)...)
+		}
 		if n == "claude-code" && len(some) > 0 {
 			some[0].summary = append(some[0].summary, "the deny rules for protected folders and the two settings beside them stay: they need no claimtag")
 		}

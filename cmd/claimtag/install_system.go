@@ -61,6 +61,7 @@ var systemSetups = map[string]systemSetup{
 		notes: []string{
 			"these hooks hold for every user of this machine. Codex runs them without asking for a review, and with the switch hooks = true no option, setting or project turns them off.",
 			"with the switch unified_exec = false Codex gives the model the output of a command when the command has ended, and nobody can type into it. Without it, what a command prints while it goes on running reaches the model past every hook. A server has to be started in the background then, with its output in a file: npm run dev > dev.log 2>&1 &",
+			"with the switch memories = false nobody on this machine can switch Codex's memories on (they are off as it comes). To make them, Codex sends earlier sessions to a model, and no hook is asked about that. What a command that you typed with ! printed stands in there as it came.",
 			"take the claimtag plugin out of Codex when you use them: Codex runs both otherwise, and says every refusal twice.",
 			"requirements that an organisation sends to Codex, or sets through device management, come before this file.",
 		},
@@ -308,8 +309,9 @@ func installSystem(name string, yes bool) error {
 	if weak != "" {
 		fmt.Println("Note: " + weak)
 	}
-	if _, note := s.pinChanges(); note != "" {
-		fmt.Println("Note: " + note)
+	_, notes := s.pinChanges()
+	for _, n := range notes {
+		fmt.Println("Note: " + n)
 	}
 	if len(changes) == 0 {
 		fmt.Println("\nNothing to write: " + s.files() + " already holds what claimtag would add.")

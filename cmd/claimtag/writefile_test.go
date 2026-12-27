@@ -285,7 +285,7 @@ func TestAFileThatCannotBeWrittenStopsNoOther(t *testing.T) {
 	if out, err := quiet(t, func() error { return applyChanges(changes, true) }); !errors.Is(err, os.ErrPermission) {
 		t.Errorf("taking out: %v\n%s", err, out)
 	}
-	if got := names(); got != ".codex/hooks.json" {
+	if got := names(); got != ".codex/config.toml .codex/hooks.json" { // the first is in recap.go
 		t.Errorf("left behind: %s", got)
 	}
 }

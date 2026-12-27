@@ -29,6 +29,9 @@ type Hint struct {
 	Getenv func(string) string // the hook's environment
 	Cwd    string              // the hook's working folder
 	Home   string              // the owner's home folder; Run fills it in
+	// StartedAs returns the first words of the command line of the tool, or
+	// none when the system does not tell them.
+	StartedAs func(program string) []string
 }
 
 // Answer is what the hook gives back to the tool.
@@ -291,6 +294,7 @@ func patchPaths(patch string) []string {
 
 type claudeEvent struct {
 	Event    string         `json:"hook_event_name"`
+	Source   string         `json:"source"`
 	Cwd      string         `json:"cwd"`
 	Tool     string         `json:"tool_name"`
 	Input    map[string]any `json:"tool_input"`
@@ -404,13 +408,14 @@ func init() {
 			name := hint.named(c.Event)
 			switch name {
 			case "SessionStart":
-				ev.Kind = SessionStart
+				ev.Kind, ev.Session, ev.Unasked = SessionStart, claudeSession(c.Transcript), claudeUnasked
 			case "UserPromptSubmit":
 				ev.Kind, ev.Prompt = Prompt, c.Prompt
 				ev.Calls, ev.Notice = claudeNotice(c.Prompt, c.Transcript)
 				ev.Files = claudeFiles(hint.Home, c.Transcript, hint.Getenv)
 				ev.Files.Mentions = claudeMentions(hint.Home, hint.Getenv)
 				ev.Session = claudeSession(c.Transcript)
+				ev.Session.Back += claudeUntil
 			case "PreCompact":
 				ev.Kind, ev.Prompt, ev.Compact = Prompt, c.Instructions, true
 				ev.Files = claudeFiles(hint.Home, c.Transcript, hint.Getenv)
@@ -432,7 +437,7 @@ func init() {
 				toolEvent(&ev, c.Tool, c.Input) // which file it read, which command it ran
 				ev.Kind, ev.Output = PostTool, c.Response
 			case "PostToolBatch":
-				ev.Kind, ev.Back = Batch, "A plugin cannot mask such output, and it has not been sent. "+claudeBack+
+				ev.Kind, ev.Back = Batch, "A plugin cannot mask such output, and it has not been sent. "+claudeBack+claudeUntil+
 					" To have such output masked instead of this, set up the hooks for the whole machine: claimtag agents install claude-code --system."
 				for _, call := range c.Calls {
 					one := Event{Kind: PostTool, Output: call.Response}
@@ -450,11 +455,17 @@ func init() {
 			}
 			switch ev.Kind {
 			case SessionStart:
-				if d.Context == "" {
+				out := map[string]any{}
+				if d.Context != "" {
+					out["hookSpecificOutput"] = map[string]any{"hookEventName": "SessionStart", "additionalContext": d.Context}
+				}
+				if d.Warn != "" {
+					out["systemMessage"] = d.Warn // shown to the user, and not to the model
+				}
+				if len(out) == 0 {
 					return Answer{}
 				}
-				return jsonAnswer(map[string]any{"hookSpecificOutput": map[string]any{
-					"hookEventName": "SessionStart", "additionalContext": d.Context}})
+				return jsonAnswer(out)
 			case Changed:
 				if !d.Deny {
 					return Answer{}
@@ -526,10 +537,13 @@ func init() {
 				if c.Transcript == "" {
 					ev.Warning, ev.Lacks = codexNoFile, "without a file of the session (--ephemeral): the folder and the terminal of a command are not known, nor what went out in a turn"
 				}
+				if c.Transcript == "" && c.Source == "fork" {
+					ev.Warning = codexSideNote
+				}
 			case "UserPromptSubmit":
 				ev.Kind, ev.Prompt = Prompt, c.Prompt
 				ev.Files = codexFiles(hint.Home, hint.Getenv)
-				ev.Session = codexSession(c.Transcript)
+				ev.Session, ev.Stays = codexHeld(c, hint), codexStays
 				ev.Session.Given = func() []Event { return codexCutOff(c.Transcript) }
 			case "Stop", "SubagentStop":
 				ev.Kind = Ended
@@ -540,7 +554,7 @@ func init() {
 			case "PreCompact":
 				ev.Kind, ev.Compact = Prompt, true
 				ev.Files = codexFiles(hint.Home, hint.Getenv)
-				ev.Session = codexSession(c.Transcript)
+				ev.Session = codexHeld(c, hint)
 			case "PreToolUse":
 				ev.Kind, ev.Tool = PreTool, c.Tool
 				switch c.Tool { // instruction files are read at the start alone

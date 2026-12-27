@@ -177,7 +177,7 @@ func codexTurn(name, turn string, most int) []Event {
 			size, out = size-len(flatten(out[0].Output)), out[1:]
 		}
 	}, `_call"`, `_call_output"`)
-	return out
+	return append(out, codexTyped(name, turn)...)
 }
 
 // codexCutOff returns what the model was given in the turn before a prompt, if
@@ -218,6 +218,8 @@ func ended(ev Event, v Vault, p Policy) Decision {
 	why := "The hook for output had no say in it: it may have failed, or have taken too long."
 	if slices.Contains(from, runningOut) {
 		why = "Codex asks no hook about what a command prints before it ends. To close this gap: claimtag agents install codex --system, or start Codex with: claimtag run --gate -- codex"
+	} else if slices.Contains(from, typedCommand) {
+		why = "Codex asks no hook about such output when the model is at work while you type the command, or when a /goal comes after it. To close this gap, start Codex with: claimtag run --gate -- codex"
 	}
 	v.Note("see-output", "error", "went to the model past the hooks: the output of "+from[0]+" held "+wentWith(d))
 	return Decision{Found: d.Found, Hidden: d.Hidden, Warn: "claimtag: a secret has gone to the model. The output of " + strings.Join(from, " and of ") + " held " + d.what() +

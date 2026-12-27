@@ -907,14 +907,14 @@ func TestSetUpEveryTool(t *testing.T) {
 		files = append(files, f)
 	}
 	slices.Sort(files)
-	if !reflect.DeepEqual(files, []string{".codex/hooks.json", ".config/crush/crush.json", ".qwen/settings.json"}) {
+	if !reflect.DeepEqual(files, []string{".codex/config.toml", ".codex/hooks.json", ".config/crush/crush.json", ".qwen/settings.json"}) {
 		t.Errorf("%v", files)
 	}
 	if out, _ := quiet(t, func() error { return installAll(installOpts{user: true}, true) }); !strings.Contains(out, "every tool is set up already") {
 		t.Errorf("a second run:\n%s", out)
 	}
 	changes, err := removals("all", installOpts{user: true})
-	if err != nil || len(changes) != 3 {
+	if err != nil || len(changes) != 4 {
 		t.Fatal(changes, err)
 	}
 	quiet(t, func() error { return applyChanges(changes, true) })

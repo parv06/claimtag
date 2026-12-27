@@ -126,6 +126,11 @@ type Event struct {
 	// SessionNote, Warning what the user is told, and Lacks what the log says
 	// of what cannot be seen in this session.
 	Advice, Warning, Lacks string
+	// Unasked are the commands of the tool that send the session to a model and
+	// ask no hook, for a Session that is taken up again. Stays says what becomes
+	// of the text of a prompt that is refused, in a tool that keeps it. See
+	// side.go.
+	Unasked, Stays string
 	// Form tells the forms of a tool's events apart, for its adapter.
 	Form string
 	// Guest is the tool that sent the event, where it is another one than the
@@ -1143,6 +1148,7 @@ const SessionNote = `claimtag has joined this session and is registered as its s
 func Decide(ev Event, v Vault, p Policy) Decision {
 	switch ev.Kind {
 	case SessionStart:
+		ev.Warning = strings.TrimSpace(ev.Warning + " " + takenUp(ev, v, p))
 		note := SessionNote + ev.Advice
 		n, broker, err := v.Summary()
 		switch {
@@ -1189,10 +1195,10 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 			reason := "claimtag stopped this prompt: it contains the original of " + names(found) +
 				". Nothing was sent. Write the mask in its place and send the prompt again."
 			v.Note("block-prompt", "refused", "the prompt held an original")
-			return Decision{Deny: true, Reason: reason, Found: found}
+			return ev.stays(Decision{Deny: true, Reason: reason, Found: found})
 		}
 		if d := promptGuess(ev.Prompt, v, p); d.Deny {
-			return d
+			return ev.stays(d)
 		}
 		if d := contents(ev, v, p); d.Deny {
 			return d

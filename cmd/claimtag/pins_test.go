@@ -8,24 +8,31 @@ import (
 	"testing"
 )
 
-const bothPins = "hooks = true # claimtag: no option, setting or project switches the hooks off\nunified_exec = false # claimtag: output goes out when a command has ended, so the hooks see all of it\n"
+const (
+	hooksPin    = "hooks = true # claimtag: no option, setting or project switches the hooks off\n"
+	execPin     = "unified_exec = false # claimtag: output goes out when a command has ended, so the hooks see all of it\n"
+	memoriesPin = "memories = false # claimtag: earlier sessions are not sent out again, past every hook\n"
+	allPins     = hooksPin + execPin + memoriesPin
+)
 
 // The administrator's own requirements stay as they are, to the last byte.
 func TestPins(t *testing.T) {
-	block := pinHead + "\n[features]\n" + bothPins
+	block := pinHead + "\n[features]\n" + allPins
 	for _, c := range []struct{ what, before, after string }{
 		{"no file", "", block},
 		{"other requirements", "allowed_approval_policies = [\"on-request\"]\n\n[mcp_servers.docs]\nurl = \"https://x.test\"\n", "allowed_approval_policies = [\"on-request\"]\n\n[mcp_servers.docs]\nurl = \"https://x.test\"\n\n" + block},
-		{"features of its own", "[features] # ours\nbrowser_use = false\n\n[rules]\nprefix_rules = []\n", "[features] # ours\n" + bothPins + "browser_use = false\n\n[rules]\nprefix_rules = []\n"},
-		{"features as the last line", "a = 1\n[features]", "a = 1\n[features]\n" + bothPins},
-		{"a quoted name", "[ \"features\" ]\nx = false\n", "[ \"features\" ]\n" + bothPins + "x = false\n"},
-		{"one is there", "[features]\nhooks = true\n", "[features]\n" + bothPins[strings.Index(bothPins, "unified"):] + "hooks = true\n"},
-		{"both are there", "[features]\nhooks = true\nunified_exec = false\n", "[features]\nhooks = true\nunified_exec = false\n"},
-		{"both are there in another form", "features = { hooks = true, unified_exec = false }\n", "features = { hooks = true, unified_exec = false }\n"},
+		{"features of its own", "[features] # ours\nbrowser_use = false\n\n[rules]\nprefix_rules = []\n", "[features] # ours\n" + allPins + "browser_use = false\n\n[rules]\nprefix_rules = []\n"},
+		{"features as the last line", "a = 1\n[features]", "a = 1\n[features]\n" + allPins},
+		{"a quoted name", "[ \"features\" ]\nx = false\n", "[ \"features\" ]\n" + allPins + "x = false\n"},
+		{"one is there", "[features]\nhooks = true\n", "[features]\n" + execPin + memoriesPin + "hooks = true\n"},
+		{"two are there", "[features]\nhooks = true\nunified_exec = false\n", "[features]\n" + memoriesPin + "hooks = true\nunified_exec = false\n"},
+		{"all are there", "[features]\nhooks = true\nunified_exec = false\nmemories = false\n", "[features]\nhooks = true\nunified_exec = false\nmemories = false\n"},
+		{"all are there in another form", "features = { hooks = true, unified_exec = false, memories = false }\n", "features = { hooks = true, unified_exec = false, memories = false }\n"},
 		{"a table below it", "[features.apps]\nx = true\n", "[features.apps]\nx = true\n\n" + block},
 		{"a text that looks like the table", "note = \"\"\"\n[features]\nhooks = false\n\"\"\"\n", "note = \"\"\"\n[features]\nhooks = false\n\"\"\"\n\n" + block},
-		{"the administrator wants the other tool", "[features]\nunified_exec = true\n", "[features]\n" + bothPins[:strings.Index(bothPins, "unified")] + "unified_exec = true\n"},
-		{"a byte order mark", "\ufeff[features]\nx = false\n", "\ufeff[features]\n" + bothPins + "x = false\n"},
+		{"the administrator wants the other tool", "[features]\nunified_exec = true\n", "[features]\n" + hooksPin + memoriesPin + "unified_exec = true\n"},
+		{"the administrator wants memories", "[features]\nmemories = true\n", "[features]\n" + hooksPin + execPin + "memories = true\n"},
+		{"a byte order mark", "\ufeff[features]\nx = false\n", "\ufeff[features]\n" + allPins + "x = false\n"},
 	} {
 		for _, eol := range []string{"\n", "\r\n"} {
 			if eol != "\n" && !strings.Contains(c.before, "\n") {
@@ -33,7 +40,7 @@ func TestPins(t *testing.T) {
 			}
 			before, want := strings.ReplaceAll(c.before, "\n", eol), strings.ReplaceAll(c.after, "\n", eol)
 			out, added, left, err := pinned([]byte(before))
-			if err != nil || string(out) != want || (len(added) > 0) != (before != want) || (len(left) > 0) != strings.Contains(before, "unified_exec = true") {
+			if err != nil || string(out) != want || (len(added) > 0) != (before != want) || (len(left) > 0) != (strings.Contains(before, "unified_exec = true") || strings.Contains(before, "memories = true")) {
 				t.Errorf("%s: %v, left %v\n%s\nwant\n%s", c.what, err, left, out, want)
 				continue
 			}
@@ -64,6 +71,8 @@ func TestPinsThatCannotBeSet(t *testing.T) {
 		"[features]\nx = 1\n[features]\ny = 1\n",
 		"[features]\nhooks = \"yes\"\n",
 		"[features]\nunified_exec = \"no\"\n",
+		"[features]\nmemories = \"no\"\n",
+		"features = { hooks = true, unified_exec = false }\n",
 	} {
 		if out, added, _, err := pinned([]byte(before)); err == nil {
 			t.Errorf("%q becomes %q (%q)", before, out, added)
@@ -81,7 +90,7 @@ func TestPinsThatCannotBeSet(t *testing.T) {
 		return applyChanges(changes, true)
 	})
 	raw, _ := os.ReadFile(pins)
-	if err != errNotWritten || string(raw) != "features = {}\n" || !strings.Contains(out, "unified_exec = false") || !strings.Contains(out, "hooks = true") {
+	if err != errNotWritten || string(raw) != "features = {}\n" || !strings.Contains(out, "unified_exec = false") || !strings.Contains(out, "hooks = true") || !strings.Contains(out, "memories = false") {
 		t.Errorf("%v\n%s\n%s", err, out, raw)
 	}
 	if _, err := os.Stat(file); err != nil {
@@ -93,7 +102,7 @@ func TestPinsThatCannotBeSet(t *testing.T) {
 func TestPinsAndTheSwitchesOfOthers(t *testing.T) {
 	out, _, _, _ := pinned(nil)
 	back, took := unpinned(append(out, "computer_use = false\n"...))
-	if string(back) != "[features]\ncomputer_use = false\n" || len(took) != 2 {
+	if string(back) != "[features]\ncomputer_use = false\n" || len(took) != 3 {
 		t.Errorf("%q", back)
 	}
 	back, _ = unpinned(append(out, "\n[rules]\nprefix_rules = []\n"...))
@@ -103,6 +112,45 @@ func TestPinsAndTheSwitchesOfOthers(t *testing.T) {
 	for _, theirs := range []string{"[features]\nhooks = true\nunified_exec = false\n", "note = '''\nhooks = true # claimtag: x\n'''\n", ""} {
 		if back, took := unpinned([]byte(theirs)); string(back) != theirs || len(took) != 0 {
 			t.Errorf("not claimtag's: %q %q", back, took)
+		}
+	}
+}
+
+// A machine that an older claimtag has set up holds two of the switches. A new
+// run adds the third, and all three come out again.
+func TestPinsOfAnOlderClaimtag(t *testing.T) {
+	older := pinHead + "\n[features]\n" + hooksPin + execPin
+	out, added, _, err := pinned([]byte(older))
+	if err != nil || len(added) != 1 || !strings.Contains(string(out), "[features]\n"+memoriesPin+hooksPin+execPin) {
+		t.Fatalf("%v %q\n%s", err, added, out)
+	}
+	if back, took := unpinned(out); len(took) != 3 || strings.TrimSpace(string(back)) != "" {
+		t.Errorf("%q stays, %q came out", back, took)
+	}
+}
+
+// What the administrator wants another way stays, and the one who installs is
+// told of each such switch what follows from it.
+func TestNotesOnPins(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "hooks.json")
+	at(t, "codex", file)
+	pins := filepath.Join(filepath.Dir(file), "requirements.toml")
+	for text, want := range map[string][]string{
+		"":                                  nil,
+		"[features]\nmemories = true\n":     {"memories = true", "earlier sessions"},
+		"[features]\nunified_exec = true\n": {"unified_exec = true", "goes on running"},
+		"[features]\nmemories = true\nunified_exec = true\n": {"unified_exec = true", "goes on running", "memories = true", "earlier sessions"},
+	} {
+		os.WriteFile(pins, []byte(text), 0o644)
+		_, notes := systemSetups["codex"].pinChanges()
+		all := strings.Join(notes, "\n")
+		for _, part := range want {
+			if !strings.Contains(all, part) {
+				t.Errorf("%q: %q is missing in %q", text, part, all)
+			}
+		}
+		if len(notes) != len(want)/2 {
+			t.Errorf("%q: %q", text, notes)
 		}
 	}
 }

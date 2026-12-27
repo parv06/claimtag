@@ -15,12 +15,14 @@ up, too.
 
 import base64
 import fcntl
+import glob
 import json
 import os
 import pty
 import re
 import select
 import shutil
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -259,7 +261,7 @@ def type_lines(command, env, standin, lines, ready):
     return seen, re.sub(r"\s+", " ", re.sub(moves, b" ", b"".join(screen)).decode("utf-8", "replace"))
 
 
-KEYS = {"<esc>": b"\x1b", "<enter>": b"\r"}
+KEYS = {"<esc>": b"\x1b", "<enter>": b"\r", "<ctrl-u>": b"\x15"}
 
 
 def as_an_editor(command, env, prompts):
@@ -365,13 +367,16 @@ def claude_window(kind):
         json.dump({"hasCompletedOnboarding": True, "theme": "dark", "customApiKeyResponses": {"approved": [CLAUDE_KEY[-20:]], "rejected": []},
                    "projects": {PROJECT: {"hasTrustDialogAccepted": True, "hasCompletedProjectOnboarding": True}}}, f)
     os.chown(config, 1000, 1000)
-    return through_gate(kind, ["claude"]) + claude_plugin(kind), CLAUDE_ENV
+    return through_gate(kind, ["claude"]) + claude_plugin(kind) + ["--permission-mode", "default", "--allowedTools", "Bash"], CLAUDE_ENV
 
 
 # What is typed, and for each set-up: after each line, are there requests, and
 # has a secret left? The output of a command typed with "!" is told to no
 # hook. With the plugin alone it goes out, which is why the settings are
-# needed. "/btw" is told to no hook either.
+# needed. "/btw" is told to no hook either, and neither are "/rename" and
+# "/subtask": they send what stands in the session by then.
+SENT_BESIDE = {kind: [(True, False), (False, False), (True, True)] for kind in ("plugin and settings", "user", "system")}
+SENT_BESIDE["none"], SENT_BESIDE["gate"] = [(True, False), (True, True), (True, True)], [(True, False)] * 3
 CLAUDE_TYPED = {
     "a command typed with !": (("! cat config.yaml", "go on", "/compact"), {
         "none": [(True, True), (True, True), (True, True)], "plugin": [(True, True), (False, True), (False, True)],
@@ -379,6 +384,12 @@ CLAUDE_TYPED = {
         "gate": [(True, False), (True, False), (True, False)]}),
     "a side question with /btw": (("hello", "/btw is password: " + UNKNOWN + " right?"), {
         "none": [(True, False), (True, True)], "system": [(True, False), (True, True)], "gate": [(True, False), (True, False)]}),
+    "/rename after a command typed with !": (("hello", "! cat config.yaml", "/rename"), SENT_BESIDE),
+    "/subtask after a command typed with !": (("hello", "! cat config.yaml", "/subtask look at the shop"), SENT_BESIDE),
+    # With the hooks of the machine the output of such a call is masked.
+    "/btw after a call that failed": (("look", "/btw what is the key?"), {
+        "none": [(True, True), (True, True)], "user": [(True, False), (True, True)], "system": [(True, False), (True, False)], "gate": [(True, False), (True, False)]},
+                                      [{"calls": [("Bash", {"command": "cat config.yaml notes.txt; exit 3", "description": "look"})]}]),
 }
 
 
@@ -483,12 +494,12 @@ def claude(names):
             failed += tell(kind, name, problems)
             if s.breaks:
                 claude_setup(kind)
-        for name, (lines, want) in CLAUDE_TYPED.items():
+        for name, (lines, want, *steps) in CLAUDE_TYPED.items():
             if kind in want and wanted(names, kind, name):
                 command, env = claude_window(kind)
                 gap = " (a known gap: it is sent)" if kind != "none" and want[kind][-1][1] else ""
                 played += 1
-                failed += try_typing(kind, standin, command, env, "\u276f", name, lines, want[kind], gap)
+                failed += try_typing(kind, standin, command, env, "\u276f", name, lines, want[kind], gap, steps=steps[0] if steps else ())
     return played, failed
 
 
@@ -679,7 +690,50 @@ CODEX_TYPED = {
                                                     [{"calls": [run("cat config.yaml notes.txt; sleep 1", yield_time_ms=500)]}], {"plugin": TOLD, "user": TOLD}),
     "a turn that is cut off": (("look", "<esc>", "go on"), {"user": [(True, True), (False, True), (True, True)]},
                                [{"calls": [run("cat config.yaml notes.txt; sleep 30", yield_time_ms=500)]}, {"calls": [run("sleep 20", yield_time_ms=20000)]}], {"user": TOLD}),
+    # What Codex sends beside the conversation. A side chat does ask the hook for
+    # prompts, and names no file of the session.
+    "a side chat after a command typed with !": (("hello", "!cat config.yaml", "/side look at the shop"), dict(
+        {kind: [(True, False), (False, False), (False, False)] for kind in BOTH}, none=[(True, False), (False, False), (True, True)], gate=[(True, False), (False, False), (True, False)])),
+    "a goal after a command typed with !": (("hello", "!cat config.yaml", "/goal look at the shop"), dict(
+        {kind: [(True, False), (False, False), (True, True)] for kind in ("none",) + BOTH}, gate=[(True, False), (False, False), (True, False)]),
+                                            (), {kind: TOLD for kind in BOTH}),
+    # The text of a prompt that was stopped stays in the window. Codex switches the
+    # hooks off for a recap, and cannot do that with those of the machine.
+    "a recap after a prompt that was stopped": (("hello", "the password: " + UNKNOWN + " is mine", "<ctrl-u>", "/recap"), {
+        "none": [(True, False), (True, True), (False, True), (True, True)], "user": [(True, False), (False, False), (False, False), (True, True)],
+        "system": [(True, False), (False, False), (False, False), (False, False)], "gate": [(True, False), (True, False), (False, False), (True, False)]},
+                                                (), {"system": "Could not generate a recap"}),
 }
+
+
+MEMORIES = "memories of an earlier session"
+
+
+def codex_memories(kind, standin):
+    """A user has switched memories on. When a session starts, Codex sends those
+    to a model that were left alone for a while. No hook is told, so the set-up
+    for the whole machine keeps memories off."""
+    codex_setup(kind)
+    fresh_project()
+    with open(CODEX + "/config.toml", "a") as f:
+        f.write("[features]\nmemories = true\n[memories]\nmin_rollout_idle_hours = 1\n")
+    command = through_gate(kind, ["codex", "--no-daemon"]) + codex_flags(kind)
+    standin.play([])
+    type_lines(command, CODEX_ENV, standin, ("hello", "!cat notes.txt", "/quit"), "for shortcuts")
+    for name in glob.glob(CODEX + "/**/*.sqlite", recursive=True):
+        sessions = sqlite3.connect(name)  # they are two hours older now
+        for column in [c[1] for c in sessions.execute("pragma table_info(threads)")]:
+            if re.fullmatch("(updated|created|recency)_at(_ms)?", column):
+                sessions.execute("update threads set %s = %s - %d" % (column, column, 7200000 if column.endswith("_ms") else 7200))
+        sessions.commit()
+        sessions.close()
+        for part in glob.glob(name + "*"):
+            os.chown(part, 1000, 1000)
+    standin.play([])
+    type_lines(command, CODEX_ENV, standin, ("hi there", "<ctrl-u>", "<ctrl-u>", "<ctrl-u>"), "for shortcuts")
+    out, text = judge(standin)
+    seen, want = ("Memory Writing Agent" in text, bool(out)), {"none": (True, True), "user": (True, True), "system": (False, False), "gate": (True, False)}[kind]
+    return tell(kind, MEMORIES + (" (a known gap: it is sent)" if kind == "user" else ""), [] if seen == want else ["asked for a memory, a secret left: %r" % (seen,)])
 
 
 def codex(names):
@@ -699,8 +753,12 @@ def codex(names):
         for name, (lines, want, *more) in CODEX_TYPED.items():
             if kind in want and wanted(names, kind, name):
                 steps, shows = more or ((), {})
+                gap = " (a known gap: it is sent)" if kind in BOTH and want[kind][-1][1] else ""
                 played += 1
-                failed += try_typing(kind, standin, through_gate(kind, ["codex", "--no-daemon"]) + codex_flags(kind), CODEX_ENV, "for shortcuts", name, lines, want[kind], steps=steps, shows=shows.get(kind))
+                failed += try_typing(kind, standin, through_gate(kind, ["codex", "--no-daemon"]) + codex_flags(kind), CODEX_ENV, "for shortcuts", name, lines, want[kind], gap, steps=steps, shows=shows.get(kind))
+        if kind in ("none", "gate", "user", "system") and wanted(names, kind, MEMORIES):
+            played += 1
+            failed += codex_memories(kind, standin)
     return played, failed
 
 
