@@ -17,13 +17,18 @@ import (
 
 // escapeByte is the character that takes the special meaning from the next
 // one: the backslash in sh, the backtick in PowerShell. On Windows a
-// backslash is part of a path.
-func escapeByte() byte {
-	if backslashes {
+// backslash is part of a path, but not to Git Bash.
+func escapeByte(windows bool) byte {
+	if windows {
 		return '`'
 	}
 	return '\\'
 }
+
+// bashToo reports whether a line has to be read in one more way: on Windows it
+// may be run by PowerShell and cmd.exe, or by Git Bash, which takes a backslash
+// away. "gr\ep -r x ~" searches the home folder then.
+func bashToo(text string) bool { return backslashes && strings.IndexByte(text, '\\') >= 0 }
 
 // shellCommands splits a command line into its simple commands, each a
 // list of words. Operators such as ; | && ( ) and line breaks end a simple
@@ -77,6 +82,15 @@ const maxGroups = 8
 
 func simpleCommands(text string, depth int) []simple { return new(lexer).commands(text, depth) }
 
+// inAnyShell returns the commands of a line in each way that bashToo speaks of.
+func inAnyShell(text string) []simple {
+	cmds := simpleCommands(text, 0)
+	if bashToo(text) {
+		cmds = append(cmds, (&lexer{sh: true}).commands(text, 0)...)
+	}
+	return cmds
+}
+
 // maxStarts is how many places are looked at where a shell may begin anew.
 const maxStarts = 16
 
@@ -99,6 +113,8 @@ type lexer struct {
 	// takes off: it counts when the word is read again, by eval. And braces round
 	// commands need no blanks.
 	zsh bool
+	// sh: on Windows, the line is read as Git Bash does. Elsewhere it is anyway.
+	sh bool
 
 	// What it comes across. remark: a comment that the two would read in
 	// different ways ("# don't"). unclosed: a quote or a group that never ends.
@@ -152,7 +168,8 @@ func (l *lexer) commands(text string, depth int) []simple {
 		// begins no variable: '$', "\$", "$" before a blank. For eval it does.
 		dollar = -1
 	)
-	esc := escapeByte()
+	windows := backslashes && !l.sh
+	esc := escapeByte(windows)
 	breaks := func(from, to int) {
 		if to = min(to, len(text)); depth == 0 && from < to && len(l.starts) < maxStarts {
 			if i := strings.IndexByte(text[from:to], '\n'); i >= 0 {
@@ -244,7 +261,7 @@ func (l *lexer) commands(text string, depth int) []simple {
 				continue
 			}
 		}
-		if backslashes && doubtful(text[i:]) {
+		if windows && doubtful(text[i:]) {
 			// Git Bash runs what stands between two backticks.
 			l.unsure, runs, cmd.cut = true, runs || c == '`', cmd.cut || c == '`'
 		}
@@ -265,7 +282,7 @@ func (l *lexer) commands(text string, depth int) []simple {
 		case l.whole && (c == '`' || strings.HasPrefix(text[i:], "$(")):
 			var end int
 			if c == '$' {
-				end = groupEnd(text, i+1, 0)
+				end = groupEnd(text, i+1, 0, esc)
 			} else {
 				end = ticksEnd(text, i)
 			}
@@ -276,11 +293,11 @@ func (l *lexer) commands(text string, depth int) []simple {
 			// "<(...)" and ">(...)": the program gets the name of a pipe.
 			read.WriteString("/dev/fd/63")
 			open = true
-			i = groupEnd(text, i+1, 0) - 1
+			i = groupEnd(text, i+1, 0, esc) - 1
 		case l.whole && c == '(' && !open && len(cmd.words) > 0:
 			// "(...)" behind a word is "$(...)" in fish and PowerShell, and a
 			// pattern in zsh.
-			end := groupEnd(text, i, 0)
+			end := groupEnd(text, i, 0, esc)
 			read.WriteString("$" + text[i:end])
 			open, runs = true, true
 			i = end - 1
@@ -290,7 +307,7 @@ func (l *lexer) commands(text string, depth int) []simple {
 				asIs(text[i : i+1])
 				open = true
 			}
-		case c == esc && !backslashes: // the last character: zsh drops it
+		case c == esc && !windows: // the last character: zsh drops it
 			l.unsure = true
 		case c == '\'':
 			open = true
@@ -306,7 +323,7 @@ func (l *lexer) commands(text string, depth int) []simple {
 			breaks(i, i+1+end)
 			asIs(text[i+1 : i+1+end])
 			i += end + 1
-			l.unsure = l.unsure || backslashes || text[i-1] == '\\' // cmd.exe has no such quotes, and in fish \' does not end them
+			l.unsure = l.unsure || windows || text[i-1] == '\\' // cmd.exe has no such quotes, and in fish \' does not end them
 		case c == '$' && open && behindDollar(i) > 0:
 			varies = true
 			i += behindDollar(i) - 1
@@ -316,7 +333,7 @@ func (l *lexer) commands(text string, depth int) []simple {
 				asIs("$")
 				open = true
 			}
-		case c == '$' && i+1 < len(text) && text[i+1] == '\'' && !backslashes:
+		case c == '$' && i+1 < len(text) && text[i+1] == '\'' && !windows:
 			// $'...': the escapes of C, which a shell undoes.
 			open = true
 			end := i + 2
@@ -339,7 +356,7 @@ func (l *lexer) commands(text string, depth int) []simple {
 			atQuote(i)
 			from := i
 			for i++; i < len(text) && text[i] != '"'; i++ {
-				if backslashes && doubtful(text[i:]) {
+				if windows && doubtful(text[i:]) {
 					l.unsure, runs = true, runs || text[i] == '`'
 				}
 				if text[i] == esc && i+1 < len(text) && strings.IndexByte("\"\\$`\n", text[i+1]) >= 0 {
@@ -358,7 +375,7 @@ func (l *lexer) commands(text string, depth int) []simple {
 				if strings.HasPrefix(text[i:], "$(") {
 					// The quotes in here are others than those around it.
 					runs = true
-					end := groupEnd(text, i+1, 0)
+					end := groupEnd(text, i+1, 0, esc)
 					inQuotes(text[i:end])
 					i = end - 1
 					continue
@@ -456,7 +473,7 @@ func (l *lexer) commands(text string, depth int) []simple {
 		case c == '&' && strings.HasPrefix(text[i:], "&>"): // "&>FILE" is one redirection
 			endWord()
 			l.unsure = l.unsure || idle
-		case c == '\n' || c == ';' || c == '|' || c == '&' || c == '(' || c == ')' || c == '`' && !backslashes:
+		case c == '\n' || c == ';' || c == '|' || c == '&' || c == '(' || c == ')' || c == '`' && !windows:
 			endWord()
 			l.unsure = l.unsure || target || source // a redirection to nowhere, or "<(...)", which not every shell has
 			target, source = false, false
@@ -628,9 +645,9 @@ func ticksEnd(text string, i int) int {
 }
 
 // groupEnd returns the place behind the ")" that ends the group whose "(" is
-// at i. Quotes, groups in the group and here-documents are passed over.
-func groupEnd(text string, i, depth int) int {
-	esc := escapeByte()
+// at i. Quotes, groups in the group and here-documents are passed over. esc
+// takes the special meaning from the next character.
+func groupEnd(text string, i, depth int, esc byte) int {
 	var docs []hereDoc
 	level := 0
 	for ; i < len(text); i++ {
@@ -651,7 +668,7 @@ func groupEnd(text string, i, depth int) int {
 					if depth >= maxGroups {
 						return len(text)
 					}
-					i = groupEnd(text, i+1, depth+1) - 1
+					i = groupEnd(text, i+1, depth+1, esc) - 1
 				}
 			}
 		case c == '(':
@@ -803,7 +820,7 @@ func filled(text, with string) string {
 			b.WriteByte(text[i])
 		case rest[0] == '(':
 			fill()
-			i = groupEnd(text, i+1, 0) - 1
+			i = groupEnd(text, i+1, 0, escapeByte(backslashes)) - 1
 		case rest[0] == '{':
 			end := 1
 			for level := 1; end < len(rest); end++ {

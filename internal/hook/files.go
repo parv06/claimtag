@@ -204,7 +204,7 @@ func printed(command, cwd string, p Policy) []string { return printedIn(command,
 func printedIn(command, at string, p Policy, depth int) []string {
 	var out []string
 	vars := map[string]string{"PWD": at}
-	for _, cmd := range simpleCommands(command, 0) {
+	for _, cmd := range inAnyShell(command) {
 		var words []string
 		for _, w := range cmd.words {
 			if w.doc {

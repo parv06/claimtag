@@ -143,6 +143,8 @@ A protected name in a text that no program opens is no reason to refuse: the mes
 
 A variable that the line does not set, and the output of a command, are read as any text and as nothing at all: `cat ~/.ss"$X"h/id_rsa`, `grep -r $(cat list) ~`.
 
+On Windows a line with a backslash is read in two ways: as PowerShell and cmd.exe do, to which it is part of a path, and as Git Bash does, which takes it away. `gr\ep -r x ~` and `cat ~/.s\sh/id_rsa` are refused.
+
 The programs that count as going through a whole tree: `find`, `bfs`, `fd`, `rg`, `ag`, `ack`, `ug`, `rgrep`, `tree`, `du`, `ncdu`, `tar`, `7z`, `rar`, `rsync`, `rclone`, `git grep`, `aws s3 sync`, `gsutil rsync`, `docker cp`, `kubectl cp`, `python3 -m zipfile` and `-m tarfile`, and with the option that makes them do so `grep -r`, `ls -R`, `cp -r`, `scp -r`, `diff -r`, `zip -r`, `gzip -r`, `zstd -r`, `aws s3 cp --recursive`, `gsutil cp -r`, and on Windows `Get-ChildItem -Recurse`, `Copy-Item -Recurse`, `findstr /s`, `xcopy /s`, `robocopy /s`. The option counts in every form these programs take: `-rn`, `-1R`, `-rA3`, `--recurs`, `-d recurse`. A folder that comes through a pipe counts, too: `echo ~ | xargs grep -r x`. The folder that a copy goes to is not one that it reads: `cp -r x .` passes everywhere. The program is looked for where a shell would run it, also after `sudo`, `env`, `xargs`, `timeout` and their like, so `echo find` and `apt install tree` are not searches.
 
 When a search is refused for starting above a protected path, the answer names the folder it started in and the protected path below it, and tells the model to name the folders it needs. Two consequences are worth knowing:

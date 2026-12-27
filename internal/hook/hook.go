@@ -578,25 +578,31 @@ func (p Policy) lineReaches(r *reader, l *lexer, cmds []simple, text, cwd string
 // others reads a line in the other ways in which a shell may read it. l has cut it
 // into cmds. mark leaves the words out that are texts and no names.
 func (l *lexer) others(text string, cmds []simple, mark bool) (readings [][]simple) {
-	again := func(text string, whole bool) {
-		other := lexer{comments: l.comments, whole: whole}
+	isCut := func(c simple) bool { return c.cut }
+	again := func(text string, whole, sh bool) (cut bool) {
+		other := lexer{comments: l.comments, whole: whole, sh: sh}
 		cmds := other.commands(text, 0)
+		cut = slices.ContainsFunc(cmds, isCut)
 		if mark && !whole && !other.unsure && !other.unclosed {
 			markTexts(cmds)
 		}
 		readings = append(readings, cmds)
+		return cut
 	}
-	cut := slices.ContainsFunc(cmds, func(c simple) bool { return c.cut })
+	cut := slices.ContainsFunc(cmds, isCut)
 	if cut {
-		again(text, true)
+		again(text, true, false)
+	}
+	if bashToo(text) && again(text, false, true) {
+		again(text, true, true)
 	}
 	if l.loose {
 		readings = append(readings, zshReadings(text, l.comments)...)
 	}
 	if dash := inDash(text); dash != text {
-		again(dash, false)
+		again(dash, false, false)
 		if cut {
-			again(dash, true)
+			again(dash, true, false)
 		}
 	}
 	return readings

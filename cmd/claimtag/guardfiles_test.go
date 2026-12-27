@@ -437,6 +437,8 @@ func TestGuardAgainstTheTool(t *testing.T) {
 	refused := []call{
 		{"Write", map[string]any{"file_path": settings, "content": `{"model":"opus"}`}},
 		edit(settings, hooksPart, ""),
+		sh(`cl\aude plugin uninstall claimtag`), // a shell takes the backslash away, Git Bash on Windows too
+		sh(`rm ~/.cl\aude/sett\ings.json`),
 		edit(settings, "/opt/claimtag/bin/claimtag hook", "true"),
 		edit(settings, "{\n", "{\n  \"disableAllHooks\": true,\n"),
 		edit("~/.claude/settings.json", "{\n", "{\n  \"disableAllHooks\": true,\n"),

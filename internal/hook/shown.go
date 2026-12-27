@@ -80,7 +80,7 @@ func lists(ev Event) bool {
 	case len(ev.Search) > 0:
 		return true
 	case ev.Command != "":
-		for _, cmd := range simpleCommands(ev.Command, 0) {
+		for _, cmd := range inAnyShell(ev.Command) {
 			if walk, _, _ := walks(cmd.texts()); walk {
 				return true
 			}

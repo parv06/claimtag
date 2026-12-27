@@ -479,6 +479,16 @@ func (p *watch) lossByCommand(command, at string, depth int) (g *Guarded, lost s
 		zsh := lexer{whole: true, zsh: true}
 		g, lost = p.lossByCommands(zsh.commands(command, 0), command, at, depth)
 	}
+	for _, whole := range []bool{false, true} {
+		if g == nil && lost == "" && bashToo(command) {
+			sh := lexer{whole: whole, sh: true}
+			cmds := sh.commands(command, 0)
+			if !whole && !sh.unsure && !sh.unclosed {
+				markTexts(cmds)
+			}
+			g, lost = p.lossByCommands(cmds, command, at, depth)
+		}
+	}
 	return g, lost
 }
 
