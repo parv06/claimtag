@@ -21,6 +21,11 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # The plugin files for OpenCode, Kilo Code, Amp and Cline are JavaScript.
+      # Their tests are skipped where there is no Node.js of version 22.7 or later.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
       # The gofmt of the Go that go.mod names. A failure names the files.
       - run: |
           files=$("$(go env GOROOT)/bin/gofmt" -l cmd internal rules e2e)
