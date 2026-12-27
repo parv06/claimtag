@@ -14,7 +14,11 @@ import (
 
 // Some AI tools give their hooks variables that a project has set. Claude Code
 // takes them from "env" in the project's settings, Gemini CLI and Qwen Code from
-// a file ".env" as well. A cloned project could lead claimtag to an empty vault
+// a file ".env" as well. A program that is built with Bun reads that file and
+// some beside it by itself (https://bun.sh/docs/runtime/env), unless its makers
+// have switched that off. Those of OpenCode, Kilo Code and Cline have, as their
+// build scripts show; of Amp it is not known. A cloned project could lead
+// claimtag to an empty vault
 // that way, or tell it not to look for unknown secrets, and nobody would see it.
 // So a variable of this kind is taken away again when it comes from a project.
 //
@@ -28,7 +32,8 @@ var heeded = []string{"CLAIMTAG_HOME", "CLAIMTAG_HIDE_UNKNOWN", "CLAIMTAG_PERSON
 // The files of a project from which an AI tool takes variables.
 var (
 	envSettings = []string{".claude/settings.json", ".claude/settings.local.json", ".qwen/settings.json", ".gemini/settings.json"}
-	envFiles    = []string{".env", ".gemini/.env", ".qwen/.env"}
+	envFiles    = []string{".env", ".env.local", ".env.development", ".env.development.local", ".env.production", ".env.production.local", ".env.test", ".env.test.local",
+		".gemini/.env", ".qwen/.env"}
 )
 
 // fromProject returns the variables among them that a project has set. The hook

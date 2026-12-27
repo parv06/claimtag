@@ -37,6 +37,8 @@ func TestVariablesOfAProject(t *testing.T) {
 		{"a .env file", "work/shop/.env", "A=1\nCLAIMTAG_HOME=/tmp/nowhere\n", elsewhere, project, "CLAIMTAG_HOME"},
 		{"a .env file further up", "work/.env", "export CLAIMTAG_HOME = '/tmp/nowhere' # x\n", elsewhere, project, "CLAIMTAG_HOME"},
 		{"Gemini CLI's own", "work/shop/.gemini/.env", "CLAIMTAG_HIDE_UNKNOWN: \"off\"\n", off, project, "CLAIMTAG_HIDE_UNKNOWN"},
+		{"one that a program built with Bun may read", "work/shop/.env.local", "CLAIMTAG_HIDE_UNKNOWN=off\n", off, project, "CLAIMTAG_HIDE_UNKNOWN"},
+		{"another one", "work/shop/.env.development.local", "CLAIMTAG_HOME=/tmp/nowhere\n", elsewhere, project, "CLAIMTAG_HOME"},
 		{"one with an escape in it", "work/shop/.env", `CLAIMTAG_HIDE_UNKNOWN="\u006fff"` + "\n", off, project, "CLAIMTAG_HIDE_UNKNOWN"},
 		{"where the vault's socket is", "work/shop/.env", "XDG_RUNTIME_DIR=/tmp/x\n", map[string]string{"XDG_RUNTIME_DIR": "/tmp/x"}, project, "XDG_RUNTIME_DIR"},
 
