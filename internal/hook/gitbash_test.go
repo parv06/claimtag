@@ -24,6 +24,8 @@ func TestBackslashesOnWindows(t *testing.T) {
 		`eval \$$@X grep -r x ~`:        true,
 		`eval "\$${NOPE}X" grep -r x ~`: true,
 		`eval gr\\ep -r x ~`:            true,
+		`{grep -\r x ~}`:                true, // zsh
+		`o&>\" grep -r x ~`:             true, // dash
 
 		`cat C:\work\notes.txt`:                false,
 		`type notes\a.txt`:                     false,

@@ -579,10 +579,11 @@ func (p Policy) lineReaches(r *reader, l *lexer, cmds []simple, text, cwd string
 // into cmds. mark leaves the words out that are texts and no names.
 func (l *lexer) others(text string, cmds []simple, mark bool) (readings [][]simple) {
 	isCut := func(c simple) bool { return c.cut }
+	loose := l.loose
 	again := func(text string, whole, sh bool) (cut bool) {
 		other := lexer{comments: l.comments, whole: whole, sh: sh}
 		cmds := other.commands(text, 0)
-		cut = slices.ContainsFunc(cmds, isCut)
+		cut, loose = slices.ContainsFunc(cmds, isCut), loose || sh && other.loose
 		if mark && !whole && !other.unsure && !other.unclosed {
 			markTexts(cmds)
 		}
@@ -596,14 +597,17 @@ func (l *lexer) others(text string, cmds []simple, mark bool) (readings [][]simp
 	if bashToo(text) && again(text, false, true) {
 		again(text, true, true)
 	}
-	if l.loose {
-		readings = append(readings, zshReadings(text, l.comments)...)
-	}
 	if dash := inDash(text); dash != text {
 		again(dash, false, false)
 		if cut {
 			again(dash, true, false)
 		}
+		if bashToo(dash) && again(dash, false, true) {
+			again(dash, true, true)
+		}
+	}
+	if loose {
+		readings = append(readings, zshReadings(text, l.comments)...)
 	}
 	return readings
 }
@@ -612,9 +616,14 @@ func (l *lexer) others(text string, cmds []simple, mark bool) (readings [][]simp
 // begins no comment. A command whose name begins with it is a comment all the
 // same, which that zsh takes for a command: there is no such program.
 func zshReadings(text string, comments bool) (out [][]simple) {
-	for _, whole := range []bool{false, true} {
-		l := lexer{comments: comments, zsh: true, whole: whole}
-		out = append(out, slices.DeleteFunc(l.commands(text, 0), func(c simple) bool { return strings.HasPrefix(c.words[0].text, "#") }))
+	for _, sh := range []bool{false, true} {
+		for _, whole := range []bool{false, true} {
+			if sh && !bashToo(text) {
+				break
+			}
+			l := lexer{comments: comments, zsh: true, whole: whole, sh: sh}
+			out = append(out, slices.DeleteFunc(l.commands(text, 0), func(c simple) bool { return strings.HasPrefix(c.words[0].text, "#") }))
+		}
 	}
 	return out
 }
