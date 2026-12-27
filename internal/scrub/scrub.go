@@ -21,10 +21,12 @@ import (
 	"io"
 	"mime"
 	"mime/multipart"
+	"runtime"
 	"strings"
 	"unicode/utf8"
 
 	"claimtag/internal/archive"
+	"claimtag/internal/atonce"
 	"claimtag/internal/detect"
 	"claimtag/internal/match"
 )
@@ -192,6 +194,26 @@ func text(data []byte) bool {
 	return bytes.IndexByte(data[:min(len(data), 8000)], 0) < 0 && utf8.Valid(data)
 }
 
+// ahead searches the texts of a long document at the same time. What it finds
+// stays in the memory, where the search in their order has it from.
+func (s *Scrubber) ahead(texts []item) {
+	var todo []*item
+	size := 0
+	for i := range texts {
+		if t := &texts[i]; t.read && !t.own && len(t.value) > 500 {
+			todo = append(todo, t)
+			size += len(t.value)
+		}
+	}
+	if size < 50_000 {
+		return
+	}
+	atonce.Each(len(todo), min(runtime.GOMAXPROCS(0), 8), func(i int) {
+		h := detect.Hider{Memory: &s.memory}
+		h.LookUnder(todo[i].name, todo[i].value, todo[i].opt)
+	})
+}
+
 // The order in which the texts of a document are looked at.
 const (
 	instructions = iota // and all else that is no part of the conversation
@@ -216,6 +238,7 @@ func (s *Scrubber) JSON(doc []byte) (Result, error) {
 	// of a note in the instructions, which the service has read already. What
 	// an AI tool keeps beside a message comes last. It is not sent, and can
 	// change after the message was.
+	s.ahead(w.texts)
 	for when := instructions; when <= beside; when++ {
 		for i := range w.texts {
 			if t := &w.texts[i]; t.read && !t.own && t.when == when {
