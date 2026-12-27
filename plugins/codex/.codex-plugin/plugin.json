@@ -10,6 +10,9 @@
     "displayName": "claimtag",
     "shortDescription": "Keep real secrets away from the model",
     "developerName": "claimtag",
-    "category": "Security"
+    "category": "Security",
+    "brandColor": "#1F7A5C",
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/logo.png"
   }
 }

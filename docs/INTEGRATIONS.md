@@ -394,7 +394,9 @@ Load it, or do without the plugin and put the same hooks into your own settings 
     claude plugin install claimtag@claimtag
     claimtag agents install claude-code                                # proposes the settings below
 
-Check: `claude plugin validate plugins/claude-code` passes (one warning: no icon, which matters only for the public directory).
+Check: `claude plugin validate --strict plugins/claude-code` passes (2.1.358).
+
+The manifest names an icon, a square PNG of 512 pixels. Claude Code itself takes no notice of it: it is for Anthropic's public directory. The page gives neither a size nor a place for it, the command does: 512 to 2048 pixels, best as `.claude-plugin/icon.png`. The directory takes it over once, when the plugin is saved or submitted there for the first time, and a later change of the file does not change it.
 
 | Event | What the hook answers |
 | --- | --- |
@@ -474,7 +476,8 @@ Differences from the original design, and limits:
 - **Codex runs no hook of a plugin or of your own settings until you have approved it**, and asks again when the hook file changes. Until then it skips them.
 - **Codex has no setting for a hook that fails.** It carries on, except when the hook ends with status 2. So the command line of the hooks that can stop something ends that way when claimtag is missing or fails. When it runs out of time, Codex carries on. On Windows the plain command is used, and Codex carries on in both cases.
 - **A plugin with hooks is not accepted in the public Codex directory.** It stays a local install.
-- **Not verified:** the manifest's `interface` block, which only the app shows, and the plugin's MCP server.
+- **The icon** stands in the manifest's `interface` block twice, as `logo` and as `composerIcon`: square and at least 48 pixels wide, as the page on [submission](https://developers.openai.com/plugins/deploy/submission#icons) asks. Codex 0.164.0 loads the plugin and reads both (its app server was asked).
+- **Not verified:** how the Codex app shows the `interface` block, and the plugin's MCP server.
 
 **Requests beside the conversation**, played on 27 December 2026 with version 0.164.0:
 

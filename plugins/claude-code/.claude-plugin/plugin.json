@@ -6,6 +6,7 @@
     "name": "claimtag"
   },
   "license": "MIT",
+  "icon": "./.claude-plugin/icon.png",
   "keywords": [
     "secrets",
     "security",

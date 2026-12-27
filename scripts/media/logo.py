@@ -333,7 +333,7 @@ def png(text):
 
 
 def files():
-    media, extension = "docs/media/", "extension/public/"
+    media, extension, jetbrains = "docs/media/", "extension/public/", "editors/jetbrains/src/main/resources/META-INF/"
     light, dark = logo(INK, GREEN), logo(PALE, PALE_GREEN)
     listed = png(square(512, 32))        # in a list beside others, where a margin is usual
     return {
@@ -350,6 +350,12 @@ def files():
         extension + "icon/128.png": png(square(128, 8)),
         extension + "logo.svg": light,
         extension + "logo-dark.svg": dark,
+        "editors/vscode/icon.png": png(square(256, 16)),
+        jetbrains + "pluginIcon.svg": plugin_icon(GREEN),
+        jetbrains + "pluginIcon_dark.svg": plugin_icon(PALE_GREEN),
+        "plugins/claude-code/.claude-plugin/icon.png": listed,
+        "plugins/codex/assets/logo.png": listed,
+        "plugins/codex/assets/icon.png": png(square(128)),
     }
 
 
