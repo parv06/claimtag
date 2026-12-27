@@ -8,11 +8,11 @@ does the parts that need no knowledge of a language, and checks the rest.
 
     python3 scripts/i18n.py list           the languages and the state of each
     python3 scripts/i18n.py fix ru de      after a translation was written or
-                                           edited: the language line, the link
-                                           targets, the anchors of headings, the
-                                           lines that are the same in every
-                                           language, and the stamp. It touches
-                                           only the files it is given
+                                           edited: the title, the language line,
+                                           the link targets, the anchors of
+                                           headings, the lines that are the same
+                                           in every language, and the stamp. It
+                                           touches only the files it is given
     python3 scripts/i18n.py bars           after a language was added: the
                                            language line of every file
     python3 scripts/i18n.py check          every translation against README.md
@@ -93,6 +93,7 @@ ANCHOR = re.compile(r'^<a name="([^"]*)"></a>')
 LINK = re.compile(r"\]\(([^)\s]+)\)")
 CODE = re.compile(r"`[^`\n]+`")
 COMMENT = re.compile(r"\s{2,}# ")
+PLACE = re.compile(r'\b(src|srcset|href)="([^"]+)"')
 
 
 def path_of(code):
@@ -206,6 +207,11 @@ def to_translation(target):
     return "../" + target
 
 
+def title_for_translation(line):
+    """The title is the logo, and the same in every language. Only the places of its files differ."""
+    return PLACE.sub(lambda m: f'{m.group(1)}="{to_translation(m.group(2))}"', line)
+
+
 def letters_outside_code(text):
     text = "\n".join(l for l in text.split("\n") if not is_code(l))
     text = CODE.sub("", text)
@@ -241,7 +247,10 @@ def compare(code, english, text):
         if kind.startswith("h"):
             want = anchor_of(HEADING.match(a[0]).group(2), seen)
             got = ANCHOR.match(HEADING.match(b[0]).group(2))
-            if kind != "h1" and (not got or got.group(1) != want):
+            if kind == "h1":
+                if b[0] != title_for_translation(a[0]):
+                    wrong.append(f"{where}: the title is the same in every language and differs here (run fix)")
+            elif not got or got.group(1) != want:
                 wrong.append(f"{where}: the heading does not start with <a name=\"{want}\"></a> (run fix)")
         elif kind == "code":
             if len(a) != len(b):
@@ -276,7 +285,7 @@ def compare(code, english, text):
         if want_links != got_links:
             wrong.append(f"{where}: the links differ. Wanted {want_links[:8]}, found {got_links[:8]} (run fix; a link must not be dropped or added)")
 
-    for target in set(LINK.findall(text)):
+    for target in set(LINK.findall(text)) | {place for _, place in PLACE.findall(text)}:
         if not target.startswith(("http://", "https://", "#", "mailto:")):
             if not (FOLDER / target.split("#")[0]).exists():
                 wrong.append(f"the link target {target} does not exist")
@@ -342,7 +351,7 @@ def fix(code, english):
                 want = anchor_of(HEADING.match(a[0]).group(2), seen)
                 m = HEADING.match(lines[at])
                 title = re.sub(r'^(<a name="[^"]*"></a>)+', "", m.group(2))
-                lines[at] = f"{m.group(1)} {title}" if kind == "h1" else f'{m.group(1)} <a name="{want}"></a>{title}'
+                lines[at] = title_for_translation(a[0]) if kind == "h1" else f'{m.group(1)} <a name="{want}"></a>{title}'
             elif verbatim(a) and len(a) == len(b):
                 lines[at:at + len(b)] = [LINK.sub(lambda m: f"]({to_translation(m.group(1))})", l) for l in a]
             at += len(b)
