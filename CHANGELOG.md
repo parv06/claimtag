@@ -2,9 +2,39 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.1.0
 
-First public version of the source. No release has been tagged and no package has been published yet.
+First release. claimtag keeps your real API keys and passwords away from AI tools: your project files hold random masks, and the real values stay in a vault on your own machine. They leave it only for a destination that you approved, or when you ask for one yourself with your passphrase.
+
+**This is early software:** one developer, no outside security review yet. Linux is the tested system, macOS and Windows are experimental. No tool can promise that nothing leaks, and this one does not: read [what it does not stop](README.md#what-this-does-not-stop) before you rely on it.
+
+### What is in it
+
+- **A local vault** with a passphrase (Argon2id, AES-256-GCM), on Linux also tied to the security chip if you want, and a log of who asked for what.
+- **A broker** that puts the real key into a request on its way to the one host that you approved, for HTTP APIs and PostgreSQL. Your app and your AI tool send the mask.
+- **Hooks and plugins for eighteen AI coding tools.** Run with the real program and a stand-in for the model: Claude Code, Codex, Gemini CLI, OpenCode, Kilo Code and Cline. The other twelve follow their makers' documentation and were not run.
+- **A gate** that takes secrets out of what an AI tool sends to its model (`claimtag run --gate`), and **a container without a network** for the tool (`claimtag run --isolated`, Linux with Docker).
+- **A search for secrets that no vault knows:** 117 kinds of keys by their shape, and values in places made for a secret.
+- **A browser extension** for chat sites, **plugins for VS Code and JetBrains IDEs**, and a language server for other editors.
+- **Hooks for git, Mercurial and Subversion** that stop a commit with a secret in it, and with git also a push.
+- **On Linux:** a guard for the clipboard, and one for key files that cannot hold a mask.
+
+### Which file to take
+
+| For | File |
+| --- | --- |
+| Ubuntu, Debian | `claimtag_…_amd64.deb` |
+| Linux, macOS | `claimtag_…_linux_….tar.gz`, `claimtag_…_darwin_….tar.gz` |
+| Windows | `claimtag_…_windows_….zip` |
+| Chrome, Edge, Firefox | `claimtag-extension-….zip` |
+| VS Code, JetBrains IDEs | `claimtag-vscode-….vsix`, `claimtag-jetbrains-….zip` |
+| npm, pipx | `claimtag-….tgz`, `claimtag-….whl` |
+
+`arm64` in a name is for ARM processors, among them the Macs with an Apple chip. [The install guide](docs/INSTALL.md#from-a-release) has the lines to type for each file.
+
+## Before 0.1.0
+
+What was found and changed while the first version was made. Nothing had been released until then.
 
 ### Security
 
