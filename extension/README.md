@@ -2,6 +2,9 @@
 
 Keeps secrets out of web pages: it masks them as you paste, type, drop or attach. Chrome, Edge and Firefox, Manifest V3, built with [WXT](https://wxt.dev).
 
+![Screen recording of two windows. Two lines of a .env file are copied and pasted into the message box of a page. The box gets APP_NAME=shop and, in the place of the payment key, a mask that begins with ctag_. Then a line with a mail password is pasted. claimtag asks first, and after a click on Insert masked the box gets a note, hidden by claimtag, in the place of the password.](../docs/media/chat.gif)
+*A test page, a real browser and made-up secrets. Waiting is cut, and the thin lines round secrets and masks were added afterwards.*
+
 ## What it does
 
 | You do this | A secret that is in your vault | What looks like a secret and is not in it |
@@ -29,6 +32,8 @@ Many sites do something of their own with a paste. Where a site leaves it to the
 While the vault is locked, a mark on the button says so, and so does the page, once. When the vault does not answer, or a text is too large for it, nothing goes in until you say so.
 
 The bridge (`claimtag-host`) can ask the vault what to mask in a text, which values are masks, and what its state is. It has no operation that returns an original.
+
+![The popup of claimtag's browser extension, open on a page. It says that the vault is unlocked and that the site is protected. The switch Protect this site is on. Under Last found stand PAYMENT_API_KEY with its mask, and a value that was hidden.](../docs/media/shot-popup.png)
 
 ## Where it runs
 

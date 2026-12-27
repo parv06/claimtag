@@ -11,6 +11,8 @@ Both help the person who writes. Neither stops an AI tool: that is done by the
 hooks ([INTEGRATIONS.md](INTEGRATIONS.md)), the gate ([GATE.md](GATE.md)) and the
 isolated run ([ISOLATION.md](ISOLATION.md)).
 
+![VS Code with a file config.yml. A mask that begins with ctag_ has no mark. A mail password has a yellow line under it. A payment key has a red line under it and a message that says that its original stands here, that whoever reads this file has it, and that its mask can take its place. The status bar counts two finds.](media/shot-editor.png)
+
 ## What the language server does
 
 | In the editor | What it means |
