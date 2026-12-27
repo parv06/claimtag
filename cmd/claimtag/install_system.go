@@ -67,6 +67,83 @@ var systemSetups = map[string]systemSetup{
 	},
 }
 
+// ownPart is what a file that claimtag has made for itself holds, as it is read
+// from one, and as text.
+func (s systemSetup) ownPart(r runner) (own *object, text string, err error) {
+	raw, err := writeObject(s.whole(r), nil)
+	if err != nil {
+		return nil, "", err
+	}
+	own, err = readObject(raw)
+	return own, string(raw), err
+}
+
+// wholeOut deletes such a file. What an administrator has put into it stays,
+// and then only the hooks go.
+func (s systemSetup) wholeOut(name string) []change {
+	own, _, err := s.ownPart(runner{agent: name, program: "claimtag", strict: true})
+	if err != nil {
+		return []change{{path: s.file(), refused: err}}
+	}
+	f := hookFile{path: s.file(), key: "hooks", hooks: own.get("hooks")}
+	if doc, old, err := f.open(); err == nil && old != nil {
+		if f.outOf(doc); within(doc, own) {
+			return []change{{path: f.path, gone: true, was: &old, summary: []string{"delete this file: it holds the hooks for every user of this machine, and nothing else"}}}
+		}
+	}
+	return removalsFor([]hookFile{f}, scope{user: true})
+}
+
+// fill puts everything but the hooks from own into doc. What else is in doc
+// stays as it is.
+func fill(doc, own *object) error {
+	for _, k := range own.keys {
+		switch v := own.get(k).(type) {
+		case *object:
+			if k == "hooks" {
+				continue
+			}
+			sub, err := doc.sub(k)
+			if err != nil {
+				return err
+			}
+			if err := fill(sub, v); err != nil {
+				return err
+			}
+			doc.set(k, sub)
+		case []any:
+			list, err := doc.list(k)
+			if err != nil {
+				return err
+			}
+			for _, item := range v {
+				if !within([]any{item}, list) {
+					list = append(list, item)
+				}
+			}
+			doc.set(k, list)
+		default:
+			doc.set(k, v)
+		}
+	}
+	return nil
+}
+
+// within says whether everything in a value is in another one as well.
+func within(v, all any) bool {
+	switch t := v.(type) {
+	case *object:
+		o, ok := all.(*object)
+		return ok && !slices.ContainsFunc(t.keys, func(k string) bool { return !o.has(k) || !within(t.get(k), o.get(k)) })
+	case []any:
+		list, ok := all.([]any)
+		return ok && !slices.ContainsFunc(t, func(item any) bool {
+			return !slices.ContainsFunc(list, func(one any) bool { return within(item, one) })
+		})
+	}
+	return sameJSON(v, all)
+}
+
 func claudeSystemSettings(r runner) *object {
 	return obj(
 		"env", obj(hook.NoFileMentions, "1"),
@@ -144,19 +221,31 @@ func systemChanges(name, program string) ([]change, error) {
 		f.hooks = s.hooks(r)
 		changes = changesFor([]hookFile{f}, scope{user: true})
 	} else {
-		content, err := writeObject(s.whole(r), nil)
+		own, part, err := s.ownPart(r)
 		if err != nil {
 			return nil, err
 		}
-		old, err := os.ReadFile(f.path)
-		if err == nil && bytes.Equal(old, content) {
+		doc, old, err := f.open()
+		if err == nil {
+			err = fill(doc, own)
+		}
+		f.hooks = own.get("hooks")
+		if err == nil {
+			_, _, err = f.into(doc)
+		}
+		c := change{path: f.path, summary: []string{"bring claimtag's file up to date"}, was: &old}
+		if err == nil {
+			c.content, err = writeObject(doc, old)
+		}
+		switch {
+		case err != nil:
+			c.refused = byHand(f.path, err, part)
+		case old == nil:
+			c.summary = []string{"new file: hooks for every user of this machine"}
+		case bytes.Equal(old, c.content):
 			return nil, nil
 		}
-		what := "new file: hooks for every user of this machine"
-		if err == nil {
-			what = "bring claimtag's file up to date"
-		}
-		changes = []change{{path: f.path, summary: []string{what}, content: content, was: &old}}
+		changes = []change{c}
 	}
 	for i := range changes {
 		changes[i].summary = append(changes[i].summary, below(strings.Split(strings.TrimRight(string(changes[i].content), "\n"), "\n"))...)
@@ -243,8 +332,8 @@ func systemRemovals(names []string) (changes []change) {
 		if s.whole == nil {
 			f := hookFile{path: s.file(), key: "hooks", hooks: s.hooks(runner{agent: name, program: "claimtag"})}
 			changes = append(changes, removalsFor([]hookFile{f}, scope{user: true})...)
-		} else if old, err := os.ReadFile(s.file()); !os.IsNotExist(err) {
-			changes = append(changes, change{path: s.file(), gone: true, was: &old, refused: err, summary: []string{"delete this file: it holds the hooks for every user of this machine, and nothing else"}})
+		} else {
+			changes = append(changes, s.wholeOut(name)...)
 		}
 		changes = append(changes, s.unpinChanges()...)
 	}

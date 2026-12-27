@@ -89,6 +89,56 @@ func TestSystemSettingsOfClaudeCode(t *testing.T) {
 }
 
 // Codex has one file for everybody's hooks: what is in it stays.
+// The file is claimtag's own, but an administrator may have put something into
+// it. An update wrote over that, and a removal deleted it, with the words
+// "and nothing else".
+func TestWhatOthersPutIntoTheSystemFile(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "managed-settings.d", "50-claimtag.json")
+	at(t, "claude-code", file)
+	set := func(program string) []change {
+		t.Helper()
+		changes, err := systemChanges("claude-code", program)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(changes) == 0 {
+			return nil
+		}
+		if out, err := quiet(t, func() error { return applyChanges(changes, true) }); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return changes
+	}
+	set("/opt/old/claimtag")
+	raw, _ := os.ReadFile(file)
+	for old, more := range map[string]string{
+		"{\n":                 "{\n  \"companyAnnouncements\": [\"hello\"],\n",
+		"\"PreToolUse\": [\n": "\"PreToolUse\": [\n      {\"hooks\": [{\"type\": \"command\", \"command\": \"/opt/audit\"}]},\n",
+		"\"deny\": [\n":       "\"deny\": [\n      \"Read(/srv/**)\",\n",
+	} {
+		if !strings.Contains(string(raw), old) {
+			t.Fatalf("no %q in %s", old, raw)
+		}
+		raw = []byte(strings.Replace(string(raw), old, more, 1))
+	}
+	os.WriteFile(file, raw, 0o644)
+	if changes := set("/opt/old/claimtag"); len(changes) != 0 {
+		t.Errorf("nothing is new, and it was written: %v", changes[0].summary)
+	}
+	set("/opt/new/claimtag")
+	now, _ := os.ReadFile(file)
+	if string(now) != strings.ReplaceAll(string(raw), "/opt/old/", "/opt/new/") {
+		t.Errorf("an update changed more than the program:\n%s", now)
+	}
+	if _, err := quiet(t, func() error { return applyChanges(systemRemovals([]string{"claude-code"}), true) }); err != nil {
+		t.Fatal(err)
+	}
+	now, _ = os.ReadFile(file)
+	if text := string(now); strings.Contains(text, "claimtag") || strings.Count(text, "hello")+strings.Count(text, "/opt/audit")+strings.Count(text, "Read(/srv/**)") != 3 {
+		t.Errorf("after the removal:\n%s", now)
+	}
+}
+
 func TestSystemHooksOfCodex(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "hooks.json")
 	at(t, "codex", file)
