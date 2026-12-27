@@ -344,10 +344,19 @@ pairs:
 	if user == "" || to == 0 || bytes.HasPrefix(window[from:], []byte("[hidden by claimtag: ")) { // a note has spaces in it
 		return
 	}
+	if at > 0 { // in quotes, the last word has their end on it, and what follows in the sentence
+		if last, quoted := closing[s.text[at-1]]; quoted {
+			if end := bytes.LastIndexByte(window[from:to], last); end > 0 && window[from+end-1] != '\\' {
+				to = from + end
+			}
+		}
+	}
 	if sure := s.login(user, string(window[from:to])); sure > 0 {
 		s.add("netrc", "a password in a .netrc entry", "", sure, at+from, at+to)
 	}
 }
+
+var closing = map[byte]byte{'"': '"', '\'': '\'', '`': '`', '(': ')', '<': '>'}
 
 var (
 	netrcWord     = regexp.MustCompile(`\S+`)
