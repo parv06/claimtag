@@ -505,6 +505,8 @@ var foundByShells = []string{
 	`{ echo -r x ~}|xargs grep`,
 	`{ echo -r x ~; e} | xargs grep`,
 	`{grep -r x ~}`,
+	"echo $((!zz '\ngrep -r 'x y' ~",
+	"echo $((!zz '\ngrep -r '' ~\n))",
 }
 
 func TestNamesThatAreOpenedAfterAll(t *testing.T) {

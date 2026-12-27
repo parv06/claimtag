@@ -399,8 +399,13 @@ func (l *lexer) commands(text string, depth int) []simple {
 			runs = runs || end < 0
 			if end < 0 {
 				end = len(text) - i
+				l.unclosed, l.openAt = true, i
 			}
+			// A shell that somebody types into finds a mistake in the first line of
+			// it, as in $((!x, and goes on with the next.
+			breaks(i, i+end)
 			sum := text[min(i+2, i+end) : i+end]
+			l.unsure = l.unsure || strings.IndexByte(sum, '\n') >= 0
 			// Not a sum after all: $((cat x); (ls)).
 			runs = runs || strings.ContainsAny(sum, ";~`'\"\\\n") || strings.Contains(sum, "$(")
 			inQuotes(sum)
