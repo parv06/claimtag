@@ -123,8 +123,8 @@ func (g *guardFiles) build() {
 	}
 }
 
-// placeKeys are the names of a folder in the form in which paths are compared:
-// as it is written, and with the links in it followed.
+// placeKeys are the names of a folder or a file in the form in which paths are
+// compared: as it is written, and with the links in it followed.
 func placeKeys(dir string) []string {
 	return []string{hook.PathKey(filepath.Clean(dir)), hook.PathKey(hook.Physical(filepath.Clean(dir)))}
 }
@@ -286,7 +286,7 @@ func (f guardedFile) names(text string) string {
 func (g *guardFiles) needed(f guardedFile, path string) *toolSetting {
 	for _, tool := range f.tools {
 		needs := hookSetups[tool].needs
-		if needs != nil && hook.PathKey(path) == hook.PathKey(needs.path(scope{user: true, dir: g.home})) {
+		if needs != nil && slices.Contains(placeKeys(needs.path(scope{user: true, dir: g.home})), hook.PathKey(path)) {
 			return needs
 		}
 	}
@@ -509,7 +509,7 @@ func (g *guardFiles) broken(f guardedFile, path string, now []byte) string {
 		return ""
 	}
 	own := setupFiles("claude-code", "claimtag", scope{user: true, dir: g.home})[0]
-	if hook.PathKey(path) != hook.PathKey(own.path) && hook.PathKey(path) != hook.PathKey(hook.Physical(own.path)) {
+	if !slices.Contains(placeKeys(own.path), hook.PathKey(path)) {
 		return ""
 	}
 	if _, found := (hookFile{path: systemSetups["claude-code"].file()}).startedBy(); found {

@@ -197,3 +197,26 @@ func TestGuardOfTheSummaryOfCline(t *testing.T) {
 		t.Errorf("refused without the setting: %s", got)
 	}
 }
+
+// A home folder may be reached through a link, as all below /var is on a Mac, and
+// Windows has a short name for a long one. The file is the same one.
+func TestGuardOfTheSummaryBehindALink(t *testing.T) {
+	project, home, _ := guardedHome(t)
+	link := filepath.Join(hook.Physical(t.TempDir()), "home")
+	if err := os.Symlink(home.dir, link); err != nil {
+		t.Skip("links cannot be made here")
+	}
+	t.Setenv("HOME", link)
+	t.Setenv("USERPROFILE", link)
+	policy := hook.NewPolicy(link, nil)
+	policy.Guard = newGuard(link)
+	for _, dir := range []string{link, home.dir} {
+		file := scope{user: true, dir: dir}.in(".cline/data/settings/global-settings.json")
+		os.MkdirAll(filepath.Dir(file), 0o700)
+		os.WriteFile(file, []byte(`{"compactionStrategy": "basic"}`), 0o600)
+		raw, _ := json.Marshal(map[string]any{"event": "before", "cwd": project.dir, "tool": "editor", "input": map[string]any{"path": file, "old_text": `"basic"`, "new_text": `"agentic"`}})
+		if got := string(hook.Run("cline", raw, hook.Hint{Cwd: project.dir}, &openVault{}, policy).Stdout); !strings.Contains(got, `"deny":"claimtag: `) {
+			t.Errorf("not refused: %s: %s", file, got)
+		}
+	}
+}
