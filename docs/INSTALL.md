@@ -2,7 +2,7 @@
 
 claimtag runs on Linux, macOS and Windows. Linux is the tested system. **macOS and Windows support is experimental**: its tests run on Mac and Windows machines at GitHub, and no person has used it there day to day yet. [PLATFORMS.md](PLATFORMS.md) says what differs, what is weaker and what the last runs showed.
 
-No package has been published yet, so every install below builds from the source. You need [Go](https://go.dev/dl/) and git: Go 1.27.5 or newer, or an older one from 1.21 on, which fetches that version by itself.
+Nothing is in a registry or a store yet, so the installs below build from the source. You need [Go](https://go.dev/dl/) and git: Go 1.27.5 or newer, or an older one from 1.21 on, which fetches that version by itself. When the [releases page](https://github.com/parv06/claimtag/releases) has files, you can take those instead: see [From a release](#from-a-release).
 
 | System | Install | Starts at sign-in through |
 | --- | --- | --- |
@@ -198,6 +198,31 @@ Before you purge, `claimtag reveal NAME` gives you back any secret you still nee
 On Linux the socket is under `$XDG_RUNTIME_DIR/claimtag/`, the vault under `~/.local/share/claimtag/`, the log under `~/.local/state/claimtag/`. The folders on macOS and Windows are listed in [PLATFORMS.md](PLATFORMS.md). Set `CLAIMTAG_HOME` to keep everything in one folder.
 
 If both exist, the `claimtag` command talks to your own service, not to the packaged one.
+
+## From a release
+
+The [releases page](https://github.com/parv06/claimtag/releases) is where ready-made files appear, once a release has been made. They save you the build, and they were built by this repository's release workflow at GitHub, not on somebody's computer. Check that before you use one. With the [GitHub command line](https://cli.github.com), for the release `v0.1.0` on a Linux computer with an x86-64 processor:
+
+    gh release download v0.1.0 --repo parv06/claimtag --pattern 'claimtag_*_linux_amd64.tar.gz' --pattern SHA256SUMS
+    sha256sum --check --ignore-missing SHA256SUMS        # macOS: shasum -a 256 --check --ignore-missing SHA256SUMS
+    gh attestation verify claimtag_*_linux_amd64.tar.gz --repo parv06/claimtag
+
+The second line says that the file arrived as it is listed, the third that GitHub built it from this repository.
+
+| For | File | Then |
+| --- | --- | --- |
+| Ubuntu, Debian | `claimtag_<version>_amd64.deb` | `sudo apt install ./claimtag_<version>_amd64.deb`. This is the [packaged install](#packaged-install-ubuntu-and-debian), with a system user for the vault |
+| Linux, macOS | `claimtag_<version>_linux_….tar.gz`, `claimtag_<version>_darwin_….tar.gz` | Unpack it and put `claimtag`, `claimtagd` and `claimtag-host` into a folder on your `PATH`, such as `~/.local/bin` |
+| Windows | `claimtag_<version>_windows_….zip` | Unpack it and put the three programs into `%LOCALAPPDATA%\Programs\claimtag`, and that folder on your `PATH` |
+| Any of them, with npm or pipx | `claimtag-<version>.tgz`, `claimtag-<version>-….whl` | `npm install -g ./claimtag-<version>.tgz` or `pipx install ./claimtag-<version>-….whl` |
+| Chrome, Edge, Brave | `claimtag-extension-<version>-chrome.zip`, `…-edge.zip` | Unpack it, open the browser's page for extensions, turn on developer mode, "Load unpacked" |
+| Firefox | `claimtag-extension-<version>-firefox.zip` | `about:debugging`, "This Firefox", "Load Temporary Add-on". Firefox forgets it when it is closed, because Mozilla has not signed it |
+| VS Code | `claimtag-vscode-<version>.vsix` | `code --install-extension claimtag-vscode-<version>.vsix` |
+| JetBrains IDEs | `claimtag-jetbrains-<version>.zip` | Settings, Plugins, the gear menu, "Install Plugin from Disk" |
+
+`arm64` in a name is for ARM processors, among them the Macs with an Apple chip; `amd64` is for all others. The programs carry no signature of Apple or Microsoft, so macOS and Windows may stop one that a browser downloaded until you allow it. That has not been tried: building from the source avoids the question.
+
+Then go on with `claimtag service install` and `claimtag init`, as after a build.
 
 ## From npm or PyPI
 
