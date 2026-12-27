@@ -69,7 +69,7 @@ var (
 		"function", "coproc", "nocorrect", "{", "}", "[[", "]]", "declare", "export", "float", "integer", "local", "readonly", "typeset")
 	prints = set("echo", "printf", "write-output", "write-host")
 	// These read no file.
-	opensNothing = set("true", "false", ":", "test", "[", "[[", "pwd", "date", "sleep", "cd", "pushd", "popd", "mkdir", "rmdir", "touch", "tee",
+	opensNothing = set("true", "false", ":", "test", "[", "[[", "pwd", "date", "sleep", "cd", "pushd", "popd", "mkdir", "rmdir", "touch", "chmod", "tee",
 		"basename", "dirname", "exit", "wait", "clear", "for", "done", "fi", "}")
 	// These read the files that are named in their words, and no others.
 	opensNamed = set("cat", "head", "tail", "wc", "sort", "uniq", "cut", "tr", "nl", "ls", "stat", "diff", "cmp", "column", "fold", "rm", "cp", "mv")

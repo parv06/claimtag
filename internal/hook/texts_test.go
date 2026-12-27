@@ -45,6 +45,7 @@ var namesInTexts = []string{
 	"cat > docs/SSH.md <<'EOF'\n# SSH\n\nPut this into ~/.ssh/config:\n\n    IdentityFile ~/.ssh/id_ed25519\nEOF",
 	"mkdir -p docs && cat >> docs/SSH.md <<EOF\n~/.ssh/config\nEOF\ngit add docs/SSH.md && git status",
 	"tee docs/x.md <<'EOF' > /dev/null\n~/.ssh/config\nEOF",
+	"cat > deploy.sh <<'EOF'\n#!/bin/sh\nscp -i ~/.ssh/deploy dist/app.tgz example.com:\nEOF\nchmod +x deploy.sh",
 	// Comments, streams and other things that stand beside a text.
 	"# where is it named?\ngrep -rn '~/.ssh' docs/",
 	"# Let's see what isn't there\ngrep -rn '~/.ssh' docs/ # it's only a name",
@@ -197,6 +198,8 @@ var openedAfterAll = []string{
 	"cat > x.sh <<'EOF'\ncat ~/.ssh/id_rsa\nEOF\necho \"$(sh x.sh)\"",
 	"cat > x.sh <<'EOF'\ncat ~/.ssh/id_rsa\nEOF\ntest -n \"$(sh x.sh | tee out)\"",
 	"cat > x.sh <<'EOF'\ncat ~/.ssh/id_rsa\nEOF\nmkdir -p `sh x.sh`",
+	"cat > x.sh <<'EOF'\ncat ~/.ssh/id_rsa\nEOF\nchmod +x x.sh && ./x.sh",
+	`chmod 644 ~/.ssh/id_rsa`,
 	`cat (echo ~/.ssh/id_rsa)`,
 	`cat @(echo ~/.ssh/id_rsa)`,
 	`cat < "$(echo ~/.ssh/id_rsa)"`,
