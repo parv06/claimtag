@@ -392,6 +392,27 @@ func TestAFileThatCannotBeReadIsNamed(t *testing.T) {
 	}
 }
 
+// The hooks for every user name a program that every user can start.
+func TestAProgramThatOthersCannotStart(t *testing.T) {
+	f := newFiles(t)
+	program := f.write(0o755, "", "opt", "bin", "claimtag")
+	for path, mode := range map[string]os.FileMode{program: 0o750, f.path("opt", "bin"): 0o700, f.path("opt"): 0o770} {
+		was := f.mode(path)
+		os.Chmod(path, mode)
+		if got := closedToOthers(program); got != path {
+			t.Errorf("%s with %v: %q", path, mode, got)
+		}
+		os.Chmod(path, was)
+	}
+	// The folders above this one are not the test's own.
+	if got := closedToOthers(program); strings.HasPrefix(got, f.dir+"/") {
+		t.Errorf("all are open: %q", got)
+	}
+	if got := closedToOthers("/usr/bin/env"); got != "" {
+		t.Errorf("a program of the system: %q", got)
+	}
+}
+
 // A file that everybody has to read is made that way. One that was there keeps
 // the permissions that the administrator gave it, since something in it may
 // not be for all: the hooks of somebody else can hold a password.

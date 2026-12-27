@@ -120,6 +120,11 @@ func forEverybody(path string) (note string, err error) {
 			}
 		}
 	}
+	for _, p := range []string{path, real} {
+		if closed := closedToOthers(p); closed != "" {
+			return "", fmt.Errorf("the other users of this machine cannot start %s: they may not get through %s. Their AI tool would stop every prompt. Open it for them with chmod o+x, or put claimtag into /usr/local/bin and run this command again from there", p, closed)
+		}
+	}
 	if who := notRoots(real); who != "" {
 		note = who + ", so a program that runs as that user could put another one in its place"
 	}

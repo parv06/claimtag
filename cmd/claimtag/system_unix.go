@@ -34,6 +34,19 @@ func notRoots(program string) string {
 	return ""
 }
 
+// closedToOthers names the program itself or the folder above it that keeps the
+// other users of the machine from starting it.
+func closedToOthers(program string) string {
+	for p := program; ; p = filepath.Dir(p) {
+		if info, err := os.Stat(p); err == nil && info.Mode().Perm()&0o001 == 0 {
+			return p
+		}
+		if p == filepath.Dir(p) {
+			return ""
+		}
+	}
+}
+
 // keepOwner gives a file that is about to take the place of another one the
 // same owner and group. Only root can pass on an owner. A user can pass on a
 // group that the user is in; with any other one the file still gets its new

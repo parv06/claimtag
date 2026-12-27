@@ -7,6 +7,8 @@ import "os"
 
 func notRoots(string) string { return "" }
 
+func closedToOthers(string) string { return "" }
+
 func writable(string) bool { return true }
 
 // A file has no owner that a replacement would lose there: it gets the access
