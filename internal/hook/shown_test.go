@@ -250,7 +250,7 @@ func TestTimeOfProtectedLines(t *testing.T) {
 		m := newMasking(ev, &fakeVault{}, policy)
 		m.off = true // the search for secrets has its own test
 		m.all(ev.Output)
-		if took := time.Since(at); took > 5*time.Second {
+		if took := time.Since(at); took > patience(5*time.Second) {
 			t.Errorf("%s: %v", name, took)
 		} else if took > time.Second/2 {
 			t.Logf("%s: %v", name, took.Round(time.Millisecond))

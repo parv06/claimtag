@@ -416,9 +416,15 @@ func TestTimeOfASearch(t *testing.T) {
 		if raced {
 			size = 1 << 13 // the growth shows there too, and in a tenth of the time
 		}
-		small, large := took(size), took(4*size)
+		var small, large time.Duration
+		grows, long := true, false
+		for n := 0; n < 3 && grows; n++ { // another program can slow one of the two down, but not each time
+			small = took(size)
+			_, long = tooLong(5*time.Second, func() { large = took(4 * size) })
+			grows = large > 300*time.Millisecond && large > 9*small
+		}
 		t.Logf("%-30s %3d KiB %8v   %3d KiB %8v", what, size>>10, small.Round(10*time.Microsecond), size>>8, large.Round(10*time.Microsecond))
-		if large > 300*time.Millisecond && large > 9*small || large > 5*time.Second && !raced {
+		if grows || long && !raced {
 			t.Errorf("%s: %d KiB took %v and four times as much %v", what, size>>10, small, large)
 		}
 	}

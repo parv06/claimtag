@@ -288,7 +288,7 @@ func TestGuessingHasALimit(t *testing.T) {
 	if strings.Contains(out, "xQ!") || !strings.Contains(out, "a list of many secrets (1)") {
 		t.Errorf("a long list of passwords: %.300s", out)
 	}
-	if took := time.Since(at); took > 5*time.Second {
+	if took := time.Since(at); took > patience(5*time.Second) {
 		t.Errorf("a long list of passwords took %v", took)
 	}
 }

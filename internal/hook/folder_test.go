@@ -145,7 +145,7 @@ func TestCallsOfCodex(t *testing.T) {
 			t.Fatal("a call that is not there")
 		}
 	}
-	if took := time.Since(start); took > 8*time.Second {
+	if took := time.Since(start); took > patience(8*time.Second) {
 		t.Errorf("looking for a call that is not there took %v", took/10)
 	}
 	// The file is written in the same moment.

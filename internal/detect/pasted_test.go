@@ -87,9 +87,7 @@ func TestTimeOfPastedParts(t *testing.T) {
 		"empty lines": "A_B=1\n\n", "tags without an end": "<file aaaa=\"", "mentions": "Content from @.env:\n",
 	} {
 		text := strings.Repeat(unit, n/len(unit))
-		start := time.Now()
-		Search([]byte(text), Options{Is: Message})
-		if took := time.Since(start); took > 3*time.Second {
+		if took, long := tooLong(3*time.Second, func() { Search([]byte(text), Options{Is: Message}) }); long {
 			t.Errorf("%s: %v for 1 MiB", name, took)
 		} else if testing.Verbose() {
 			fmt.Printf("%-20s %v\n", name, took.Round(time.Millisecond))

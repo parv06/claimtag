@@ -26,7 +26,9 @@ jobs:
           files=$("$(go env GOROOT)/bin/gofmt" -l cmd internal rules e2e)
           if [ -n "$files" ]; then echo "gofmt would change:"; echo "$files"; exit 1; fi
       - run: go vet ./...
-      - run: go test -race ./...
+      # Go ends a package after 10 minutes. With the race detector the longest one
+      # took more than 6 on this machine in December 2026.
+      - run: go test -race -timeout 25m ./...
       # An X server without a screen, for the clipboard guard's tests. With
       # CLAIMTAG_E2E_REQUIRE_X set they fail, and are not skipped, without it.
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb xclip
@@ -46,6 +48,20 @@ jobs:
           done; done
       # The search that the browser extension carries is built for WebAssembly.
       - run: GOOS=wasip1 GOARCH=wasm go vet ./cmd/claimtag-engine
+
+  # An AI tool gives a hook only some seconds, so some tests have a time limit.
+  # With the race detector, as in the job "go", everything takes several times as
+  # long, and the limits are longer there. Here they count as they are, and one
+  # package runs after the other.
+  limits:
+    name: time limits (without the race detector)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go test -p 1 ./internal/hook ./internal/detect ./internal/lsp ./cmd/claimtag ./rules
 
   # The acceptance test: every leak route that the README says is stopped must
   # still be stopped. The job fails when a check listed as not-leaked in

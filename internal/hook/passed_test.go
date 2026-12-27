@@ -286,11 +286,8 @@ func TestTimeOfALongTurn(t *testing.T) {
 	s.call("t1", "exec_command", obj{"cmd": "npm run dev"}, stillRunning+secret)
 	begin := time.Now()
 	out, _ := ask(t, "codex", &fakeVault{}, policy, obj{"hook_event_name": "Stop", "cwd": project, "turn_id": "t1", "transcript_path": s.file(t)})
-	took, limit := time.Since(begin), 8*time.Second
-	if raced {
-		limit *= 8
-	}
-	if t.Logf("10 MB in 301 calls: %v", took); took > limit || !strings.Contains(out, "STRIPE_KEY") {
+	took := time.Since(begin)
+	if t.Logf("10 MB in 301 calls: %v", took); took > patience(8*time.Second) || !strings.Contains(out, "STRIPE_KEY") {
 		t.Errorf("%v: %.300s", took, out)
 	}
 }

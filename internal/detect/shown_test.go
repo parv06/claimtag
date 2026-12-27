@@ -136,9 +136,7 @@ func TestTimeOfListings(t *testing.T) {
 	} {
 		for _, file := range []string{"", ".netrc", "auth.json", ".bash_history"} {
 			text := strings.Repeat(unit, n/len(unit))
-			start := time.Now()
-			Search([]byte(text), Options{Name: file, Is: Message})
-			if took := time.Since(start); took > 3*time.Second {
+			if took, long := tooLong(3*time.Second, func() { Search([]byte(text), Options{Name: file, Is: Message}) }); long {
 				t.Errorf("%s in %q: %v for 1 MiB", name, file, took)
 			} else if testing.Verbose() && took > 200*time.Millisecond {
 				fmt.Printf("%-22s %-14q %v\n", name, file, took.Round(time.Millisecond))
@@ -150,9 +148,7 @@ func TestTimeOfListings(t *testing.T) {
 	for i := 0; b.Len() < n; i++ {
 		fmt.Fprintf(&b, "packages/p%d/.env:1:A_B=1\n", i)
 	}
-	start := time.Now()
-	Search([]byte(b.String()), Options{Is: Whole})
-	if took := time.Since(start); took > 3*time.Second {
+	if took, long := tooLong(3*time.Second, func() { Search([]byte(b.String()), Options{Is: Whole}) }); long {
 		t.Errorf("many files: %v for 1 MiB", took)
 	}
 }

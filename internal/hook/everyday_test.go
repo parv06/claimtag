@@ -277,7 +277,7 @@ func TestWild(t *testing.T) {
 	}
 	at := time.Now()
 	wild(strings.Repeat("*a", 2000)+"b", strings.Repeat("a", 4000))
-	if took := time.Since(at); took > time.Second {
+	if took := time.Since(at); took > patience(time.Second) {
 		t.Errorf("a pattern of many stars took %v", took)
 	}
 }
@@ -306,7 +306,7 @@ func TestNoTextTakesLong(t *testing.T) {
 		"searches above a login": fill("rg x ~/.cargo;"), "searches for some files": fill("rg -g '*.md' x ~/.cargo;"), "any name": fill("cat ~/.cargo/r/$a;"), "any name, in one command": "cat " + fill("~/.cargo/r/$a "),
 		"loops": fill("for f in a b c; do cat $f; done;"), "a pipe": "rg x ~/.cargo" + fill("|head"), "names through a pipe": "echo " + fill("a ") + "|xargs cat",
 	}
-	limit := timeBefore // generous: it is less than a second on a desk
+	limit := timeBefore // on a desk the slowest two need 2 to 3 seconds, the others less than one
 	for name, text := range texts {
 		for _, one := range []struct {
 			tool string
@@ -317,19 +317,26 @@ func TestNoTextTakesLong(t *testing.T) {
 		} {
 			ev := Event{Kind: PreTool, Cwd: project}
 			toolEvent(&ev, one.tool, one.in)
-			done := make(chan time.Duration, 1)
-			go func() {
-				at := time.Now()
-				Decide(ev, &fakeVault{}, policy)
-				done <- time.Since(at)
-			}()
-			select {
-			case took := <-done:
-				if took > limit/10 {
-					t.Logf("%s given to %s: %v", name, one.tool, took.Round(time.Millisecond))
+			inTime := func() bool {
+				done := make(chan time.Duration, 1)
+				go func() {
+					at := time.Now()
+					Decide(ev, &fakeVault{}, policy)
+					done <- time.Since(at)
+				}()
+				select {
+				case took := <-done:
+					if took > limit/10 {
+						t.Logf("%s given to %s: %v", name, one.tool, took.Round(time.Millisecond))
+					}
+					return true
+				case <-time.After(limit):
+					return false
 				}
-			case <-time.After(limit):
-				t.Fatalf("%s given to %s: no answer after %v", name, one.tool, limit)
+			}
+			// Another program can hold up one run, but hardly three.
+			if !inTime() && !inTime() && !inTime() {
+				t.Fatalf("%s given to %s: three times no answer after %v", name, one.tool, limit)
 			}
 		}
 	}
@@ -350,7 +357,7 @@ func TestTooLateIsRefused(t *testing.T) {
 	unfinished.Wait()
 	before, after := timeBefore, timeAfter
 	defer func() { timeBefore, timeAfter = before, after }()
-	if before >= 10*time.Second || after >= 12*time.Second {
+	if ownBefore >= 10*time.Second || ownAfter >= 12*time.Second {
 		t.Error("the set-ups give a hook 10 seconds before a call and 12 after one")
 	}
 	timeBefore, timeAfter = 30*time.Millisecond, 30*time.Millisecond

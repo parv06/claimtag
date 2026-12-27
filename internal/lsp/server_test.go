@@ -198,7 +198,7 @@ func (e *editor) next() map[string]any {
 			}
 		}
 		return m
-	case <-time.After(10 * time.Second):
+	case <-time.After(patience(10 * time.Second)):
 		e.t.Fatal("the server says nothing")
 	}
 	return nil
@@ -808,7 +808,7 @@ func TestLargeAndMany(t *testing.T) {
 	if len(marks) != maxMarks+1 || marks[maxMarks].code != "claimtag.many" || !strings.HasPrefix(marks[maxMarks].message, "7 more places") || marks[maxMarks-1].piece != stripe {
 		t.Errorf("%d marks, the last one %+v", len(marks), marks[len(marks)-1])
 	}
-	if d := time.Since(began); d > 5*time.Second {
+	if d := time.Since(began); d > patience(5*time.Second) {
 		t.Errorf("it took %s", d)
 	}
 }

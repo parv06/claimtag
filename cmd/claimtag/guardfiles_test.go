@@ -266,7 +266,7 @@ func TestGuardIsQuick(t *testing.T) {
 		at := time.Now()
 		d := hook.Decide(ev, &quietVault{}, policy)
 		t.Logf("%s: %v", what, time.Since(at))
-		if took := time.Since(at); took > 6*time.Second || d.Deny != strings.Contains(what, "then") {
+		if took := time.Since(at); took > patience(6*time.Second) || d.Deny != strings.Contains(what, "then") {
 			t.Errorf("%s: %v, %s", what, took, d.Reason)
 		}
 	}
