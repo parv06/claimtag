@@ -10,6 +10,10 @@ const FIREFOX_ID = 'claimtag@claimtag.local';
 // native-messaging bridge to the local vault. "wasm-unsafe-eval" lets it run
 // the search for unknown secrets, a WebAssembly module that is in the package.
 export default defineConfig({
+  // The archive of the sources goes to Mozilla with the Firefox package. A
+  // browser test that fails leaves a folder with its text and an account of
+  // the page.
+  zip: { excludeSources: ['test-results/**', 'playwright-report/**'] },
   manifest: ({ browser }) => ({
     name: 'claimtag',
     description: 'Keeps secrets out of web pages: it masks them as you paste, type, drop or attach.',

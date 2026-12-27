@@ -1,9 +1,9 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { build } from 'wxt';
+import { build, zip } from 'wxt';
 import { AI_SITES, beyond, covers, EVERY_SITE, patternOf } from '../../lib/sites';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -85,5 +85,30 @@ describe('the manifest that is built', () => {
     for (const script of manifest.content_scripts!) expect(sorted(script.matches!)).toEqual(sorted(AI_SITES));
     // WXT finds the icons by the names of their files, and says nothing when it finds none.
     expect(Object.keys(manifest.icons ?? {})).toEqual(['16', '32', '48', '96', '128']);
+  });
+
+  it('has an archive of the sources without what a failed test leaves behind', { timeout: 120_000 }, async () => {
+    const left = ['test-results', 'playwright-report'].map((dir) => join(root, dir));
+    const mine = 'left-by-a-unit-test';
+    try {
+      for (const dir of left) {
+        mkdirSync(join(dir, mine), { recursive: true });
+        writeFileSync(join(dir, mine, 'error-context.md'), 'x');
+      }
+      const files = await zip({ root, outDir: out, browser: 'firefox', manifestVersion: 3 });
+      // A zip file holds the names of its files as they are.
+      const archive = readFileSync(files.find((f) => f.endsWith('-sources.zip'))!);
+      expect(archive.includes('wxt.config.ts')).toBe(true);
+      expect(archive.includes(mine)).toBe(false);
+    } finally {
+      for (const dir of left) {
+        rmSync(join(dir, mine), { recursive: true, force: true });
+        try {
+          rmdirSync(dir); // unless a browser test has left something there
+        } catch {
+          /* it has */
+        }
+      }
+    }
   });
 });
