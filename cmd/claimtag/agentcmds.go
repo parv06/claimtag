@@ -273,7 +273,10 @@ func cmdMCP(args []string) error {
 
 func cmdProtect(args []string) error {
 	file := paths.Resolve().Protected
-	registered := hook.ReadRegistered(file)
+	registered, err := registeredIn(file)
+	if err != nil {
+		return err
+	}
 	if len(args) == 0 {
 		p := policy()
 		fmt.Println("No AI tool with the claimtag hook may open these paths:")
@@ -297,6 +300,16 @@ func cmdProtect(args []string) error {
 	return writeRegistered(file, list)
 }
 
+// registeredIn reads the list of registered paths. One that is there and
+// cannot be read is no empty list: a new one in its place would protect less
+// than the owner asked for.
+func registeredIn(file string) ([]string, error) {
+	if _, err := os.ReadFile(file); err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("the list of protected paths could not be read, so the paths in it are not protected now: %w", err)
+	}
+	return hook.ReadRegistered(file), nil
+}
+
 // protectAlso adds paths to the list of registered ones. A file with the logins
 // of another program that was taken off the list comes back by itself.
 func protectAlso(list, args []string) ([]string, error) {
@@ -308,6 +321,9 @@ func protectAlso(list, args []string) ([]string, error) {
 		}
 		if filepath.Dir(abs) == abs { // the top of a file system: / or C:\
 			return nil, errors.New("the whole file system cannot be protected")
+		}
+		if abs != strings.TrimSpace(abs) || strings.ContainsAny(abs, "\r\n") {
+			return nil, fmt.Errorf("%q cannot be kept in the list: a name that ends with a space, or has a line break in it, would be read as another one", abs)
 		}
 		before := len(list)
 		list = slices.DeleteFunc(list, func(r string) bool { return r == "!"+abs })
@@ -344,7 +360,11 @@ func cmdUnprotect(args []string) error {
 		return fmt.Errorf("this command was started by %s, and taking a path off the protected list is for you alone. Run it yourself, in a terminal that no AI tool controls", tool)
 	}
 	file := paths.Resolve().Protected
-	list, changed := protectNoLonger(hook.ReadRegistered(file), args)
+	registered, err := registeredIn(file)
+	if err != nil {
+		return err
+	}
+	list, changed := protectNoLonger(registered, args)
 	if !changed {
 		return errors.New("none of these is on the list of what can be taken off it ('claimtag protect' shows it; ~/.aws, ~/.ssh and ~/.config/gcloud always stay)")
 	}

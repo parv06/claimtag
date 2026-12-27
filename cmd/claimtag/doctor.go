@@ -158,6 +158,9 @@ func (d *doctor) service() (st *ipc.Status) {
 func (d *doctor) files() {
 	d.section = "Files and folders"
 	p := paths.Resolve()
+	if _, err := registeredIn(p.Protected); err != nil {
+		d.add("fail", err.Error(), "Make the file yours again (chown, and chmod 600), then look at the list with 'claimtag protect'.")
+	}
 	if socketPath() == paths.SystemSocket {
 		d.add("info", "the vault runs as the system service; its files belong to that service and are not checked here", "")
 		return

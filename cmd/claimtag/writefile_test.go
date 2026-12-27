@@ -10,6 +10,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"claimtag/internal/paths"
 )
 
 // files is a folder for one test, with helpers that fail the test.
@@ -521,4 +523,35 @@ func TestWriteRegisteredReplacesTheListInOneStep(t *testing.T) {
 		t.Errorf("the list after a second write: %q", got)
 	}
 	f.noTemp(f.path("claimtag"))
+}
+
+// A list of protected paths that cannot be read is no empty one: a new list in
+// its place would protect less than the owner asked for, and say nothing.
+func TestAProtectedListThatCannotBeReadIsKept(t *testing.T) {
+	f := newFiles(t)
+	t.Setenv("CLAIMTAG_HOME", f.dir)
+	file := paths.Resolve().Protected
+	if _, err := quiet(t, func() error { return cmdProtect([]string{f.path("keys")}) }); err != nil {
+		t.Fatal(err)
+	}
+	was := f.read(file)
+	for _, name := range []string{f.path("ends with a space "), f.path("two\nlines")} {
+		if _, err := quiet(t, func() error { return cmdProtect([]string{name}) }); err == nil || f.read(file) != was {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+	os.Chmod(file, 0)
+	if _, err := os.ReadFile(file); err == nil {
+		t.Skip("this user may read every file")
+	}
+	_, err := quiet(t, func() error { return cmdProtect([]string{f.path("more")}) })
+	d := &doctor{home: f.dir, project: f.dir}
+	d.files()
+	os.Chmod(file, 0o600)
+	if err == nil || f.read(file) != was {
+		t.Errorf("%v, and the list is now %q", err, f.read(file))
+	}
+	if !slices.ContainsFunc(d.checks, func(c check) bool { return c.Level == "fail" && strings.Contains(c.What, "list of protected paths") }) {
+		t.Errorf("doctor: %+v", d.checks)
+	}
 }
