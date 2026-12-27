@@ -33,7 +33,7 @@ Official pages were read between 25 and 27 December 2026. Where a page disagreed
 
 "A warning" means that the secret has already reached the model. The hook then tells the model not to repeat, store or send it, which is a request and not a protection, and the log gets a line with the secret's name. For these tools a call that opens a file with a secret in it is refused beforehand. For the tools in the last three rows, and for every tool whose column says "No", a [gate](GATE.md) does what the hook cannot, where the tool takes the address of one.
 
-Three of the eighteen were run for real, with a stand-in for the model: Claude Code 2.1.358, Codex 0.164.0 and Gemini CLI 0.65.0. See "Tried with the real programs". The adapters for the other fifteen are tested against events written after each official page, and the hook files that claimtag writes are started in a test the way the tool's page says. The four plugins are loaded in Node.js by a small stand-in for the tool. **Not one of the fifteen was run with its real program.** The sections below give the details and the limits for each tool.
+Four of the eighteen were run for real, with a stand-in for the model: Claude Code 2.1.358, Codex 0.164.0, Gemini CLI 0.65.0 and the CLI of Cline, 3.0.77. See "Tried with the real programs". The adapters for the other fourteen are tested against events written after each official page, and the hook files that claimtag writes are started in a test the way the tool's page says. The four plugins are loaded in Node.js by a small stand-in for the tool. **Not one of the fourteen was run with its real program.** The sections below give the details and the limits for each tool.
 
 ## Setting it up
 
@@ -213,6 +213,7 @@ A tool call is the ordinary way for a file to reach the model, and there is a ho
 | What goes along | In which tools | What claimtag does |
 | --- | --- | --- |
 | A file named with `@` in a prompt | Claude Code, Gemini CLI, Grok Build, Qwen Code, Amp, Kiro's command line. Droid's page does not say what becomes of such a file; claimtag treats it as sent. Codex and Antigravity put in the path alone | Stops the prompt. Better: `claimtag agents install claude-code` sets `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1`. Claude Code then hands over the path, the model reads the file with a tool, and gets it masked |
+| A file named with `@` in a prompt | Cline | Takes a protected file out of the request, and masks what the others hold |
 | A file attached to a prompt, also with `@` | OpenCode, Kilo Code | Takes a protected file out. In a file with a secret the secret is masked where the tool hands over its text (OpenCode 1, Kilo Code). Otherwise the file is taken out, and the prompt tells the model to open it with a tool, where it comes masked |
 | Instruction files: `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `QWEN.md`, rules and steering files, in the project, in the folders above it and in your home folder, with the files that they name | All of the tools whose prompt a hook can stop. OpenCode, Kilo Code and Cline | Stops the prompt. In OpenCode and Kilo Code the secret is replaced in the request. In Cline the request is stopped, because no plugin can change its instructions. For the `CLAUDE.md` or `GEMINI.md` of a folder further down, which is loaded when a tool opens a file there, the call is refused; the same in Droid, Trae and Amp |
 | The text behind `/name` | Claude Code, Qwen Code, Droid, Codex (its old prompts) | Stops the prompt |
@@ -223,6 +224,7 @@ A tool call is the ordinary way for a file to reach the model, and there is a ho
 | An earlier session, sent to a model for a summary when the next one begins, and for `--list-sessions` | Gemini CLI | No hook is told of it. A session that has a summary is not sent, so one that holds a secret gets a summary from claimtag |
 | The output of a command, or a whole file, sent on the side because a setting says so | Gemini CLI (`model.summarizeToolOutput`, `tools.disableLLMCorrection`) | Refuses the calls that it is about: see [Gemini CLI](#gemini-cli) |
 | What a tool returned, where an editor starts the program (`gemini --acp`) | Gemini CLI | It runs no hook for tools there. The request that would carry a secret is stopped, and so is every further prompt of that conversation: see [Gemini CLI](#gemini-cli) |
+| A summary of a conversation that gets too long, or of `/compact` | Cline | No plugin is asked. `claimtag agents install cline --user` has Cline cut the conversation instead. Without that setting a request with a secret in the conversation is stopped: see [Cline](#cline) |
 | What a watched command prints | Claude Code (`Monitor`) | Keeps the message back that holds the secret. Claude Code shows you the reason. The model is not told that something is missing |
 | What a command prints before it has ended | Codex. It waits 10 seconds, or as long as the model asks for, and then hands on what is there | No hook is told of it. The hooks for the whole machine have Codex wait for the end of each command, and then it is masked. With the other hooks you are told at the end of the turn which secret went out |
 | What the model types into a running command | Codex | Refuses a command that asks for a terminal. Without one nothing can be typed into it |
@@ -236,6 +238,7 @@ What stays open here:
 - **A command in Codex that goes on running**, with the plugin or with hooks in your own settings. Two things close it: `claimtag agents install codex --system`, and `claimtag run --gate -- codex`. In Claude Code and Gemini CLI the same was tried and does not get past the hooks. Of the other tools it is not known.
 - **`gemini --list-sessions` after a crash.** No hook runs there. When Gemini CLI was killed, or the computer went off, after a `!` command had printed a secret, and this list is the next thing you ask for, that session is sent for a summary. A new start in the window looks at the earlier sessions first.
 - **The title of a session in OpenCode 1 and Kilo Code.** The model is asked for it in a request that no plugin is shown. What you type is clean by then. What a command prints that you typed with `!` is not, and can go out that way. In OpenCode 2 that request passes the plugin like every other.
+- **A summary in Cline that is asked for in spite of the setting**: with `--compaction agentic` on the command line, and for a session that Cline takes over from another tool. See [Cline](#cline).
 - **Tools that run on Amp's servers.** See [Amp](#amp).
 - **The output of a call that failed, in GitHub Copilot, Crush, Grok Build, Droid and goose.** Droid tells no hook of such a call; a shell command that ends with an error counts as one there. The others have an event of its own for it, in which a hook can add a text and change nothing. claimtag asks for none of these events, so what such a call printed goes to the model as it is, and the log does not say so. This comes from the tools' pages and was not tried.
 - **What you type in Crush, goose and Auggie.** See the table at the top. A gate looks at it.
@@ -278,6 +281,7 @@ Others of the eighteen have a place for a whole machine too (`/etc/github-copilo
     sh packaging/test-agents.sh claude
     sh packaging/test-agents.sh codex
     sh packaging/test-agents.sh gemini
+    sh packaging/test-agents.sh cline
 
 Each command puts the program that is installed on your machine into a container without a network, for reading only. A stand-in for the model's provider runs inside and keeps every request. The tool gets a home folder of its own, a made-up key and made-up secrets: no account is used and nothing is sent to anybody. Each scenario is played without claimtag first, which shows that the secret does leave then.
 
@@ -287,7 +291,9 @@ Some scenarios are about claimtag itself, with hooks in the user's own settings.
 
 The same scenarios are played with a [gate](GATE.md) and no hooks (`sh packaging/test-agents.sh claude gate:`), with a key and with an account, and no request held a secret. `/btw` is closed there. In all set-ups together these were 149 runs with Claude Code, 70 with Codex and 49 with Gemini CLI. `sh packaging/test-isolation.sh` plays the theft that a [container](ISOLATION.md) is there to stop.
 
-Not tried: the other fifteen tools, the desktop apps and editor extensions of these three, Windows and macOS, and any version but these.
+The CLI of Cline, 3.0.77, was run on the same day with the plugin in a project, with the plugin in the user's own settings and with a gate, 151 runs in all. No request held a secret in any of these: output of commands, of one that failed and of one that prints as it goes on; several files in one call; a search; a web page; a tool of an MCP server; a subagent, a teammate and a check by another agent; a secret in the prompt and in the instructions; a file named with `@`; a workflow, a skill, and what a hook of the project adds; a picture beside a secret, which arrived as it was; plan mode and the mode without options; a worktree of its own; a conversation that got too long, and `/compact`; an old session that is gone on with; typed in the window, and with Cline started the way an editor does it. Without claimtag the secret left in each of them. With claimtag's program missing, or with one that does not answer, the plugin in the user's own settings stopped every request, and the one in a project let them go and said so. With the vault locked, what looks like a secret was hidden and the stored one went out, as it does with every tool then.
+
+Not tried: the other fourteen tools, the desktop apps and editor extensions of these four, Windows and macOS, and any version but these.
 
 ## Limits that hold for every tool
 
@@ -328,9 +334,9 @@ What happens with hooks in your own settings, and with the plugins for Claude Co
 
 The time limits that claimtag sets are 10 seconds, and 20 for output; 12 for the group of results in Qwen Code, which waits 15. Cline passes over a plugin that has not answered after 3 seconds, and switches it off after five times in a row, so there claimtag gives up earlier than that. claimtag's own limits are shorter: see "How a tool call is checked against the protected list".
 
-Seen with the real program for Claude Code, Codex and Gemini CLI; the rest is what each tool's page says. **On Windows** Codex, Gemini CLI, Windsurf, Kiro, Trae and Auggie carry on when claimtag is missing or fails: what the shells that they use there make of the longer command line was not tried, so they get the plain one. The four plugins start claimtag without a shell, so this does not concern them. They were not tried on Windows.
+Seen with the real program for Claude Code, Codex, Gemini CLI and Cline; the rest is what each tool's page says. **On Windows** Codex, Gemini CLI, Windsurf, Kiro, Trae and Auggie carry on when claimtag is missing or fails: what the shells that they use there make of the longer command line was not tried, so they get the plain one. The four plugins start claimtag without a shell, so this does not concern them. They were not tried on Windows.
 
-**A plugin can only stop something while the tool runs it.** If OpenCode, Kilo Code, Amp or Cline cannot load the file, it works on without claimtag. Their pages name no setting against that.
+**A plugin can only stop something while the tool runs it.** If OpenCode, Kilo Code, Amp or Cline cannot load the file, it works on without claimtag. Their pages name no setting against that. Cline says so at each start.
 
 With hooks in a project the tool carries on, with two exceptions. Copilot refuses every tool call where the `claimtag` command is missing, and so does Kiro's editor, which stops prompts as well.
 
@@ -669,14 +675,26 @@ Sources: [plugins](https://ampcode.com/docs/customize/plugins), [their programmi
 
 ### Cline
 
-Sources: [plugins](https://docs.cline.bot/customization/plugins), [writing plugins](https://docs.cline.bot/sdk/guides/writing-plugins), [tools](https://docs.cline.bot/sdk/tools), and the public source code.
+Sources: [plugins](https://docs.cline.bot/customization/plugins), [writing plugins](https://docs.cline.bot/sdk/guides/writing-plugins), [tools](https://docs.cline.bot/sdk/tools), and the public source code. What is said here of the order of plugins, of requests that no plugin sees and of Cline's own files is on no page. It was seen in runs with the CLI 3.0.77, or read in that program where it says so.
 
-- **Only the CLI, the SDK and Kanban load plugins.** The extensions for VS Code and JetBrains IDEs do not. For them give Cline the address of a [gate](GATE.md).
-- Hooks used: `beforeRun`, `beforeTool`, `afterTool`, `beforeModel`.
+- **Only the CLI, the SDK and Kanban load plugins.** The extensions for VS Code and JetBrains IDEs do not. For them give Cline the address of a [gate](GATE.md). The CLI was tried, also the way an editor starts it (`cline --acp`). The SDK, Kanban, `cline connect` and `cline schedule` were not.
+- Hooks used: `beforeRun`, `beforeTool`, `afterTool`, `beforeModel`, `afterRun`.
 - What is replaced in a request is replaced for that request. Cline's own files keep what you typed, and each later request is changed again.
+- A file named with `@` is in the request with its path. One on the protected list is taken out of it, with a note in its place. A picture goes out as it is.
+- **After the set-up, a window that is open goes on without the plugin** until you type `/clear` in it or start Cline again. Every new session loads it. `cline --worktree` works in a copy of what is committed, so a plugin in a project has to be committed. One in your own settings is always there.
 - Its instructions cannot be changed by a plugin. A secret in them, from a rules file for example, stops every request until it is taken out there. The answer names the secret and not its value.
 - Cline takes several commands in one call and starts a shell for each. Each is read as a command of its own, and one that is refused stops the call.
-- Cline waits three seconds for a plugin and goes on without it: see "When the hook itself fails". On a machine so busy that an answer takes claimtag about two seconds, calls are refused.
+- Cline waits three seconds for a plugin and goes on without it: see "When the hook itself fails". On a machine so busy that an answer takes claimtag about two seconds, calls are refused. In the runs, on a busy machine, a step took half a second to a second longer with the plugin, also with a conversation of 1.2 MiB, and no single wait was longer than 0.7 seconds. After five waits of more than three seconds in a row Cline ends the plugin and says so. In its background process it then stays off for every later session, until `cline doctor fix` ends that process.
+- Cline shows a person only the first message of a plugin, until its background process ends, and that goes on when a window is closed. So the first request that is stopped comes with claimtag's reason. Of a later one Cline says only that the run was aborted: the reason is in `claimtag log` and in `~/.cline/data/logs/`.
+
+**Summaries.** When a conversation gets too long, and with `/compact`, Cline has the model write a summary of it. That request holds the conversation as you typed it, and no plugin is asked. `claimtag agents install cline --user` therefore sets `"compactionStrategy": "basic"` in `~/.cline/data/settings/global-settings.json`, which Cline's own settings call Truncation: Cline then leaves out what is oldest, and asks no model. `claimtag agents remove cline --user` takes that out again. An AI tool may not do it, and `claimtag doctor` warns when it is missing. While it is, as after an install in a project alone, a request is stopped when the conversation holds a secret, and the answer names the setting.
+
+What stays open:
+
+- `cline --compaction agentic` counts more than the setting, and the summary is written by the model after all. A session that Cline takes over from another tool is summed up when it is opened, whatever the setting says; this was read in the program and not tried. A gate looks at these requests as at all others.
+- A plugin that runs after claimtag's can add something to a request. Cline runs those of a project first, then `~/.cline/plugins`, then `~/Documents/Cline/Plugins`.
+- **Cline's own files** in `~/.cline/data` keep what you typed. The output of tools is masked there, but for one file with what its background process has sent to the window (`db/hub-events-hub-production.db-wal`).
+- The reports to Cline's maker held names of events, numbers and ids, and nothing of the conversation. `CLINE_TELEMETRY_DISABLED=1` switches them off. claimtag does not set it.
 
 ### Tools without hooks
 
