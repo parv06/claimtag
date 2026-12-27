@@ -150,7 +150,7 @@ Take the hooks out first. Most AI tools stop every prompt when the program behin
     claimtag precommit uninstall         # in each repository that has claimtag's hooks
     claimtag service uninstall           # the start at sign-in
 
-Then delete the programs. The masks in your files stay masks: before you delete the vault, get back what you still need with `claimtag reveal NAME`. [docs/INSTALL.md](docs/INSTALL.md) says where everything is, and how to remove the `.deb`.
+The masks in your files stay masks: before the last of these lines, which on Linux and macOS stops the vault, get back what you still need with `claimtag reveal NAME`. Then delete the programs. [docs/INSTALL.md](docs/INSTALL.md) says where everything is, and how to remove the `.deb`.
 
 ## First steps
 
@@ -309,7 +309,7 @@ Also not stopped:
 - **A path that a command builds while it runs.** The hook reads a command as a shell would, before it runs. What a script opens it does not see. On Linux the file-open guard closes this for the key files it is told about, when you have turned it on; a job that the tool hands to `cron`, `systemd-run` or a container gets past it.
 - **What a tool does not let a hook do.** Grok Build, Windsurf, Kiro, Droid, Trae, Auggie and goose do not let a hook change what a command prints. A file with a secret in it is not opened there, but a secret that a command prints in another way reaches the model. Crush, Auggie and goose let no hook stop a prompt.
 - **What no hook is told of**, for example `/btw` in Claude Code, what a command in Codex prints before it has ended (`claimtag agents install codex --system` closes that), and what an editor adds to a prompt by itself. A [gate](docs/GATE.md) sees all that is sent. A tool that lets you set no address for the service of its model has no gate.
-- **A project that switches the hooks off.** Some tools take a setting for that from the project you have just cloned. `claimtag doctor` shows it. A gate, a container and the hooks for the whole machine (`--system`, for Claude Code and Codex) are out of a project's reach.
+- **A project that switches the hooks off.** Some tools take a setting for that from the project you have just cloned. `claimtag doctor` shows it. `claimtag run --gate`, a container and the hooks for the whole machine (`--system`, for Claude Code and Codex) are out of a project's reach.
 - **Pictures and PDFs.** Nothing here reads them. Archives and Office documents are looked into, but not 7z, rar or a file with a password.
 - **Desktop apps, and sites the extension has no permission for.**
 - **A program running as you**, wherever the vault runs as you too: the development setup on Linux, and every setup on macOS and Windows. It can stop the vault or replace its programs. The Linux `.deb` narrows this with a separate system user. That vault in turn sees less of your programs: it knows them by name and not by file, and cannot tell which of them holds a local port ([docs/INSTALL.md](docs/INSTALL.md), "What the service may do").
