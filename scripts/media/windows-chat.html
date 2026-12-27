@@ -1,0 +1,27 @@
+<!doctype html>
+<!-- The page of chat.gif: a chat of no maker's, with nobody at the other end. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Example chat</title>
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; padding: 16px 20px; font: 16px/1.4 'Noto Sans', sans-serif; color: #1e2a2b; background: #f1ede3; }
+      p { width: 200px; min-height: 96px; margin: 0 0 12px; } /* beside it is the place of claimtag's notices */
+      b { display: block; }
+      form { display: flex; align-items: flex-end; gap: 10px; padding: 10px; border: 1px solid #b9b3a4; border-radius: 10px; background: #fff; }
+      form:focus-within { border-color: #1e2a2b; }
+      textarea { flex: 1; height: 70px; padding: 0; border: 0; outline: 0; resize: none; font: 15px/23px 'DejaVu Sans Mono', monospace; color: inherit; background: none; caret-animation: manual; }
+      button { padding: 6px 16px; border: 0; border-radius: 7px; font: inherit; color: #fff; background: #1e2a2b; }
+      small { display: block; margin-top: 12px; font-size: 13px; color: #6b7472; }
+    </style>
+  </head>
+  <body>
+    <p><b>Assistant</b>The shop sends no mail? Show me its settings.</p>
+    <form onsubmit="return false">
+      <textarea id="box" aria-label="Message" placeholder="Write a message"></textarea>
+      <button>Send</button>
+    </form>
+    <small>A test page, not a real chat site.</small>
+  </body>
+</html>
