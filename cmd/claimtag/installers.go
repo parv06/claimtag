@@ -28,6 +28,7 @@ const (
 	ampServer  = "tools that run on Amp's servers ask no plugin: MCP servers that are connected in Amp's settings, code_exec, skill, read_thread and a few more. MCP servers in your settings file on this machine do."
 	clineWhere = "Cline loads plugins in its CLI, its SDK and Kanban. The extensions for VS Code and JetBrains IDEs load none: for those give Cline the address of a gate (docs/GATE.md)."
 	clineTime  = "Cline gives a plugin three seconds and then carries on without it, so claimtag gives up before that and refuses. A secret in Cline's instructions, for example from a rules file, stops the request: no plugin can change them."
+	clineOpen  = "a window of Cline that is open now goes on without the plugin. Type /clear in it, or start Cline again."
 )
 
 var installers = map[string]installer{
@@ -239,10 +240,12 @@ var installers = map[string]installer{
 		title: "Cline",
 		how:   "a plugin in .cline/plugins, for the CLI, the SDK and Kanban",
 		notes: []string{
-			clineWhere, clineTime,
+			clineWhere, clineTime, clineOpen,
+			"when a conversation gets too long, Cline has the model write a summary of it and shows that request to no plugin. So a request is stopped when the conversation holds a secret, until you choose Truncation for the compaction in Cline's settings. A plugin in your own settings comes with that choice.",
+			"'cline --worktree' works in a copy of what is committed, so commit the plugin file.",
 			"in a project the plugin does not fail closed: if the claimtag command is missing, crashes or runs out of time, Cline carries on. A plugin in your own settings does ('claimtag agents install cline --user').",
 		},
-		userNotes: []string{clineWhere, clineTime},
+		userNotes: []string{clineWhere, clineTime, clineOpen},
 	},
 	"trae": {
 		title: "Trae",
