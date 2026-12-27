@@ -607,6 +607,45 @@ func TestUserSettingsOfClaudeCode(t *testing.T) {
 	}
 }
 
+// Where the hooks go is said wrongly: nothing is written, and no "done".
+func TestAPlaceThatIsNoProject(t *testing.T) {
+	home := atHome(t)
+	yes := []string{"--yes"}
+	if _, err := quiet(t, func() error { return cmdAgents(append([]string{"install", "gemini-cli", "--user"}, yes...)) }); err != nil {
+		t.Fatal(err)
+	}
+	before := filesIn(t, home)
+	if len(before) != 1 || !strings.Contains(before[".gemini/settings.json"], "--strict") {
+		t.Fatalf("%v", before)
+	}
+	file := filepath.Join(home, ".gemini", "settings.json")
+	for says, args := range map[string][]string{
+		"is your home folder":      {"install", "gemini-cli", "--project", home},
+		"your home folder, and":    {"install", "kiro", "--project", filepath.Join(home, ".gemini", "..")},
+		"no such file":             {"install", "gemini-cli", "--project", filepath.Join(home, "no", "such")},
+		"is not a folder":          {"install", "gemini-cli", "--project", file},
+		"goes with claude-code":    {"install", "gemini-cli", "--user", "--settings", filepath.Join(home, "x.json")},
+		"and without --system":     {"install", "claude-code", "--system", "--settings", filepath.Join(home, "x.json")},
+		"it goes with claude-code": {"install", "all", "--user", "--settings", filepath.Join(home, "x.json")},
+	} {
+		out, err := quiet(t, func() error { return cmdAgents(append(args, yes...)) })
+		if runtime.GOOS == "windows" && says == "no such file" {
+			says = "cannot find"
+		}
+		if err == nil || !strings.Contains(err.Error(), says) || strings.Contains(out, "wrote") {
+			t.Errorf("%v: %v\n%s", args, err, out)
+		}
+	}
+	if after := filesIn(t, home); !reflect.DeepEqual(before, after) {
+		t.Errorf("the home folder now holds %v", after)
+	}
+	// The rules for Claude Code go into the settings of the owner from any
+	// folder.
+	if _, err := quiet(t, func() error { return cmdAgents([]string{"install", "claude-code", "--project", home, "--yes"}) }); err != nil {
+		t.Error(err)
+	}
+}
+
 // A variable can put the settings of a tool into another folder. Hooks in the
 // usual one would never run then.
 func TestSettingsInAnotherFolder(t *testing.T) {

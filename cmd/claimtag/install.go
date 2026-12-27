@@ -60,6 +60,26 @@ func (o installOpts) at() (scope, error) {
 	return scope{user: true, dir: home}, err
 }
 
+// isProject reports a folder that is no project. In the home folder most tools
+// have the settings for all projects under the same names: hooks for a project,
+// which let a tool carry on when they fail, would take the place of the
+// stricter ones there.
+func (o installOpts) isProject(name string) error {
+	project, err := os.Stat(o.project)
+	if err != nil {
+		return err
+	}
+	if !project.IsDir() {
+		return fmt.Errorf("%s is not a folder", o.project)
+	}
+	if home, err := os.UserHomeDir(); err == nil && !hookSetups[name].pluginOnly {
+		if info, err := os.Stat(home); err == nil && os.SameFile(info, project) {
+			return fmt.Errorf("%s is your home folder, and settings there hold for all your projects. Add --user for those, or name a project with --project DIR", o.project)
+		}
+	}
+	return nil
+}
+
 const agentsUsage = `usage: claimtag agents                        the tools that can be set up
        claimtag agents install NAME           in one project (--project DIR), or as a plugin
        claimtag agents install NAME --user    for all your projects, in your own settings
@@ -110,8 +130,16 @@ func cmdAgents(args []string) error {
 	if _, ok := installers[name]; !ok && name != "all" {
 		return fmt.Errorf("no adapter for %q; run 'claimtag agents' for the list", name)
 	}
+	if opts.settings != "" && (name != "claude-code" || *system) {
+		return errors.New("--settings names a settings file of Claude Code: it goes with claude-code, and without --system")
+	}
 	if opts.project, err = filepath.Abs(opts.project); err != nil {
 		return err
+	}
+	if !opts.user && !*system {
+		if err := opts.isProject(name); err != nil {
+			return err
+		}
 	}
 	if args[0] == "remove" {
 		return removeAgents(name, opts, *system, *yes)
