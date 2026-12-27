@@ -10,7 +10,7 @@ import (
 
 // fillLogins puts every login that DefaultLogins names into a home folder. A
 // name without an end that a file would have is a folder with a file in it.
-func fillLogins(t *testing.T, home string) {
+func fillLogins(t testing.TB, home string) {
 	t.Helper()
 	for _, name := range DefaultLogins {
 		path := filepath.Join(home, filepath.FromSlash(name))

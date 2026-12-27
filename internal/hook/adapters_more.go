@@ -127,6 +127,9 @@ func parseGrokTerminal(raw []byte, hint Hint) (Event, error) {
 	if err := decode(raw, &m); err != nil {
 		return Event{}, err
 	}
+	if m == nil {
+		return Event{}, unknown("")
+	}
 	name := strings.ToLower(strings.ReplaceAll(hint.named(str(m, "hookEventName")), "_", ""))
 	m["hookEventName"] = name
 	if grokTerminal.events[name] == Prompt && textField(m, promptFields) == "" {

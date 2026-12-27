@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-func put(t *testing.T, name, content string) string {
+func put(t testing.TB, name, content string) string {
 	t.Helper()
 	os.MkdirAll(filepath.Dir(name), 0o700)
 	if err := os.WriteFile(name, []byte(content), 0o600); err != nil {

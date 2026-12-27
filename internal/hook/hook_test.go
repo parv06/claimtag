@@ -50,7 +50,7 @@ func (f *fakeVault) Note(op, result, reason string) {
 }
 
 // testHome builds a home folder with fake protected folders in it.
-func testHome(t *testing.T) (home, project string, p Policy) {
+func testHome(t testing.TB) (home, project string, p Policy) {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
