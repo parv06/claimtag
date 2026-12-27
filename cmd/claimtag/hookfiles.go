@@ -993,7 +993,7 @@ func changesFor(files []hookFile, at scope) []change {
 			c.content, err = writeObject(doc, raw)
 		}
 		if err != nil {
-			c.refused = fmt.Errorf("%s was left alone: %w. claimtag changes only a file of plain JSON, without comments. Put this in by hand:\n\n%s\n", f.path, err, indented(f.part(), "    "))
+			c.refused = byHand(f.path, err, f.part())
 			out = append(out, c)
 			continue
 		}
@@ -1014,6 +1014,11 @@ func changesFor(files []hookFile, at scope) []change {
 		out = append(out, c)
 	}
 	return out
+}
+
+// byHand says that a file was left alone, and what its owner can put into it.
+func byHand(path string, err error, part string) error {
+	return fmt.Errorf("%s was left alone: %w. claimtag changes only a file of plain JSON, without comments. Put this in by hand:\n\n%s\n", path, err, indented(strings.TrimRight(part, "\n"), "    "))
 }
 
 // removalsFor are the changes that take claimtag's hooks out again.

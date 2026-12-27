@@ -231,8 +231,8 @@ func installAll(opts installOpts, yes bool) error {
 		"check is stopped, as far as the tool allows it. Before you remove claimtag, run 'claimtag agents remove all --user'.")
 	if len(changes) == 0 {
 		fmt.Println("\nNothing to write: every tool is set up already.")
-	} else if err := applyChanges(changes, yes); err != nil {
-		return err
+	} else {
+		err = applyChanges(changes, yes) // the others may have been written
 	}
 	if len(later) > 0 {
 		fmt.Println("\nLeft for you:")
@@ -241,7 +241,7 @@ func installAll(opts installOpts, yes bool) error {
 		}
 	}
 	fmt.Println("\nRestart the tools that are open. 'claimtag agents install NAME --user' says what claimtag cannot do in one of them.")
-	return nil
+	return err
 }
 
 // toolChanges are the files to write for one tool. more is what the owner
@@ -494,7 +494,10 @@ func claudeChanges(opts installOpts, program string, at scope) (changes []change
 		c.content, err = writeObject(doc, raw)
 	}
 	if err != nil {
-		c.refused = fmt.Errorf("%s was left alone: %w. claimtag changes only a file of plain JSON, without comments", f.path, err)
+		part := newObject()
+		f.claude(part, opts.user)
+		text, _ := writeObject(part, nil)
+		c.refused = byHand(f.path, err, string(text))
 	}
 	c.summary = append(c.summary, "everything else in the file stays as it is")
 	return []change{c}, more, nil

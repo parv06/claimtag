@@ -646,6 +646,26 @@ func TestAPlaceThatIsNoProject(t *testing.T) {
 	}
 }
 
+// One file that has to be changed by hand hides nothing of what is left to do
+// for the others, and the text for it is shown.
+func TestWhatIsLeftForTheOwner(t *testing.T) {
+	home := atHome(t)
+	t.Setenv("PATH", t.TempDir())
+	settings := filepath.Join(home, ".claude", "settings.json")
+	os.MkdirAll(filepath.Dir(settings), 0o755)
+	os.MkdirAll(filepath.Join(home, ".codex"), 0o755)
+	os.WriteFile(settings, []byte("{\n  // mine\n  \"model\": \"x\"\n}\n"), 0o600)
+	out, err := quiet(t, func() error { return installAll(installOpts{user: true}, true) })
+	if !errors.Is(err, errNotWritten) || !strings.Contains(out, "Codex: Approve the hooks with /hooks") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	for _, part := range []string{"by hand", `"PreToolUse"`, `"deny"`, hook.NoFileMentions, hook.NoShellReply} {
+		if !strings.Contains(out, part) {
+			t.Errorf("no %s in\n%s", part, out)
+		}
+	}
+}
+
 // A variable can put the settings of a tool into another folder. Hooks in the
 // usual one would never run then.
 func TestSettingsInAnotherFolder(t *testing.T) {
