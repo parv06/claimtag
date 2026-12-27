@@ -284,7 +284,7 @@ var (
 	patternLike  = regexp.MustCompile(`^\^|\[[a-zA-Z0-9]-[a-zA-Z0-9]|\\[dwsb]|\(\?[:=!<]|\.\*|\.\+`)
 	ruleLike     = regexp.MustCompile(`^[a-z_]+(?::[\w,.]+)?(?:[|,][a-z_]+(?:[:=][\w,.]+)?)+$`)
 	verbLike     = regexp.MustCompile(`%[-+#0]?\d*[sdvqxT]|\{\d*\}|%@`)
-	publicKey    = regexp.MustCompile(`^(?:ssh-(?:rsa|ed25519|dss)|ecdsa-sha2-|sk-(?:ssh|ecdsa)-|-----BEGIN (?:PUBLIC|CERTIFICATE|RSA PUBLIC))`)
+	publicKey    = regexp.MustCompile(`^(?:ssh-(?:rsa|ed25519|dss)|ecdsa-sha2-|sk-(?:ssh|ecdsa)-|AAAA(?:[BC]3NzaC1|E2VjZHNh|[GI]nNrL)|-----BEGIN (?:PUBLIC|CERTIFICATE|RSA PUBLIC))`)
 	prefixLike   = regexp.MustCompile(`^[A-Za-z_ .-]+[=:]$`)
 	digestLike   = regexp.MustCompile(`^(?i:sha(?:1|256|384|512)|md5)[-:=]`)
 	digestName   = regexp.MustCompile(`(?i)^(?:hmac-?)?(?:sha-?\d{1,3}|md5|aes-?\d{3}|rsa-?\w{0,8}|ed25519|hs\d{3}|rs\d{3}|es\d{3}|p-?\d{3})(?:-[a-z0-9-]{2,20})?$`)

@@ -108,7 +108,7 @@ func (s *search) inWords(from, to int) {
 		for a < b && strings.IndexByte("\"'`)>]*_.,;:!?", s.text[b-1]) >= 0 {
 			b--
 		}
-		if v, ok := s.unnamed(a, b); ok && len(v) >= 16 && random(v) && words100(v) < 55 && !idWords[before] {
+		if v, ok := s.unnamed(a, b); ok && len(v) >= 16 && random(v) && words100(v) < 55 && !idWords[before] && !s.afterID(a) {
 			s.add("bare-value", madeByProgram, "", Likely, a, b)
 		}
 		before = strings.ToLower(string(s.text[at:end]))
@@ -120,6 +120,16 @@ func (s *search) inWords(from, to int) {
 		at = end
 	}
 }
+
+// afterID says whether the value that begins at a stands behind a name of more
+// than one word that says it is shown to everybody: "public key is ...",
+// "x-amz-cf-id: ...". The secret_id of Vault is a password.
+func (s *search) afterID(a int) bool {
+	m := idName.FindSubmatch(s.text[max(0, a-60):a])
+	return m != nil && !bytes.Contains(bytes.ToLower(m[1]), []byte("secret"))
+}
+
+var idName = regexp.MustCompile(`(?i)([a-z0-9_-]*[_-]id(?:-2)?|public[ _-]?key)["'` + "`" + `]?(?:\s+is|\s*[:=])?[\s"'` + "`" + `]*$`)
 
 // words100 says how much of v, in percent, looks like words, as most of
 // Float64UpDownCounter does. NAME=value is all words.
@@ -159,8 +169,16 @@ var (
 	// What a browser or a phone makes up: dumvyn-9kaRfy-semkuf.
 	groups = regexp.MustCompile(`^[A-Za-z0-9]{6}-[A-Za-z0-9]{6}-[A-Za-z0-9]{6}$`)
 	// What a program makes that is shown to everybody: cus_NffrFeUfNV2Hib, a
-	// coin's address, the name of a file in IPFS.
-	shown = regexp.MustCompile(`^[a-z][a-z0-9]{1,11}[_-][0-9A-Za-z]{8,}$|^GHSA(?:-[0-9a-z]{4}){3}$|^0x[0-9A-Fa-f]{40}$|^[13][1-9A-HJ-NP-Za-km-z]{25,33}$|^Qm[1-9A-HJ-NP-Za-km-z]{44}$`)
+	// coin's address, the name of a file in IPFS. The second line: ids of GitHub,
+	// of a pool of users at AWS, of a row in Airtable, of a request at Cloudflare.
+	shown = regexp.MustCompile(`^[a-z][a-z0-9]{1,11}[_-][0-9A-Za-z]{8,}$|^GHSA(?:-[0-9a-z]{4}){3}$|^0x[0-9A-Fa-f]{40}$|^[13][1-9A-HJ-NP-Za-km-z]{25,33}$|^Qm[1-9A-HJ-NP-Za-km-z]{44}$` +
+		`|^[A-Z]{1,8}_(?:kg|kw|lA|lQ)[0-9A-Za-z_-]{6,}$|^[a-z]{2}(?:-[a-z]+){1,2}-\d_[0-9A-Za-z]{9}$|^(?:app|tbl|viw|fld|rec)[0-9A-Za-z]{14}$|^[0-9a-f]{16}-[A-Z]{3}$`)
+	// A folder, however the last one in it is called: /tmp/build/Xk29dLm.
+	folder = regexp.MustCompile(`^(?:~|\.{0,2})/[a-z][a-z0-9_.-]+/`)
+	// An id of GitHub as it was until 2021, in base64: 04:User583231.
+	oldID = regexp.MustCompile(`^0\d{1,2}:[A-Z][A-Za-z]+\d+(?::[0-9a-f]+)?$`)
+	// Words and a hash, as a build names what it keeps: Linux-node-20.11-9f86d0...
+	hashed = regexp.MustCompile(`^((?:(?:[A-Za-z]+\d{0,4}|\d{1,4}(?:\.\d{1,4})*)[_-])+)[0-9a-f]{32,64}$`)
 	// The signs that keys and made-up passwords have. A bracket, a colon or a
 	// quotation mark is a piece of something else, and a dot is in names.
 	plainSigns = regexp.MustCompile(`^[0-9A-Za-z+/=_~!@#$%^&*?-]+$`)
@@ -170,7 +188,10 @@ var (
 // program makes, and makes for keys and passwords: large and small letters and
 // digits in no order.
 func random(v string) bool {
-	if len(v) < 14 || !plainSigns.MatchString(v) || hexLike.MatchString(v) || shown.MatchString(v) {
+	if len(v) < 14 || !plainSigns.MatchString(v) || hexLike.MatchString(v) || shown.MatchString(v) || folder.MatchString(v) {
+		return false
+	}
+	if m := hashed.FindStringSubmatch(v); m != nil && !SecretName(m[1]) {
 		return false
 	}
 	var upper, lower, digit bool
@@ -188,7 +209,7 @@ func random(v string) bool {
 	}
 	// Text in base64 is letters and digits in no order, too.
 	if raw, err := base64.StdEncoding.DecodeString(v + strings.Repeat("=", -len(v)&3)); err == nil && texty(raw) && !bytes.ContainsFunc(raw, func(r rune) bool { return r > '~' }) {
-		return machineMade(string(raw)) || chosen(string(raw))
+		return !oldID.Match(raw) && (machineMade(string(raw)) || chosen(string(raw)))
 	}
 	return true
 }

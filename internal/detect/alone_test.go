@@ -73,6 +73,21 @@ func TestValuesWithNoName(t *testing.T) {
 		{"a sentence that a program prints", "Deployed " + key + " in 3 s", Options{Is: Whole}, ""},
 		{"a log", strings.Repeat("GET / 200 12 ms\n", 200) + key, Options{Is: Message}, ""},
 		{"the sum of a module", key, Options{Name: "go.sum", Is: Whole}, ""},
+		{"ids of GitHub", "PRRT_kwDOLxYz1M5kWvj7F and MDEwOlJlcG9zaXRvcnkxMjk2MjY5", Options{Is: Message}, ""},
+		{"an id of GitHub", "PVTI_lADOABcdE84A0uvSwMFLZDe1\n", Options{Is: Whole}, ""},
+		{"an old id of GitHub", "MDQ6VXNlcjU4MzIzMQ==\n", Options{Is: Whole}, ""},
+		{"a pool of users", "eu-west-1_Q1okTBGzv\n", Options{Is: Whole}, ""},
+		{"a row in Airtable", "rec93CJHLS45gqIO2\n", Options{Is: Whole}, ""},
+		{"a folder", "/tmp/build-1000/Xk29dLmQ81zPq", Options{Is: Whole}, ""},
+		{"the name of a cache", "Linux-node-20.11-" + hex32, Options{Is: Whole}, ""},
+		{"a key of that form", "Prod-API-KEY-" + hex32, Options{Is: Whole}, "Prod-API-KEY-" + hex32},
+		{"a key like a folder", "/tQ8ZrT3nLw7YbK2vHs9/" + key, Options{Is: Whole}, "/tQ8ZrT3nLw7YbK2vHs9/" + key},
+		{"headers", "cf-ray: 8a1b2c3d4e5f6a7b-FRA\nX-Amz-Cf-Id: " + key + key + "==\nx-amz-id-2: " + key + key + "=", Options{Is: Message}, ""},
+		{"a public key", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + key + key + key + " anna@laptop", Options{Is: Message}, ""},
+		{"the second half of one", "AAAAB3NzaC1yc2EAAAADAQABAAABgQC" + strings.Repeat(key, 19) + "=", Options{Is: Whole}, ""},
+		{"a public key of WireGuard", "the peer's public key is " + key + key + ", and here:\nPublicKey = " + key + key, Options{Is: Message}, ""},
+		{"a private key of WireGuard", "the private key is " + key + key, Options{Is: Message}, key + key},
+		{"an id that is a secret", "the secret_id is " + key, Options{Is: Message}, key},
 	} {
 		if got := strings.Join(likely(tc.text, tc.opt), " "); got != tc.want {
 			t.Errorf("%s: found %q, want %q", tc.name, got, tc.want)
