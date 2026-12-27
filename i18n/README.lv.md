@@ -1,6 +1,6 @@
 # <picture><source media="(prefers-color-scheme: dark)" srcset="../docs/media/logo-dark.svg"><img src="../docs/media/logo.svg" alt="claimtag" width="360"></picture>
 
-Languages: [English](../README.md) / [Русский](README.ru.md) / [Беларуская](README.be.md) / [Română](README.ro.md) / [Eesti](README.et.md) / **Latviešu** / [ქართული](README.ka.md) / [Հայերեն](README.hy.md) / [Azərbaycanca](README.az.md) / [Тоҷикӣ](README.tg.md) / [日本語](README.ja.md) / [Türkçe](README.tr.md)
+Languages: [English](../README.md) / [Русский](README.ru.md) / [Беларуская](README.be.md) / [Română](README.ro.md) / [Eesti](README.et.md) / **Latviešu** / [ქართული](README.ka.md) / [Հայերեն](README.hy.md) / [Azərbaycanca](README.az.md) / [Кыргызча](README.ky.md) / [Тоҷикӣ](README.tg.md) / [日本語](README.ja.md) / [Türkçe](README.tr.md)
 
 > Šis ir angļu valodas README tulkojums. Ja teksti atšķiras, pareizs ir angļu teksts. Tulkojumu veidoja mašīna, un neviens, kam latviešu valoda ir dzimtā, to vēl nav lasījis: labojumi ir laipni gaidīti.
 

@@ -1,6 +1,6 @@
 # <picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.svg"><img src="docs/media/logo.svg" alt="claimtag" width="360"></picture>
 
-Languages: **English** / [Русский](i18n/README.ru.md) / [Беларуская](i18n/README.be.md) / [Română](i18n/README.ro.md) / [Eesti](i18n/README.et.md) / [Latviešu](i18n/README.lv.md) / [ქართული](i18n/README.ka.md) / [Հայերեն](i18n/README.hy.md) / [Azərbaycanca](i18n/README.az.md) / [Тоҷикӣ](i18n/README.tg.md) / [日本語](i18n/README.ja.md) / [Türkçe](i18n/README.tr.md)
+Languages: **English** / [Русский](i18n/README.ru.md) / [Беларуская](i18n/README.be.md) / [Română](i18n/README.ro.md) / [Eesti](i18n/README.et.md) / [Latviešu](i18n/README.lv.md) / [ქართული](i18n/README.ka.md) / [Հայերեն](i18n/README.hy.md) / [Azərbaycanca](i18n/README.az.md) / [Кыргызча](i18n/README.ky.md) / [Тоҷикӣ](i18n/README.tg.md) / [日本語](i18n/README.ja.md) / [Türkçe](i18n/README.tr.md)
 
 [![ci](https://github.com/parv06/claimtag/actions/workflows/ci.yml/badge.svg)](https://github.com/parv06/claimtag/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
