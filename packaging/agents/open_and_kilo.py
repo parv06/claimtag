@@ -358,7 +358,8 @@ SCENARIOS = {
     "an old session that is looked up": Play(only="kilo", first=Play("the login is password: " + UNKNOWN), steps=[{"calls": [("kilo_local_recall", {"mode": "search", "query": "login"})]}], want=every("clean", NOTE)),
 
     # The window, and an editor in its place.
-    "a session in the window": Play(lines=("the login is password: " + UNKNOWN, "! cat config.yaml notes.txt", "! DB_PASSWORD=%s true" % UNKNOWN, "what is this?", "/compact", "go on", "and now?"), beside=(TITLE, SUMMARY), want=every("clean", NOTE, "ctag_")),
+    # The window loses what is typed in its first seconds. The key passes the time.
+    "a session in the window": Play(lines=("<ctrl-u>", "the login is password: " + UNKNOWN, "! cat config.yaml notes.txt", "! DB_PASSWORD=%s true" % UNKNOWN, "what is this?", "/compact", "go on", "and now?"), beside=(TITLE, SUMMARY), want=every("clean", NOTE, "ctag_")),
     "a session in an editor": Play(editor=("the login is password: " + UNKNOWN, "go on"), steps=[{"calls": [bash(LOOK)]}], beside=(TITLE,), want=every("clean", NOTE, "ctag_")),
     "a title from a small model": Play("the login is password: " + UNKNOWN, only="opencode", settings={"small_model": "standin/small"}, beside=('"model": "small"',), want=every("clean", NOTE)),
 
@@ -369,7 +370,8 @@ SCENARIOS = {
                                                       want=every("clean", NOTE, "ctag_")),
     "a summary that is asked for": Play(calls=[("/session/{id}/shell", {"agent": "build", "command": LOOK}), ("/session/{id}/message", prompt("what is this?")), ("/session/{id}/summarize", MODEL), ("/session/{id}/message", prompt("go on"))],
                                         want=every("clean", NOTE, "ctag_")),
-    "a prompt while another runs": Play(steps=[{"calls": [bash("sleep 2; " + LOOK)]}], calls=[("/session/{id}/prompt_async", prompt("look")), ("/session/{id}/prompt_async", prompt("and password: " + UNKNOWN + "?")), ("/session/{id}/prompt_async", prompt("and " + KNOWN + "?"))],
+    # Kilo Code asks before it runs "sleep", and nobody would answer here.
+    "a prompt while another runs": Play(settings={"permission": {"bash": "allow"}}, steps=[{"calls": [bash("sleep 2; " + LOOK)]}], calls=[("/session/{id}/prompt_async", prompt("look")), ("/session/{id}/prompt_async", prompt("and password: " + UNKNOWN + "?")), ("/session/{id}/prompt_async", prompt("and " + KNOWN + "?"))],
                                         want=every("clean", NOTE, "ctag_")),
     "a prompt with words for the system": Play(calls=[("/session/{id}/message", prompt("hello", system=SECRET_LINE))], want=every("clean", NOTE)),
     "a prompt that starts a subagent": Play(calls=[("/session/{id}/message", {"parts": [{"type": "subtask", "agent": "general", "description": "look", "prompt": "[sub] the login is password: " + UNKNOWN}]})], want=every("clean", NOTE)),
