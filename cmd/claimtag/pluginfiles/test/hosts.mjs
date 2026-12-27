@@ -14,7 +14,8 @@ const made = process.env.CLAIMTAG_PLUGIN_FILES; // the files that the Go test wr
 let count = 0;
 
 // load loads a plugin file anew. how is works, missing (the program that it
-// names is not there) or slow (it waits a short time only).
+// names is not there), absent (no program of the name that it gives is there) or
+// slow (it waits a short time only).
 export const load = (tool, strict, how = 'works') =>
   import(`${pathToFileURL(join(made, `${tool}.${strict ? 'strict' : 'open'}.${how}.js`))}?${count++}`);
 
@@ -276,6 +277,7 @@ export async function cline(plugin, directory, { limit = 60_000, handOver = stru
   const host = {
     said,
     passedOver: 0, // hooks that were late or threw
+    shown: [], // Cline shows a person the first error alone
     async call(name, payload) {
       let timer;
       const late = new Promise((_, reject) => {
@@ -283,8 +285,8 @@ export async function cline(plugin, directory, { limit = 60_000, handOver = stru
       });
       try {
         return structuredClone(await Promise.race([hooks[name](handOver({ snapshot, ...payload })), late]));
-      } catch {
-        host.passedOver++;
+      } catch (error) {
+        if (host.passedOver++ === 0) host.shown.push(error.message);
         return undefined;
       } finally {
         clearTimeout(timer);
@@ -306,6 +308,7 @@ export async function cline(plugin, directory, { limit = 60_000, handOver = stru
       return answer?.messages ?? request.messages;
     },
     start: () => host.call('beforeRun', {}),
+    end: () => host.call('afterRun', { result: { status: 'completed' } }),
   };
   return host;
 }

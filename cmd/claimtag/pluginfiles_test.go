@@ -137,6 +137,7 @@ func TestPluginFilesInNode(t *testing.T) {
 			write(name+".works.js", tool, by, strict, patient...)
 			write(name+".slow.js", tool, by, strict, hasty...)
 			write(name+".missing.js", tool, filepath.Join(dir, "gone", "claimtag"), strict)
+			write(name+".absent.js", tool, "claimtag-of-nobody", strict)
 		}
 	}
 	const last = "\nexport default "
