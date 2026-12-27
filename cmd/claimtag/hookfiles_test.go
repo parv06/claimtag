@@ -694,6 +694,35 @@ func TestTheirHookInOurGroup(t *testing.T) {
 	}
 }
 
+// Hooks of a project that find no claimtag guard nothing, and nobody would see
+// it.
+func TestHooksOfAProjectWithoutTheProgram(t *testing.T) {
+	atHome(t)
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	install := func() string {
+		out, err := quiet(t, func() error { return cmdAgents([]string{"install", "trae", "--project", t.TempDir(), "--yes"}) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	const says = "is not on your PATH"
+	if out := install(); !strings.Contains(out, says) {
+		t.Errorf("without it:\n%s", out)
+	}
+	name := "claimtag"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	if err := os.WriteFile(filepath.Join(bin, name), []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out := install(); strings.Contains(out, says) {
+		t.Errorf("with it:\n%s", out)
+	}
+}
+
 // One file that has to be changed by hand hides nothing of what is left to do
 // for the others, and the text for it is shown.
 func TestWhatIsLeftForTheOwner(t *testing.T) {

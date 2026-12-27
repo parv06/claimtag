@@ -266,7 +266,12 @@ func toolChanges(name string, opts installOpts) (changes []change, more []string
 	if !opts.user && hookSetups[name].pluginOnly {
 		return nil, nil, nil
 	}
-	return changesFor(setupFiles(name, program, at), at), nil, nil
+	if _, err := exec.LookPath(program); err != nil && !opts.user {
+		self, _ := os.Executable()
+		more = append(more, "'claimtag' is not on your PATH, and the hooks of a project start it by that name. Here they start nothing, and "+
+			installers[name].title+" goes on without them. Put "+filepath.Dir(self)+" on PATH, or add --user for hooks that name the program with its full path.")
+	}
+	return changesFor(setupFiles(name, program, at), at), more, nil
 }
 
 // removeAgents takes claimtag's hooks out of one tool's files, or out of the
