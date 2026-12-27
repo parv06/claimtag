@@ -507,6 +507,9 @@ var foundByShells = []string{
 	`{grep -r x ~}`,
 	"echo $((!zz '\ngrep -r 'x y' ~",
 	"echo $((!zz '\ngrep -r '' ~\n))",
+	`git diff --no-index /dev ~`,
+	`git diff /dev ~`,
+	`git -C /tmp diff --stat -p --no-index /tmp ~`,
 }
 
 func TestNamesThatAreOpenedAfterAll(t *testing.T) {

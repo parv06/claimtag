@@ -1163,6 +1163,25 @@ func evaluated(words []string) (text string, ok bool) {
 	return "", false
 }
 
+// comparesPaths says of the words after "git diff" whether it compares two files
+// or folders, whatever git knows of them, and not two versions of the project. It
+// does so if it is told to, and by itself if one of two paths lies elsewhere.
+func comparesPaths(args []string) bool {
+	paths := 0
+	for _, arg := range args {
+		switch {
+		case arg == "--no-index":
+			return true
+		case arg == "" || arg[0] == '-':
+		case strings.IndexByte("/~.$`", arg[0]) >= 0, len(arg) > 1 && arg[1] == ':':
+			paths++
+		default: // the name of a version
+			return false
+		}
+	}
+	return paths == 2
+}
+
 // walks reports whether a simple command goes through a folder tree. It
 // returns the words that may name the folders it starts in, and whether it
 // starts in the folder it runs in when it names none.
@@ -1181,6 +1200,9 @@ func walks(cmd []string) (walk bool, operands []string, here bool) {
 			case strings.HasPrefix(args[i], "-"):
 			case args[i] == "grep":
 				name, args = "grep", append([]string{"-r"}, args[i+1:]...)
+				i = len(args)
+			case args[i] == "diff" && comparesPaths(args[i+1:]):
+				name, args = "diff", append([]string{"-r"}, args[i+1:]...)
 				i = len(args)
 			default:
 				return false, nil, false
