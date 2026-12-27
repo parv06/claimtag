@@ -547,6 +547,10 @@ func TestAProgramThatWillNotLast(t *testing.T) {
 		"/home/me/.cache/uv/archive-v0/abc/lib/python3.12/site-packages/x/bin":  false,
 		"/Users/me/Library/Caches/uv/archive-v0/abc/bin/claimtag":               false,
 		"/home/me/.local/pipx/.cache/0a1b2c3d/lib/python3.12/site-packages/bin": false,
+		// Hooks that start it under another name would not be found again, and
+		// a name that JSON cannot hold would be written as another one.
+		"/home/me/bin/ct": false, "/home/me/claimtag/ct": false, `C:\Tools\Claimtag.exe`: true, "/opt/claimtag_0.2.0_linux_amd64": true,
+		"/home/me/\xe9t\xe9/claimtag": false, "/home/me/été/claimtag": true,
 	} {
 		if err := lasting(path); (err == nil) != ok {
 			t.Errorf("%s: %v", path, err)

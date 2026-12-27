@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -277,42 +278,44 @@ func plain(v any) any {
 
 // ---- claimtag's entries among the hooks of others ---------------------------
 
-// ours says whether a hook starts claimtag: "claimtag hook --agent NAME", in
-// one text or as a list of words, with or without a path.
+// startsUs finds claimtag in what a hook starts: "claimtag hook --agent NAME",
+// with or without a path. The name has to be that of the program. A folder can
+// have it too, and so can a command before this one.
+var startsUs = regexp.MustCompile(`(?i)claimtag[^/\\;&|\n]* hook --agent `)
+
+// ours says whether a hook starts claimtag, in one text or as a list of words.
+// Only what is started counts: a hook of somebody else may name claimtag in a
+// note or in what it shows.
 func ours(hook any) bool {
-	var words []string
+	list, isList := hook.([]any)
+	if isList {
+		return slices.ContainsFunc(list, ours)
+	}
+	o, ok := hook.(*object)
+	if !ok {
+		return false
+	}
 	// The program before its arguments, in whatever order the file has them.
-	parts := []string{"command", "exec", "args", "bash", "powershell", "action"}
-	var walk func(v any)
-	walk = func(v any) {
-		switch t := v.(type) {
-		case string:
-			words = append(words, t)
-		case []any:
-			for _, item := range t {
-				walk(item)
-			}
-		case []string:
-			words = append(words, t...)
-		case *object:
-			for _, k := range parts {
-				walk(t.values[k])
-			}
-			for _, k := range t.keys {
-				if !slices.Contains(parts, k) {
-					walk(t.values[k])
+	for _, parts := range [][]string{{"command", "exec", "args"}, {"bash"}, {"powershell"}} {
+		var words []string
+		for _, k := range parts {
+			switch t := o.get(k).(type) {
+			case string:
+				words = append(words, t)
+			case []any:
+				for _, item := range t {
+					if s, ok := item.(string); ok {
+						words = append(words, s)
+					}
 				}
 			}
-		case map[string]any:
-			for _, k := range parts {
-				walk(t[k])
-			}
+		}
+		if startsUs.MatchString(strings.Join(words, " ")) {
+			return true
 		}
 	}
-	walk(hook)
-	text := strings.Join(words, " ")
-	i := strings.Index(text, "claimtag")
-	return i >= 0 && strings.Contains(text[i:], "hook --agent ")
+	// What stands in a group, or in the action of a hook.
+	return slices.ContainsFunc(o.keys, func(k string) bool { return ours(o.values[k]) })
 }
 
 // without takes claimtag's hooks out of one entry of a list. rest is nil when

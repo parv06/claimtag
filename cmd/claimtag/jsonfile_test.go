@@ -70,6 +70,11 @@ func TestRenew(t *testing.T) {
 		"in a group":       {`[{"matcher":"*","hooks":[{"command":"claimtag","args":["hook","--agent","x"]}]}]`, `{"l":[{"new":1}]}`, true},
 		"in a shared one":  {`[{"matcher":"*","hooks":[{"command":"a"},{"command":"claimtag","args":["hook","--agent","x"]}]}]`, `{"l":[{"new":1},{"matcher":"*","hooks":[{"command":"a"}]}]}`, true},
 		"another claimtag": {`[{"command":"claimtag scan --staged"},{"command":"echo claimtag"}]`, `{"l":[{"command":"claimtagscan--staged"},{"command":"echoclaimtag"},{"new":1}]}`, false},
+		"it only names us": {`[{"command":"./log.sh","statusMessage":"runs after claimtag hook --agent x"}]`, `{"l":[{"command":"./log.sh","statusMessage":"runsafterclaimtaghook--agentx"},{"new":1}]}`, false},
+		"in two places":    {`[{"command":"echo claimtag","note":"hook --agent x"}]`, `{"l":[{"command":"echoclaimtag","note":"hook--agentx"},{"new":1}]}`, false},
+		"our folder":       {`[{"command":"/src/claimtag/bin/notify hook --agent x"}]`, `{"l":[{"command":"/src/claimtag/bin/notifyhook--agentx"},{"new":1}]}`, false},
+		"two commands":     {`[{"command":"claimtag scan; notify hook --agent x"}]`, `{"l":[{"command":"claimtagscan;notifyhook--agentx"},{"new":1}]}`, false},
+		"other names":      {`[{"command":"C:\\Tools\\Claimtag.exe hook --agent x"},{"command":"'/tmp/claimtag (1)' hook --agent x"},{"args":["hook","--agent","x"],"exec":"/opt/claimtag-0.2"}]`, `{"l":[{"new":1}]}`, true},
 		"Kiro's form":      {`[{"name":"claimtag-prompt","action":{"type":"command","command":"claimtag hook --agent kiro"}}]`, `{"l":[{"new":1}]}`, true},
 		"Copilot's form":   {`[{"bash":"claimtag hook --agent copilot","powershell":"claimtag hook --agent copilot"}]`, `{"l":[{"new":1}]}`, true},
 	} {

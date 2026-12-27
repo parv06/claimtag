@@ -95,6 +95,9 @@ func programForAll() (path, note string, err error) {
 	if path, err = stableProgram(); err != nil {
 		return "", "", err
 	}
+	if err = lasting(path); err != nil {
+		return "", "", err
+	}
 	note, err = forEverybody(path)
 	return path, note, err
 }

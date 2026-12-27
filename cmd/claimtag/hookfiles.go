@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // This file says, for each AI tool, which file it reads hooks from and what
@@ -1143,13 +1144,20 @@ func stableProgram() (string, error) {
 
 // lasting reports a program that will be gone some day by itself: npx, uvx and
 // "pipx run" start a program from a store that they clean up. Hooks that name
-// such a program would stop every prompt from then on.
+// such a program would stop every prompt from then on. It also reports one that
+// hooks cannot name so that they are found again.
 func lasting(program string) error {
 	slashed := filepath.ToSlash(program)
 	for _, store := range []string{"/_npx/", "/uv/archive-v", "/.cache/uv/", "/.cache/pipx/", "/pipx/.cache/"} {
 		if strings.Contains(slashed, store) {
 			return errors.New("this claimtag was started from a download folder that is emptied from time to time (" + program + "). Install it first, for example with 'npm install -g claimtag' or 'pipx install claimtag', and run this command again")
 		}
+	}
+	if !startsUs.MatchString(program + " hook --agent ") {
+		return errors.New("this program is " + program + ", and claimtag knows its own hooks by a program called claimtag. It could not take them out again. Give the program that name and run this command again")
+	}
+	if !utf8.ValidString(program) {
+		return fmt.Errorf("the path of this program is not written in UTF-8 (%q), so a settings file cannot hold it. Move claimtag to another folder and run this command again", program)
 	}
 	return nil
 }
