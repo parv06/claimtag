@@ -2,6 +2,7 @@ package hook
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -68,6 +69,9 @@ type plugged struct {
 	read func(ev *Event, tool string, in any) bool
 	// from says of a part of an output which call it is the answer to.
 	from func(tool string) func(part map[string]any) (Event, bool)
+	// later says how a secret that was taken out of a request goes out all the
+	// same: in a request that the tool shows to no plugin.
+	later func(p Policy, getenv func(string) string) string
 }
 
 func init() {
@@ -78,7 +82,7 @@ func init() {
 		// Cline gives a hook three seconds, goes on without an answer, and
 		// switches a plugin off that was late five times in a row. The plugin
 		// gives up before that, and the start of this program is part of its time.
-		{name: "cline", fixed: []string{"system"}, wait: 1700 * time.Millisecond, read: clineCall, from: clineParts},
+		{name: "cline", fixed: []string{"system"}, wait: 1700 * time.Millisecond, read: clineCall, from: clineParts, later: clineSummary},
 	} {
 		Adapters[t.name] = Adapter{Name: t.name, Parse: t.parse, Render: t.render}
 		plugins[t.name] = true
@@ -137,6 +141,9 @@ func (t plugged) parse(raw []byte, hint Hint) (Event, error) {
 		}
 	case "request":
 		ev.Kind, ev.Whole = Request, t.whole(q)
+		if t.later != nil {
+			ev.Whole.Later = func(p Policy) string { return t.later(p, hint.Getenv) }
+		}
 	default:
 		return ev, unknown(name)
 	}
@@ -320,6 +327,42 @@ func clineParts(tool string) func(map[string]any) (Event, bool) {
 		}
 	}
 	return nil
+}
+
+// ClineSettings is the file in which Cline keeps the settings for all projects.
+func ClineSettings(home string, getenv func(string) string) string {
+	set := func(name string) string {
+		if at := strings.TrimSpace(getenv(name)); filepath.IsAbs(at) {
+			return at
+		}
+		return ""
+	}
+	if file := set("CLINE_GLOBAL_SETTINGS_PATH"); file != "" {
+		return file
+	}
+	data := set("CLINE_DATA_DIR")
+	if data == "" {
+		data = filepath.Join(cmp.Or(set("CLINE_DIR"), filepath.Join(home, ".cline")), "data")
+	}
+	return filepath.Join(data, "settings", "global-settings.json")
+}
+
+// ClineShortens says of the content of that file whether Cline cuts a
+// conversation that gets too long by itself, or leaves it alone. Otherwise it
+// has the model write a summary of it.
+func ClineShortens(raw []byte) bool {
+	set := object(string(raw))
+	return set["compactionStrategy"] == "basic" || set["compactionEnabled"] == false
+}
+
+// clineSummary is about that summary. Cline makes the request for it from the
+// conversation as it was before any plugin, and shows it to none.
+func clineSummary(p Policy, getenv func(string) string) string {
+	file := ClineSettings(p.Home, getenv)
+	if raw, _ := os.ReadFile(file); ClineShortens(raw) {
+		return ""
+	}
+	return fmt.Sprintf(`claimtag takes that out of every request that it sees. But when a conversation gets too long, Cline has the model write a summary of it, in a request that no plugin sees. Choose "Truncation" for that in Cline's settings, or run "claimtag agents install cline --user", which puts "compactionStrategy": "basic" into %s.`, p.show(file))
 }
 
 // severally judges a call that runs several commands, each in a shell of its
@@ -615,6 +658,8 @@ type Whole struct {
 	// changed. Fixed are those of them that the tool takes no change of.
 	Fields map[string]json.RawMessage
 	Fixed  []string
+	// Later says how a secret that was in it goes out all the same, or "".
+	Later func(p Policy) string
 }
 
 func (t plugged) whole(q question) *Whole {
@@ -694,8 +739,24 @@ func outgoing(ev Event, v Vault, p Policy) Decision {
 		}
 		changed[name] = value
 	}
+	if w.Later != nil && len(changed) > 0 {
+		if why := w.Later(p); why != "" {
+			return stop(fmt.Sprintf("the conversation holds %s. %s", withNames(d).what(), why), "the conversation held "+batchLog(d)+", which would go out later in a request that no plugin sees", d)
+		}
+	}
 	v.Note("mask-request", "ok", "the request held "+batchLog(d))
 	d.Output = changed
+	return d
+}
+
+// withNames gives a name to originals of which only the mask is known.
+func withNames(d Decision) Decision {
+	d.Found = slices.Clone(d.Found)
+	for i := range d.Found {
+		if d.Found[i].Name == "" {
+			d.Found[i].Name = "a secret of the vault"
+		}
+	}
 	return d
 }
 

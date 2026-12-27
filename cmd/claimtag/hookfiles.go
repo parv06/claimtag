@@ -162,6 +162,11 @@ type hookSetup struct {
 	// moves is a variable that puts a folder of the tool somewhere else, and
 	// the name that the folder has in the home folder.
 	moves [2]string
+	// needs is a setting of the tool without which its plugin misses something.
+	needs *toolSetting
+	// apart are options of the tool with which it starts without the plugin or
+	// that setting, and the word that has to follow, where there is one.
+	apart map[string]string
 }
 
 // switchFiles are the files of a place that may hold such a setting.
@@ -575,6 +580,7 @@ var hookSetups = map[string]hookSetup{
 	"cline": {
 		programs: []string{"cline"}, folders: []string{".cline"}, inProject: []string{".cline", ".clinerules"},
 		off: []string{"disabledPlugins=*/claimtag.js"}, offIn: []string{".cline/data/settings/global-settings.json"}, moves: [2]string{"CLINE_DIR", ".cline"},
+		needs: clineShortens, apart: map[string]string{"--config": "", "--data-dir": "", "--compaction": "agentic"},
 		files: func(r runner, at scope) []hookFile {
 			return []hookFile{r.plugin(filepath.Join(at.movable("CLINE_DIR", ".cline"), "plugins", "claimtag.js"))}
 		},

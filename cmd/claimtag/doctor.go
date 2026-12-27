@@ -415,6 +415,7 @@ func (d *doctor) agents() {
 			d.switches(name)
 			d.aside(name)
 			d.replaced(name)
+			d.needed(name)
 			continue
 		}
 		level := "warn"
@@ -545,6 +546,19 @@ func (d *doctor) switches(name string) {
 				}
 			}
 		}
+	}
+}
+
+// needed reports that a setting is missing without which the plugin of a tool
+// does not see everything.
+func (d *doctor) needed(name string) {
+	needs := hookSetups[name].needs
+	if needs == nil {
+		return
+	}
+	path := needs.path(scope{user: true, dir: d.home})
+	if raw, _ := d.read(path); !needs.fine(raw) {
+		d.add("warn", installers[name].title+": "+needs.gap+" ("+needs.name+" in "+path+")", needs.fix)
 	}
 }
 

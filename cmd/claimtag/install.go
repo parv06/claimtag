@@ -303,6 +303,9 @@ func toolChanges(name string, opts installOpts) (changes []change, more []string
 		recap, notes := recapChanges(ownRecap(at), recapHead)
 		changes, more = append(changes, recap...), append(more, notes...)
 	}
+	if needs := hookSetups[name].needs; needs != nil && opts.user {
+		changes = append(changes, needs.in(at)...)
+	}
 	return changes, more, nil
 }
 
@@ -360,6 +363,9 @@ func removals(name string, opts installOpts) ([]change, error) {
 		some := removalsFor(files, at)
 		if n == "codex" {
 			some = append(some, recapRemovals(ownRecap(at), recapHead)...)
+		}
+		if needs := hookSetups[n].needs; needs != nil && opts.user && len(some) > 0 {
+			some = append(some, needs.out(at)...)
 		}
 		if n == "claude-code" && len(some) > 0 {
 			some[0].summary = append(some[0].summary, "the deny rules for protected folders and the two settings beside them stay: they need no claimtag")

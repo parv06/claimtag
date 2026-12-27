@@ -96,6 +96,9 @@ func (g *guardFiles) build() {
 		for _, path := range s.switchFiles(own) {
 			add(path, name, false)
 		}
+		if s.needs != nil {
+			add(s.needs.path(own), name, false)
+		}
 		if system, ok := systemSetups[name]; ok {
 			add(system.file(), name, false)
 			if pins := system.pins(); pins != "" {
@@ -182,7 +185,11 @@ func (g *guardFiles) File(path string) *hook.Guarded {
 		}
 	}
 	before, _ := ownEntries(path, raw)
-	return &hook.Guarded{Path: path, Holds: len(before) > 0,
+	needs := g.needed(f, path)
+	if needs != nil && !needs.fine(raw) {
+		needs = nil // it is not there to be lost
+	}
+	return &hook.Guarded{Path: path, Holds: len(before) > 0 || needs != nil,
 		Loses: func(after []byte) string { return g.loses(f, path, raw, after) },
 		Switch: func(text string) string {
 			if set := f.names(text); set != "" {
@@ -190,6 +197,9 @@ func (g *guardFiles) File(path string) *hook.Guarded {
 			}
 			if set := f.asideNamed(text); set != "" {
 				return "set " + set + ", which sends something to a model before a hook has seen it"
+			}
+			if needs != nil && strings.Contains(text, "compaction") {
+				return needs.lost
 			}
 			return ""
 		},
@@ -230,6 +240,9 @@ func (g *guardFiles) loses(f guardedFile, path string, before, after []byte) str
 			return now.does + " (" + now.set + ")"
 		}
 	}
+	if needs := g.needed(f, path); needs != nil && needs.fine(before) && !needs.fine(after) {
+		return needs.lost + " (" + needs.name + ")"
+	}
 	was, readable := ownEntries(path, before)
 	is, still := ownEntries(path, after)
 	switch {
@@ -262,6 +275,17 @@ func (f guardedFile) names(text string) string {
 		return ownVariable.FindString(text)
 	}
 	return ""
+}
+
+// needed returns the setting that a file must hold for one of its tools.
+func (g *guardFiles) needed(f guardedFile, path string) *toolSetting {
+	for _, tool := range f.tools {
+		needs := hookSetups[tool].needs
+		if needs != nil && hook.PathKey(path) == hook.PathKey(needs.path(scope{user: true, dir: g.home})) {
+			return needs
+		}
+	}
+	return nil
 }
 
 var (
@@ -601,7 +625,7 @@ var (
 	hookless = map[string]string{"--bare": "", "--safe-mode": "", "--ignore-user-config": "", "--no-hooks": "", "--disable-hooks": "", "--pure": "", "--disable": "hooks"}
 	// Variables that do the same, or that lead to another settings folder.
 	hooklessVariables = []string{"CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE", "HOME", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR",
-		"CODEX_HOME", "COPILOT_HOME", "GEMINI_CLI_HOME", "QWEN_HOME", "CRUSH_GLOBAL_CONFIG", "OPENCODE_PURE", "KILO_PURE", "CLINE_DIR"}
+		"CODEX_HOME", "COPILOT_HOME", "GEMINI_CLI_HOME", "QWEN_HOME", "CRUSH_GLOBAL_CONFIG", "OPENCODE_PURE", "KILO_PURE", "CLINE_DIR", "CLINE_DATA_DIR"}
 	settingsOptions = map[string]bool{"-c": true, "--config": true, "--settings": true}
 	// Variables that hold settings, or name a file with some.
 	settingsVariables = map[string]bool{"OPENCODE_CONFIG": true, "OPENCODE_CONFIG_CONTENT": true, "CLINE_GLOBAL_SETTINGS_PATH": true}
@@ -684,8 +708,15 @@ func (s hookSetup) without(title string, c hook.Started, names bool) string {
 		}
 		word := next
 		follows, known := hookless[w]
-		if option, after, ok := strings.Cut(w, "="); ok && hookless[option] != "" { // --disable=hooks
+		option, after, joined := strings.Cut(w, "=")
+		if joined && hookless[option] != "" { // --disable=hooks
 			follows, known, word = hookless[option], true, after
+		}
+		if own, is := s.apart[option]; is {
+			follows, known = own, true
+			if joined {
+				word = after
+			}
 		}
 		sources, isSources := strings.CutPrefix(w, "--setting-sources=")
 		if w == "--setting-sources" {

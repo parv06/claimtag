@@ -411,10 +411,77 @@ func TestPromptThatCannotBeChanged(t *testing.T) {
 	}
 }
 
+// clineSettings writes the settings that Cline has for all projects.
+func clineSettings(t *testing.T, home, content string) string {
+	t.Helper()
+	file := filepath.Join(home, ".cline", "data", "settings", "global-settings.json")
+	os.MkdirAll(filepath.Dir(file), 0o700)
+	if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+// Cline has the model write a summary of a conversation that gets too long, and
+// shows that request to no plugin. A secret that is taken out of the requests
+// before would go out in it, unless Cline is told to cut the conversation.
+func TestSummaryOfCline(t *testing.T) {
+	home, project, policy := testHome(t)
+	policy.Clean = cleaned
+	ask := func(text, system string, getenv func(string) string) (map[string]any, []string) {
+		t.Helper()
+		v := &fakeVault{}
+		raw, _ := json.Marshal(obj{"event": "request", "cwd": project, "system": system, "messages": []obj{{"role": "user", "content": text}}})
+		out := Run("cline", raw, Hint{Getenv: getenv}, v, policy)
+		if out.Failed != "" || strings.Contains(string(out.Stdout)+strings.Join(v.notes, ""), secret) {
+			t.Fatalf("%+v %q", out, v.notes)
+		}
+		m := map[string]any{}
+		json.Unmarshal(out.Stdout, &m)
+		return m, v.notes
+	}
+	for _, content := range []string{`{}`, `{"compactionStrategy": "agentic"}`, `{"compactionEnabled": true}`, `{"compactionStrategy": "Basic"}`, "not JSON"} {
+		clineSettings(t, home, content)
+		if m, notes := ask("use "+secret, "be good", nil); len(m) != 1 || !strings.Contains(fmt.Sprint(m["deny"]), "agents install cline --user") ||
+			!strings.Contains(fmt.Sprint(m["deny"]), mask) || !strings.Contains(fmt.Sprint(m["deny"]), "~/.cline/data/settings/global-settings.json") ||
+			len(notes) != 1 || !strings.HasPrefix(notes[0], "stop-request:refused:") {
+			t.Errorf("%s: %v %q", content, m, notes)
+		}
+		// Without a secret there is nothing to say.
+		if m, notes := ask("hello", "be good", nil); len(m)+len(notes) != 0 {
+			t.Errorf("%s, no secret: %v %q", content, m, notes)
+		}
+		// The instructions are not in a summary, and they are stopped anyway.
+		if m, _ := ask("hello", "use "+secret, nil); !strings.Contains(fmt.Sprint(m["deny"]), "the instructions that go with it") {
+			t.Errorf("%s, instructions: %v", content, m)
+		}
+	}
+	for _, content := range []string{`{"compactionStrategy": "basic"}`, `{"compactionEnabled": false, "compactionStrategy": "agentic"}`} {
+		clineSettings(t, home, content)
+		if m, _ := ask("use "+secret, "be good", nil); len(m) != 1 || !strings.Contains(fmt.Sprint(m["messages"]), mask) {
+			t.Errorf("%s: %v", content, m)
+		}
+		// A variable leads to other settings.
+		other := t.TempDir()
+		for _, name := range []string{"CLINE_DIR", "CLINE_DATA_DIR", "CLINE_GLOBAL_SETTINGS_PATH"} {
+			moved := func(asked string) string {
+				if asked == name {
+					return other
+				}
+				return ""
+			}
+			if m, _ := ask("use "+secret, "be good", moved); m["deny"] == nil {
+				t.Errorf("%s elsewhere: %v", name, m)
+			}
+		}
+	}
+}
+
 // A whole request, as it is about to go out.
 func TestWholeRequests(t *testing.T) {
-	_, project, policy := testHome(t)
+	home, project, policy := testHome(t)
 	policy.Clean = cleaned
+	clineSettings(t, home, `{"compactionStrategy": "basic"}`)
 	turn := func(text string) []obj {
 		return []obj{{"role": "user", "content": []obj{{"type": "text", "text": text}}}, {"role": "assistant", "content": "ok"}}
 	}
