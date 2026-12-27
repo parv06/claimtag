@@ -1,6 +1,6 @@
 # <picture><source media="(prefers-color-scheme: dark)" srcset="../docs/media/logo-dark.svg"><img src="../docs/media/logo.svg" alt="claimtag" width="360"></picture>
 
-Languages: [English](../README.md) / [Русский](README.ru.md) / [Беларуская](README.be.md) / **ქართული** / [Հայերեն](README.hy.md) / [日本語](README.ja.md)
+Languages: [English](../README.md) / [Русский](README.ru.md) / [Беларуская](README.be.md) / [Română](README.ro.md) / **ქართული** / [Հայերեն](README.hy.md) / [日本語](README.ja.md)
 
 > ეს ინგლისური README-ს თარგმანია. სადაც ეს ორი ერთმანეთს არ ემთხვევა, სწორია ინგლისური ტექსტი. თარგმანი მანქანურია და ჯერ არ წაუკითხავს ადამიანს, რომლის მშობლიური ენაც ქართულია: შესწორებები მისასალმებელია.
 

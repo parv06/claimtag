@@ -1,6 +1,6 @@
 # <picture><source media="(prefers-color-scheme: dark)" srcset="../docs/media/logo-dark.svg"><img src="../docs/media/logo.svg" alt="claimtag" width="360"></picture>
 
-Languages: [English](../README.md) / [Русский](README.ru.md) / [Беларуская](README.be.md) / [ქართული](README.ka.md) / **Հայերեն** / [日本語](README.ja.md)
+Languages: [English](../README.md) / [Русский](README.ru.md) / [Беларуская](README.be.md) / [Română](README.ro.md) / [ქართული](README.ka.md) / **Հայերեն** / [日本語](README.ja.md)
 
 > Սա անգլերեն README-ի թարգմանությունն է։ Որտեղ երկու տեքստերը տարբերվում են, ճիշտ է անգլերենը։ Թարգմանությունն արվել է մեքենայով, և դեռ ոչ մի լեզվակիր այն չի կարդացել. ուղղումները ողջունելի են։
 
