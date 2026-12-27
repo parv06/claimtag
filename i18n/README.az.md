@@ -1,6 +1,6 @@
 # <picture><source media="(prefers-color-scheme: dark)" srcset="../docs/media/logo-dark.svg"><img src="../docs/media/logo.svg" alt="claimtag" width="360"></picture>
 
-Languages: [English](../README.md) / [Русский](README.ru.md) / [Беларуская](README.be.md) / [Română](README.ro.md) / [Eesti](README.et.md) / [Latviešu](README.lv.md) / [ქართული](README.ka.md) / [Հայերեն](README.hy.md) / **Azərbaycanca** / [日本語](README.ja.md)
+Languages: [English](../README.md) / [Русский](README.ru.md) / [Беларуская](README.be.md) / [Română](README.ro.md) / [Eesti](README.et.md) / [Latviešu](README.lv.md) / [ქართული](README.ka.md) / [Հայերեն](README.hy.md) / **Azərbaycanca** / [日本語](README.ja.md) / [Türkçe](README.tr.md)
 
 > Bu, ingiliscə README-nin tərcüməsidir. İki mətnin fərqləndiyi yerdə ingiliscə mətn doğrudur. Bu, maşın tərcüməsidir və onu hələ ana dili Azərbaycan dili olan heç kim oxumayıb: düzəlişlər məmnuniyyətlə qəbul olunur.
 
