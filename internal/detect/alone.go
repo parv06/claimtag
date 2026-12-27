@@ -220,7 +220,13 @@ func secretFile(name string) bool {
 
 // PrintsSecret says whether a shell command is made to print a secret: what a
 // password manager or a cloud keeps, or a new one.
-func PrintsSecret(command string) bool { return printsSecret.MatchString(command) }
+func PrintsSecret(command string) bool {
+	return printsSecret.MatchString(command) && printsSecret.MatchString(namesOnly.ReplaceAllString(command, "$1"))
+}
+
+// namesOnly are calls that hold such a command and print something else: a
+// search for it (grep -rl "openssl rand" scripts), or a list of names.
+var namesOnly = regexp.MustCompile(`((?:^|[;&|(\n])\s*)(?:(?:git\s+)?(?:grep|[efz]grep|rg|ag|ack)\s(?:'[^']*'|"(?:[^"\\$` + "`" + `]|\\.)*"|[^'";&|)\n])*|(?:kubectl|oc|k)\s[^|;&\n]*\s(?:-o[\s=]?|--output[\s=])name\b[^|;&\n]*)`)
 
 var printsSecret = regexp.MustCompile(`(?:^|[\s;&|('"/=])(?:` + strings.Join([]string{
 	`(?:go)?pass\s+show`, `r?bw\s+get`, `op\s+(?:read|item\s+get)`, `security\s+find-(?:generic|internet)-password`, `secret-tool\s+lookup`,
@@ -230,5 +236,5 @@ var printsSecret = regexp.MustCompile(`(?:^|[\s;&|('"/=])(?:` + strings.Join([]s
 	`gcloud\s[^|;&]*(?:secrets\s+versions\s+access|print-access-token|print-identity-token)`,
 	`az\s[^|;&]*(?:secret\s+show|get-access-token|credential\s+show|keys\s+list|show-connection-string)`,
 	`doppler\s+secrets\s+get`, `infisical\s+secrets\s+get`, `heroku\s+config:get`, `(?:gh|glab|fly|flyctl)\s+auth\s+token`, `chamber\s+read`, `sops\s[^|;&]*--extract`,
-	`openssl\s+rand`, `pwgen`, `apg`, `wg\s+gen(?:key|psk)`, `docker\s[^|;&]*\brun/secrets/`,
+	`openssl\s+rand`, `pwgen`, `apg(?:[\s;&|)]|$)`, `wg\s+gen(?:key|psk)`, `docker\s[^|;&]*\brun/secrets/`,
 }, "|") + `)|/dev/u?random|\bsecrets\.token_|\brandomBytes\(|\bgenerateSecret`)

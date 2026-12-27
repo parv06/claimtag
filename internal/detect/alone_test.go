@@ -91,6 +91,7 @@ func TestPrintsSecret(t *testing.T) {
 		"heroku config:get DATABASE_URL", "gh auth token", "sops -d --extract '[\"db\"]' x.yaml", "openssl rand -hex 32", "pwgen 20 1", "wg genkey",
 		"head -c 32 /dev/urandom | base64", "python3 -c 'import secrets; print(secrets.token_urlsafe(32))'",
 		"node -e \"console.log(require('crypto').randomBytes(32).toString('hex'))\"", "docker exec db cat /run/secrets/db", "sudo pass show x",
+		"apg -n 1", "apg", "grep -q x y && openssl rand -hex 32", "pass show x | grep -v user", "kubectl get secret db -o yaml | grep password",
 	} {
 		if !PrintsSecret(c) {
 			t.Errorf("not seen as one that prints a secret: %s", c)
@@ -99,6 +100,8 @@ func TestPrintsSecret(t *testing.T) {
 	for _, c := range []string{
 		"ls", "git rev-parse HEAD", "docker run -d nginx", "passwd", "bypass show", "npm run stop read", "kubectl get pods", "aws s3 ls", "gh pr list",
 		"vault status", "openssl version", "uuidgen", "cat README.md", "go test ./...", "gcloud config list", "az account show", "make secrets",
+		"grep -rl generateSecret src", `rg -l "openssl rand" scripts | head -3`, "git grep -l 'secrets.token_hex('", "cd x && grep -rln -e 'pwgen|apg' .",
+		"kubectl get secrets -o name", "kubectl -n shop get secret --output=name | wc -l", "npm ls apg-js",
 	} {
 		if PrintsSecret(c) {
 			t.Errorf("seen as one that prints a secret: %s", c)
