@@ -39,6 +39,9 @@ const (
 	// Request is the moment before each request to the model, in tools that
 	// show a hook what they are about to send.
 	Request
+	// Ended is the end of a turn. What the model was given in it is looked
+	// at once more, in a tool that passes some of it by the hooks.
+	Ended
 )
 
 // Event is one hook event, in the form every adapter translates into.
@@ -69,6 +72,10 @@ type Event struct {
 	// Compact is set for a Prompt that asks for a summary of the session, as
 	// /compact does: the whole conversation goes out with it.
 	Compact bool
+	// Notice is set for a Prompt that nobody typed: the tool itself tells the
+	// model what happened in the background. Calls are what programs printed
+	// in it.
+	Notice bool
 	// Output is what a tool returned, as decoded JSON: a string, or a
 	// structure with strings inside it.
 	Output any
@@ -80,6 +87,9 @@ type Event struct {
 	// Scripts run in, for a tool that is known to go by it when a call names
 	// one of its own: see runsIn.
 	Cwd, At string
+	// Terminal is set for a command that is given a terminal, in a tool that
+	// tells no hook what is typed into it.
+	Terminal bool
 	// Files are the files that this AI tool puts into the conversation by
 	// itself, and Skill the name of a skill that a call loads: see files.go.
 	Files Files
@@ -99,6 +109,10 @@ type Event struct {
 	// refusal in the place of the last output of a Batch.
 	Back  string
 	Swaps bool
+	// Advice is what the model is told at the start of a session besides
+	// SessionNote, Warning what the user is told, and Lacks what the log says
+	// of what cannot be seen in this session.
+	Advice, Warning, Lacks string
 	// Form tells the forms of a tool's events apart, for its adapter.
 	Form string
 	// Guest is the tool that sent the event, where it is another one than the
@@ -159,6 +173,9 @@ type Policy struct {
 	// places remembers during one event where a name in a folder leads: see
 	// physical.
 	places map[string]string
+	// portions says that the output of this command is handed on as it comes:
+	// a heading and the lines below it may stand in different messages.
+	portions bool
 }
 
 // DefaultProtected are the folders protected without being registered.
@@ -247,6 +264,8 @@ type Decision struct {
 	Reason string
 	// Context is text to add for the model.
 	Context string
+	// Warn is a text for the user alone. It stops nothing.
+	Warn string
 	// Output, when Replaced is true, is the tool output in its own
 	// structure with originals replaced; OutputText is the same as plain
 	// text, for tools that can only swap a result for a message.
@@ -433,7 +452,7 @@ func (p Policy) lineReaches(r *reader, l *lexer, cmds []simple, text, cwd string
 			text = rest
 		}
 	}
-	r.line = handling{}
+	r.line = handling{sorts: p.portions}
 	r.said, r.how = nil, reading{shell: true, hidden: backslashes || dotGlob(text), away: p.elsewhere(text), code: asksForHome.MatchString(text)}
 	r.next = []inner{{cmds: cmds, at: cwd, how: r.how}}
 	again := func(text string, whole bool) {
@@ -1086,7 +1105,7 @@ const SessionNote = `claimtag has joined this session and is registered as its s
 func Decide(ev Event, v Vault, p Policy) Decision {
 	switch ev.Kind {
 	case SessionStart:
-		note := SessionNote
+		note := SessionNote + ev.Advice
 		n, broker, err := v.Summary()
 		switch {
 		case err != nil:
@@ -1096,12 +1115,21 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 		default:
 			note += fmt.Sprintf("\nStatus: active, %d secret(s) protected.", n)
 		}
-		v.Note("session-start", "ok", "")
-		return Decision{Context: note}
+		v.Note("session-start", "ok", ev.Lacks)
+		return Decision{Context: note, Warn: ev.Warning}
 
 	case Prompt:
 		if ev.Fixed || ev.Rewrite {
 			return passing(ev, v, p)
+		}
+		if ev.Notice || len(ev.Calls) > 0 {
+			if d := notice(ev, v, p); d.Deny {
+				return d
+			}
+		}
+		if ev.Notice {
+			ev.Prompt = "" // an @ or a / in it means nothing
+			return contents(ev, v, p)
 		}
 		// This check needs no vault, so it also holds while the vault is down.
 		if prot := p.mentionTouches(ev.Prompt, ev.Cwd); prot != "" {
@@ -1118,7 +1146,10 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 		if d := promptGuess(ev.Prompt, v, p); d.Deny {
 			return d
 		}
-		return contents(ev, v, p)
+		if d := contents(ev, v, p); d.Deny {
+			return d
+		}
+		return ended(ev, v, p) // the turn before, if it was cut off
 
 	case PreTool:
 		// One count for the whole event of the folders that may be listed
@@ -1170,6 +1201,11 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 				return Decision{Deny: true, Reason: searchReason(p.show(abs), p.show(prot))}
 			}
 		}
+		if ev.Terminal {
+			v.Note("deny-command", "refused", ev.Tool+" with a terminal")
+			return Decision{Deny: true, Reason: terminalReason}
+		}
+		p.portions = ev.Tool == "Monitor"
 		for _, folder := range p.runsIn(ev) {
 			for _, script := range ev.Scripts {
 				if prot := p.textNames(script, folder, nil); prot != "" {
@@ -1261,6 +1297,8 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 		return batch(ev, v, p)
 	case Request:
 		return request(ev, v, p)
+	case Ended:
+		return ended(ev, v, p)
 	}
 	return Decision{}
 }

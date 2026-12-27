@@ -33,6 +33,9 @@ type Session struct {
 	Unmasked func() []Event
 	// Back tells the user how to get rid of it.
 	Back string
+	// Given returns what the model has been given in a turn, for a tool that
+	// passes some of it by the hooks: see passed.go.
+	Given func() []Event
 }
 
 const (
@@ -263,31 +266,49 @@ const (
 	maxCallFile = 64 << 20
 )
 
-// callIn looks for a call in the last bytes of a session's file. more says that
-// the file is longer than that.
-func callIn(name, id string, size int64) (args map[string]any, more bool) {
+// lastBytes returns the last part of a session's file. more says that the file
+// is longer than that.
+func lastBytes(name string, size int64) (raw []byte, more bool) {
+	info, err := os.Stat(name)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, false
+	}
 	file, err := os.Open(name)
 	if err != nil {
 		return nil, false
 	}
 	defer file.Close()
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return nil, false
-	}
 	from := max(0, info.Size()-size)
-	raw := make([]byte, info.Size()-from)
+	raw = make([]byte, info.Size()-from)
 	n, _ := file.ReadAt(raw, from)
-	mark := marshal(id)
-	for raw = raw[:n]; ; {
+	return raw[:n], from > 0
+}
+
+// backwards calls f for each line that holds the mark, the last one first,
+// until f says that this is enough.
+func backwards(raw, mark []byte, f func(line []byte) bool) {
+	for {
 		at := bytes.LastIndex(raw, mark)
 		if at < 0 {
-			return nil, from > 0
+			return
 		}
-		line := raw[bytes.LastIndexByte(raw[:at], '\n')+1:]
+		begin := bytes.LastIndexByte(raw[:at], '\n') + 1
+		line := raw[begin:]
 		if end := bytes.IndexByte(line, '\n'); end >= 0 {
 			line = line[:end]
 		}
+		if f(line) {
+			return
+		}
+		raw = raw[:begin]
+	}
+}
+
+// callIn looks for a call in the last bytes of a session's file. more says that
+// the file is longer than that.
+func callIn(name, id string, size int64) (args map[string]any, more bool) {
+	raw, more := lastBytes(name, size)
+	backwards(raw, marshal(id), func(line []byte) bool {
 		var l struct {
 			Payload struct {
 				Type      string         `json:"type"`
@@ -299,18 +320,16 @@ func callIn(name, id string, size int64) (args map[string]any, more bool) {
 		if json.Unmarshal(line, &l) == nil && l.Payload.Call == id {
 			switch l.Payload.Type {
 			case "function_call":
-				if args = object(l.Payload.Arguments); args != nil {
-					return args, false
-				}
+				args = object(l.Payload.Arguments)
 			case "local_shell_call":
 				if args = l.Payload.Action; args != nil {
 					args["workdir"] = args["working_directory"]
-					return args, false
 				}
 			}
 		}
-		raw = raw[:bytes.LastIndexByte(raw[:at], '\n')+1]
-	}
+		return args != nil
+	})
+	return args, more
 }
 
 const maxCodexFiles = 64 // files that one conversation may be spread over

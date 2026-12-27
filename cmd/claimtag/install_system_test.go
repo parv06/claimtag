@@ -107,7 +107,7 @@ func TestSystemHooksOfCodex(t *testing.T) {
 		events = append(events, e)
 	}
 	sort.Strings(events)
-	if !reflect.DeepEqual(events, []string{"PostToolUse", "PreCompact", "PreToolUse", "SessionStart", "Stop", "UserPromptSubmit"}) || doc["description"] != "theirs" || len(hooks["PreToolUse"].([]any)) != 2 {
+	if !reflect.DeepEqual(events, []string{"PostToolUse", "PreCompact", "PreToolUse", "SessionStart", "Stop", "SubagentStop", "UserPromptSubmit"}) || doc["description"] != "theirs" || len(hooks["PreToolUse"].([]any)) != 2 || len(hooks["Stop"].([]any)) != 2 {
 		t.Fatalf("%v", doc)
 	}
 	raw, _ := json.Marshal(hooks)
@@ -115,7 +115,7 @@ func TestSystemHooksOfCodex(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		want = `\"/opt/our tools/claimtag\" hook --agent codex`
 	}
-	if strings.Count(string(raw), want) != 5 {
+	if strings.Count(string(raw), want) != 7 {
 		t.Errorf("the command: %s", raw)
 	}
 	if again, err := systemChanges("codex", "/opt/our tools/claimtag"); err != nil || len(again) != 0 {

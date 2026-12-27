@@ -174,7 +174,7 @@ func TestTakeLeavesNotesAlone(t *testing.T) {
 		"token = \"harborlantern\"":    true,
 	} {
 		h := &Hider{}
-		h.Take(text, what, []Line{{0, len(text)}})
+		h.Take(text, what, what, []Line{{0, len(text)}})
 		if got := h.Hide(text) != text; got != taken {
 			t.Errorf("%q: taken %v, want %v", text, got, taken)
 		}

@@ -202,8 +202,8 @@ func hiddenNote(hidden []detect.Hidden) string {
 	if len(guessed) > 0 {
 		parts = append(parts, fmt.Sprintf("claimtag took %d value(s) out of this tool output that look like secrets and are not in the vault. A note in brackets stands in the place of each. You do not need them: do not try to read them in another way, and never write such a note into a file. If a value has to be worked with, ask the user to store it with 'claimtag import FILE' or 'claimtag add NAME'.", len(guessed)))
 	}
-	if files > 0 {
-		parts = append(parts, fmt.Sprintf("claimtag took the lines of %d file(s) on the protected list out of this tool output. A note in brackets stands in the place of each line. Do not try to read them in another way; ask the user if they are really needed.", files))
+	if len(files) > 0 {
+		parts = append(parts, "claimtag took the lines of files on the protected list out of this tool output. A note in brackets stands in the place of each line. Do not try to read them in another way; ask the user if they are really needed.")
 	}
 	return strings.Join(parts, " ")
 }
@@ -220,9 +220,14 @@ func (d Decision) what() string {
 	return strings.Join(parts, ", and ")
 }
 
-// wentOut is the line of the log about what no hook could hold back. It gives
-// the names of the secrets, because the owner has to replace them now.
+// wentOut is the line of the log about what no hook could hold back.
 func wentOut(what string, d Decision) string {
+	return "went to the model, because this AI tool lets no hook change it: " + what + " held " + wentWith(d)
+}
+
+// wentWith gives the names of the secrets that went out, because the owner has
+// to replace them now.
+func wentWith(d Decision) string {
 	var parts, known []string
 	seen := map[string]bool{}
 	for _, f := range d.Found {
@@ -240,7 +245,7 @@ func wentOut(what string, d Decision) string {
 	if len(d.Hidden) > 0 {
 		parts = append(parts, taken(d.Hidden, ""))
 	}
-	return "went to the model, because this AI tool lets no hook change it: " + what + " held " + strings.Join(parts, " and ")
+	return strings.Join(parts, " and ")
 }
 
 // passing looks at a prompt that a hook cannot stop. Where the tool takes a

@@ -616,7 +616,8 @@ func claudeHooks(r runner, shared bool) *object {
 }
 
 // codexHooks are the hooks for Codex, which has no setting for a hook that
-// fails.
+// fails. At the end of a turn a refusal would make the model go on, so a hook
+// that fails there only says so.
 func codexHooks(r runner) *object {
 	entry := func(matcher, line string, seconds int) []any {
 		return group(matcher, obj("type", "command", "command", line, "timeout", seconds))
@@ -627,6 +628,8 @@ func codexHooks(r runner) *object {
 		"PreCompact", entry("", r.line(""), 10),
 		"PreToolUse", entry("*", r.orStop(""), 10),
 		"PostToolUse", entry("*", r.orStop(""), 20),
+		"Stop", entry("", r.line(""), 20),
+		"SubagentStop", entry("", r.line(""), 20),
 	)
 }
 

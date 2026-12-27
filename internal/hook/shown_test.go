@@ -93,7 +93,16 @@ func TestLinesOfProtectedFiles(t *testing.T) {
 			if d := after(c.out); d.Deny != (c.want != "") {
 				t.Errorf("%s (%s): the output of a failed call: %v %s", c.what, how, d.Deny, d.Reason)
 			}
-			if c.want != "" && (!strings.Contains(d.Context, "on the protected list") || strings.Contains(d.Context, "look like secrets") || len(v.notes) != 1 || !strings.Contains(v.notes[0], "lines of 1 protected file(s)")) {
+			if c.want == "" {
+				continue
+			}
+			// The log says whose lines they were, for the owner.
+			of := "~/.cargo/credentials.toml"
+			if c.what == "a folder with logins" {
+				of = "~/.azure"
+			}
+			if !strings.Contains(d.Context, "on the protected list") || strings.Contains(d.Context, "look like secrets") || len(v.notes) != 1 ||
+				!strings.HasSuffix(filepath.ToSlash(v.notes[0]), " output held lines of files on the protected list ("+of+")") {
 				t.Errorf("%s (%s): the model is told %q, the log says %q", c.what, how, d.Context, v.notes)
 			}
 		}

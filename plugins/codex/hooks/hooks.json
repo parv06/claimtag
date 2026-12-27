@@ -14,6 +14,12 @@
     ],
     "PostToolUse": [
       { "matcher": "*", "hooks": [ { "type": "command", "command": "claimtag hook --agent codex --strict || { echo \"claimtag could not check this, so it was stopped.\" >&2; exit 2; }", "commandWindows": "claimtag hook --agent codex --strict", "timeout": 20 } ] }
+    ],
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "claimtag hook --agent codex --strict", "timeout": 20 } ] }
+    ],
+    "SubagentStop": [
+      { "hooks": [ { "type": "command", "command": "claimtag hook --agent codex --strict", "timeout": 20 } ] }
     ]
   }
 }

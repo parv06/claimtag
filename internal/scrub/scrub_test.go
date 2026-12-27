@@ -205,6 +205,51 @@ func TestWordsOfTheModel(t *testing.T) {
 	}
 }
 
+// Claude Code gives the model what a watched command prints in messages of
+// their own. They are judged by what the command reads, like any output.
+func TestWhatAWatchedCommandPrints(t *testing.T) {
+	m := testMatcher(t)
+	for _, c := range []struct {
+		command, printed string
+		hidden           int
+	}{
+		{"tail -f .env", "DB_PASSWORD=" + weak, 1},
+		{"tail -f .env", "PORT=80\nDB_PASSWORD=" + weak + "\nHOST=a", 1},
+		{"tail -f app.log", "password: " + password, 1},
+		{"tail -f app.log", "GET / 200", 0},
+		{"tail -f README.md", "DB_PASSWORD=" + weak, 0}, // an example
+	} {
+		started := func(call, task string) obj {
+			return obj{"type": "tool_result", "tool_use_id": call, "content": "Monitor started (task " + task + ", expires in 20s unless the source ends first). You will be notified on each event."}
+		}
+		event := func(task, printed string) string {
+			return "[SYSTEM NOTIFICATION - NOT USER INPUT]\n<task-notification>\n<task-id>" + task + "</task-id>\n<summary>Monitor event: \"look\"</summary>\n<event>" + printed + "</event>\n</task-notification>\n"
+		}
+		one, other := event("b1x", c.printed), event("b2y", "ready")
+		ended := "<task-notification>\n<task-id>b2y</task-id>\n<status>completed</status>\n<summary>Monitor \"look\" stream ended</summary>\n</task-notification>\n"
+		for _, last := range []obj{
+			{"role": "user", "content": list{text1("text", "<system-reminder>\n"+one+"</system-reminder>")}},
+			{"role": "user", "content": "<system-reminder>\n" + one + "</system-reminder>"},
+			// How it goes out to the models that take such a message.
+			{"role": "system", "content": list{text1("text", one+"\n"+other+"\n"+ended)}},
+			{"role": "system", "content": other + "\n" + one},
+		} {
+			doc := encode(t, obj{"messages": list{
+				obj{"role": "user", "content": "look"},
+				obj{"role": "assistant", "content": list{obj{"type": "tool_use", "id": "t1", "name": "Monitor", "input": obj{"command": c.command, "description": "look"}},
+					obj{"type": "tool_use", "id": "t2", "name": "Monitor", "input": obj{"command": "npm run dev", "description": "look"}}}},
+				obj{"role": "user", "content": list{started("t1", "b1x"), started("t2", "b2y")}},
+				last,
+			}})
+			res, err := both(m).Body(doc, "application/json")
+			if err != nil || len(res.Hidden) != c.hidden || (c.hidden == 0) != bytes.Equal(res.Body, doc) ||
+				c.hidden > 0 && (strings.Contains(string(res.Body), weak) || strings.Contains(string(res.Body), password)) {
+				t.Errorf("%s printed %q, sent as %v: %v, %+v\n%s", c.command, c.printed, last["role"], err, res.Hidden, res.Body)
+			}
+		}
+	}
+}
+
 // The fields that the services need to get back unchanged, and an ordinary
 // conversation: not one byte is different.
 func TestNothingElseIsChanged(t *testing.T) {

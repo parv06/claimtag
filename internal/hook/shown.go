@@ -35,13 +35,15 @@ func (m *masking) protectedLines(v any) {
 		return
 	}
 	bases, left := m.policy.bases(m.ev), maxWords/4
+	of := map[string]string{} // what on the list a name in the output leads to
 	protected := func(name string) bool {
 		for _, base := range bases {
 			path := m.policy.absolute(name, base)
 			if left--; left >= 0 {
 				path = m.policy.physical(path)
 			}
-			if m.policy.protects(filepath.Clean(path)) != "" {
+			if prot := m.policy.protects(filepath.Clean(path)); prot != "" {
+				of[name] = m.policy.show(prot)
 				return true
 			}
 			if inFull(name) {
@@ -66,7 +68,7 @@ func (m *masking) protectedLines(v any) {
 				}
 				lines = append(lines, l)
 			}
-			m.hider.Take(t, ofProtected, lines)
+			m.hider.Take(t, ofProtected, of[file.Name], lines)
 		}
 	}
 }
@@ -163,13 +165,15 @@ func isFile(path, cwd string) bool {
 	return ext != "" && ext != filepath.Base(path)
 }
 
-// apart tells the lines of protected files from what looks like a secret.
-func apart(hidden []detect.Hidden) (guessed []detect.Hidden, files int) {
+// apart tells the lines of protected files from what looks like a secret. files
+// are the entries of the protected list that the lines come from.
+func apart(hidden []detect.Hidden) (guessed []detect.Hidden, files []string) {
 	for _, h := range hidden {
-		if h.Name == ofProtected {
-			files++
-		} else {
+		switch {
+		case h.Name != ofProtected:
 			guessed = append(guessed, h)
+		case !slices.Contains(files, h.What):
+			files = append(files, h.What)
 		}
 	}
 	return guessed, files
@@ -183,8 +187,11 @@ func taken(hidden []detect.Hidden, more string) string {
 	if len(guessed) > 0 {
 		parts = append(parts, "what looks like a secret"+more+": "+kinds(guessed))
 	}
-	if files > 0 {
-		parts = append(parts, fmt.Sprintf("lines of %d protected file(s)", files))
+	if len(files) > 0 {
+		if more := len(files) - 3; more > 0 {
+			files = append(files[:3], fmt.Sprintf("%d more", more))
+		}
+		parts = append(parts, "lines of files on the protected list ("+strings.Join(files, ", ")+")")
 	}
 	return strings.Join(parts, " and ")
 }

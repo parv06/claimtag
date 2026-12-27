@@ -301,6 +301,10 @@ type claudeEvent struct {
 	// the number that this call has in it.
 	Transcript string `json:"transcript_path"`
 	Call       string `json:"tool_use_id"`
+	// Turn is the number of the turn in it, and Subagent the file of the
+	// subagent whose turn has ended.
+	Turn     string `json:"turn_id"`
+	Subagent string `json:"agent_transcript_path"`
 	// Instructions is what the user typed after /compact.
 	Instructions string `json:"custom_instructions"`
 	// Changed is the settings file that has changed.
@@ -403,6 +407,7 @@ func init() {
 				ev.Kind = SessionStart
 			case "UserPromptSubmit":
 				ev.Kind, ev.Prompt = Prompt, c.Prompt
+				ev.Calls, ev.Notice = claudeNotice(c.Prompt, c.Transcript)
 				ev.Files = claudeFiles(hint.Home, c.Transcript, hint.Getenv)
 				ev.Files.Mentions = claudeMentions(hint.Home, hint.Getenv)
 				ev.Session = claudeSession(c.Transcript)
@@ -517,11 +522,21 @@ func init() {
 			name := hint.named(c.Event)
 			switch name {
 			case "SessionStart":
-				ev.Kind = SessionStart
+				ev.Kind, ev.Advice = SessionStart, codexAdvice
+				if c.Transcript == "" {
+					ev.Warning, ev.Lacks = codexNoFile, "without a file of the session (--ephemeral): the folder and the terminal of a command are not known, nor what went out in a turn"
+				}
 			case "UserPromptSubmit":
 				ev.Kind, ev.Prompt = Prompt, c.Prompt
 				ev.Files = codexFiles(hint.Home, hint.Getenv)
 				ev.Session = codexSession(c.Transcript)
+				ev.Session.Given = func() []Event { return codexCutOff(c.Transcript) }
+			case "Stop", "SubagentStop":
+				ev.Kind = Ended
+				if name == "SubagentStop" {
+					c.Transcript = c.Subagent
+				}
+				ev.Session.Given = func() []Event { return codexTurn(c.Transcript, c.Turn, maxGiven) }
 			case "PreCompact":
 				ev.Kind, ev.Compact = Prompt, true
 				ev.Files = codexFiles(hint.Home, hint.Getenv)
@@ -531,7 +546,8 @@ func init() {
 				switch c.Tool { // instruction files are read at the start alone
 				case "Bash", "PowerShell", "shell":
 					ev.Command = str(c.Input, "command")
-					ev.At = str(codexCall(c.Transcript, c.Call), "workdir")
+					call := codexCall(c.Transcript, c.Call)
+					ev.At, ev.Terminal = str(call, "workdir"), call["tty"] == true
 				case "apply_patch":
 					patch := str(c.Input, "command")
 					ev.Paths, ev.Texts = patchPaths(patch), []string{patch}
@@ -551,37 +567,28 @@ func init() {
 			return ev, nil
 		},
 		Render: func(ev Event, d Decision) Answer {
-			switch ev.Kind {
-			case SessionStart:
-				if d.Context == "" {
-					return Answer{}
-				}
-				return jsonAnswer(map[string]any{"hookSpecificOutput": map[string]any{
-					"hookEventName": "SessionStart", "additionalContext": d.Context}})
-			case Prompt:
-				if !d.Deny {
-					return Answer{}
-				}
-				if ev.Compact {
-					return jsonAnswer(map[string]any{"continue": false, "stopReason": d.Reason})
-				}
-				return jsonAnswer(map[string]any{"decision": "block", "reason": d.Reason})
-			case PreTool:
-				if !d.Deny {
-					return Answer{}
-				}
-				return jsonAnswer(map[string]any{"hookSpecificOutput": map[string]any{
-					"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": d.Reason}})
-			case PostTool:
-				if !d.Replaced {
-					return Answer{}
-				}
+			out := map[string]any{}
+			if d.Warn != "" {
+				out["systemMessage"] = d.Warn // shown to the user, and not to the model
+			}
+			switch {
+			case ev.Kind == SessionStart && d.Context != "":
+				out["hookSpecificOutput"] = map[string]any{"hookEventName": "SessionStart", "additionalContext": d.Context}
+			case ev.Kind == Prompt && d.Deny && ev.Compact:
+				out["continue"], out["stopReason"] = false, d.Reason
+			case ev.Kind == Prompt && d.Deny:
+				out["decision"], out["reason"] = "block", d.Reason
+			case ev.Kind == PreTool && d.Deny:
+				out["hookSpecificOutput"] = map[string]any{"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": d.Reason}
+			case ev.Kind == PostTool && d.Replaced:
 				// Codex cannot rewrite a tool result. It can replace the
 				// result with a message, so the message carries the masked output.
-				return jsonAnswer(map[string]any{"decision": "block",
-					"reason": d.Context + "\nThe output, with masks in place:\n" + d.OutputText})
+				out["decision"], out["reason"] = "block", d.Context+"\nThe output, with masks in place:\n"+d.OutputText
 			}
-			return Answer{}
+			if len(out) == 0 {
+				return Answer{}
+			}
+			return jsonAnswer(out)
 		},
 	}
 }

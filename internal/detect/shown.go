@@ -278,9 +278,9 @@ func pathAgain(line []byte, name string) bool {
 }
 
 // Take hides parts of a text whatever stands in them. what says it in the
-// words of a note: "a line of a file with logins". A part that is such a note
-// already stays: the same text may be looked at twice.
-func (h *Hider) Take(text, what string, parts []Line) {
+// words of a note: "a line of a file with logins", and from says it in full. A
+// part that is such a note already stays: the same text may be looked at twice.
+func (h *Hider) Take(text, what, from string, parts []Line) {
 	var cuts []cut
 	for _, p := range parts {
 		if p.Start < p.End && !noted(text[p.Start:p.End], what) {
@@ -288,7 +288,7 @@ func (h *Hider) Take(text, what string, parts []Line) {
 		}
 	}
 	if len(cuts) > 0 {
-		h.next(Hidden{Name: what, What: what})
+		h.next(Hidden{Name: what, What: from})
 		in := h.in(text)
 		in.cuts = append(in.cuts, cuts...)
 	}

@@ -363,11 +363,42 @@ func (w *walker) text(start, end int, name string, p place) {
 	opt.Name = p.file
 	if whole[name] && !p.opaque {
 		opt.Is = p.is
+		if !p.own {
+			w.watched(value, p, &opt)
+		}
 	}
 	if !p.free {
 		name = "" // a name that the service gave it
 	}
 	w.add(item{start: start, end: end, turn: p.turn, own: p.own, value: value, read: !p.opaque && !w.s.KnownOnly, name: name, opt: opt})
+}
+
+// watched is about commands that Claude Code watches in the background. What
+// such a command prints goes to the model in messages of its own, several of
+// them in one text at times. Each has the number that stood in the answer to
+// the call, so it can be judged by the file that the command reads.
+func (w *walker) watched(value string, p place, opt *detect.Options) {
+	if p.is == detect.Whole || p.is == detect.Secret { // the answer to a call
+		if task, ok := strings.CutPrefix(value, "Monitor started (task "); ok {
+			w.calls["task:"+task[:max(strings.IndexAny(task, ",) "), 0)]] = call{p.file, p.is}
+		}
+		return
+	}
+	for _, about := range strings.Split(value, "<task-notification>")[1:] {
+		about, _, _ = strings.Cut(about, "</task-notification>")
+		if !strings.Contains(about, "<event>") {
+			continue
+		}
+		_, task, _ := strings.Cut(about, "<task-id>")
+		task, _, _ = strings.Cut(task, "</task-id>")
+		c := w.calls["task:"+task]
+		if opt.Name == "" || !detect.HoldsLogins(opt.Name) {
+			opt.Name = c.file
+		}
+		if opt.Is != detect.Secret {
+			opt.Is = max(c.is, detect.Whole)
+		}
+	}
 }
 
 // unpack returns the file that stands in a request as base64, when it is one
