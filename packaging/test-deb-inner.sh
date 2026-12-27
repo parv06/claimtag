@@ -82,8 +82,9 @@ deny  "the original is not in the daemon's output" grep -qF "$FAKE" /t/daemon.lo
 
 echo "== hooks for every user"
 # An administrator has fixed something for Codex before.
-mkdir -p /etc/codex
+install -d -m 755 /etc/codex
 echo 'allowed_approval_policies = ["on-request"]' > /etc/codex/requirements.toml
+chmod 644 /etc/codex/requirements.toml # claimtag leaves the rights of a file that is there as they are
 as dev 'claimtag agents install claude-code --system --yes' >/t/hooks.log 2>&1 || true
 check "a user without root's rights is told what to run" grep -q "^ *sudo .*/usr/bin/claimtag agents install claude-code --system" /t/hooks.log
 deny  "and nothing is written" test -e /etc/claude-code
