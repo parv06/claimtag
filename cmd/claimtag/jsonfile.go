@@ -150,8 +150,11 @@ func indentOf(raw []byte) string {
 }
 
 // writeObject writes the object in the way the old text of the file was
-// written.
+// written. What the two have in common is copied from there.
 func writeObject(o *object, old []byte) ([]byte, error) {
+	if _, err := readObject(old); err == nil && len(bytes.TrimSpace(bytes.TrimPrefix(old, byteOrderMark))) > 0 {
+		return rewrite(o, old)
+	}
 	var out bytes.Buffer
 	if bytes.HasPrefix(old, byteOrderMark) {
 		out.Write(byteOrderMark)
@@ -359,7 +362,7 @@ func renew(list, entries []any) (out []any, had bool) {
 			at = len(out)
 		}
 		had = had || was
-		if rest != nil {
+		if rest != nil || !was {
 			out = append(out, rest)
 		}
 	}

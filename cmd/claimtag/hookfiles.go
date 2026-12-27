@@ -859,7 +859,9 @@ func (f hookFile) outOf(doc *object) (gone []string, empty bool) {
 		rest, had := renew(list, nil)
 		if had {
 			gone = append(gone, "claimtag's hooks")
-			doc.set(f.key, append([]any{}, rest...))
+			if doc.set(f.key, rest); len(rest) == 0 {
+				doc.drop(f.key)
+			}
 		}
 		empty = len(rest) == 0
 	case *object:
