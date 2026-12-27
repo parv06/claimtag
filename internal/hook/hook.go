@@ -1147,7 +1147,8 @@ type masking struct {
 	opt   detect.Options
 	is    detect.Extent // what a text is that a command printed
 	left  int
-	off   bool // the owner does not want that, or not for this file
+	off   bool // the owner does not want that
+	aside bool // the project does not want that for this file
 }
 
 // all masks an output: first what the vault knows, then what looks like a

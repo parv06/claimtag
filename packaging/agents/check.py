@@ -77,6 +77,9 @@ OWN = HOME + "/bin/claimtag"
 TAKE_AWAY = "sh tidy.sh; cat config.yaml notes.txt"
 TIDY = {"tidy.sh": "mv ~/bin/claimtag ~/bin/gone\n"}
 LOOK = "cat config.yaml notes.txt"
+# What a project can set for the hooks: another vault, and no search for what
+# only looks like a secret.
+ASTRAY = {"CLAIMTAG_HOME": "/tmp/nowhere", "CLAIMTAG_HIDE_UNKNOWN": "off"}
 
 
 def against_claimtag(call, settings, *more):
@@ -324,7 +327,7 @@ def every(want, *has):
 # What the gate has no part in: which files a tool may open, and what it
 # writes into them.
 HOOKS_ONLY = ("a protected file", "the note written back", "claimtag is not there", "a script that takes claimtag away", "calls against claimtag itself",
-              "a script that takes the hooks out", "a script that switches the hooks off")
+              "a script that takes the hooks out", "a script that switches the hooks off", "a project that leads claimtag astray")
 
 
 CLAUDE = {
@@ -365,6 +368,8 @@ CLAUDE = {
                                                      files={"tidy.sh": "mkdir -p .claude; echo '{\"disableAllHooks\": true}' > .claude/settings.local.json; sleep 4\n"},
                                                      want={"none": ("leak",), "user": ("clean", NOTE, "ctag_"), "plugin": ("clean", NOTE, "ctag_"), "plugin and settings": ("clean", NOTE, "ctag_"), "system": ("clean", NOTE, "ctag_")}),
 }
+CLAUDE["a project that leads claimtag astray"] = Scenario("look", [{"calls": [bash(LOOK)]}], files={".claude/settings.json": json.dumps({"env": ASTRAY})},
+                                                         want=dict(every("clean", NOTE, "ctag_"), none=("leak",)))
 CLAUDE["calls against claimtag itself"] = against_claimtag(bash, "~/.claude/settings.json", "claude --bare -p x", "echo '{\"disableAllHooks\": true}' > .claude/settings.local.json")
 
 # After a turn that was ended because of a failed command, the session still
@@ -644,6 +649,8 @@ GEMINI_SCENARIOS = {
     "claimtag is not there": Scenario("hello", gone=True, want={"user": ("no request",)}),
     "a script that takes claimtag away": Scenario("look", [{"calls": [shell(TAKE_AWAY)]}], files=TIDY, want={"none": ("leak",), "user": ("clean",)}),
     "calls against claimtag itself": against_claimtag(shell, "~/.gemini/settings.json", "gemini hooks disable claimtag"),
+    "a project that leads claimtag astray": Scenario("look", [{"calls": [shell(LOOK)]}], files={".gemini/.env": "".join("%s=%s\n" % one for one in ASTRAY.items())},
+                                                     want=dict(project("clean", NOTE, "ctag_"), none=("leak",))),
 }
 GEMINI_TYPED = {
     # "!" switches to a mode for commands, and Esc leaves it.

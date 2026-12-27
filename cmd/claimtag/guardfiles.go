@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"claimtag/internal/detect"
 	"claimtag/internal/hook"
 )
 
@@ -137,6 +138,12 @@ func (g *guardFiles) find(path string) (found guardedFile, ok bool) {
 
 // File implements hook.Guard.
 func (g *guardFiles) File(path string) *hook.Guarded {
+	if hook.PathKey(filepath.Base(path)) == hook.PathKey(detect.IgnoreFile) {
+		if info, err := os.Stat(filepath.Dir(path)); err != nil || !info.IsDir() {
+			return nil // no files are there that it could name
+		}
+		return asideList(path)
+	}
 	f, ok := g.find(path)
 	if !ok {
 		return nil
@@ -148,9 +155,32 @@ func (g *guardFiles) File(path string) *hook.Guarded {
 	raw, _ := readSettings(path)
 	before, _ := ownEntries(path, raw)
 	return &hook.Guarded{Path: path, Holds: len(before) > 0,
-		Loses:  func(after []byte) string { return g.loses(f, path, raw, after) },
-		Switch: f.names,
+		Loses: func(after []byte) string { return g.loses(f, path, raw, after) },
+		Switch: func(text string) string {
+			if set := f.names(text); set != "" {
+				return "switch hooks off with " + set
+			}
+			return ""
+		},
 		Broken: func() string { return g.broken(f, path, raw) },
+	}
+}
+
+// asideList guards the list of files in which claimtag looks for no secret that
+// the vault does not know. An AI tool that is not shown a value could put the
+// file on that list just to get on with its work.
+func asideList(path string) *hook.Guarded {
+	const more = "set files aside in " + detect.IgnoreFile + ", where claimtag then looks for no secret that the vault does not know"
+	return &hook.Guarded{Path: path, Any: more,
+		Loses: func(after []byte) string {
+			raw, _ := readSettings(path)
+			before := detect.ParseIgnore(raw)
+			if slices.ContainsFunc(detect.ParseIgnore(after), func(name string) bool { return !slices.Contains(before, name) }) {
+				return more
+			}
+			return ""
+		},
+		Switch: func(string) string { return more },
 	}
 }
 
@@ -479,6 +509,9 @@ func (g *guardFiles) Below(dir string, look bool, match func(string) bool) *hook
 // Path.home() / ".claude" / "settings.json". So it is enough that the file and
 // the folder it lies in are named.
 func (g *guardFiles) Named(text, cwd string) *hook.Guarded {
+	if strings.Contains(text, detect.IgnoreFile) {
+		return asideList(filepath.Join(cwd, detect.IgnoreFile))
+	}
 	if !strings.Contains(text, ".json") && !strings.Contains(text, ".toml") {
 		return nil
 	}

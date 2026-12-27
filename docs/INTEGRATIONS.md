@@ -211,7 +211,7 @@ Each command puts the program that is installed on your machine into a container
 
 Seen on 27 December 2026 with Claude Code 2.1.358, Codex 0.164.0 and Gemini CLI 0.65.0, with the plugin, with hooks in the user's own settings, with hooks for the whole machine and for Gemini CLI with hooks in a project: no request held a secret, in clear or in base64, in any of these: output of commands, of file tools, of an MCP server, of a subagent, of a command in the background or still running, of a command that failed; a secret in the prompt; a file named with `@`; instruction files; slash commands and skills; a command typed with `!`; `/compact`. The two known gaps, `/btw` and the typed command without the setting for it, are scenarios too and are shown as gaps.
 
-Some scenarios are about claimtag itself, with hooks in the user's own settings. The program is not there from the start, or a script that the model runs takes it away in the middle of a session: all three tools then stopped before anything was sent. Calls that would take the program or the hooks away, or start a session without hooks, were refused. In Claude Code a script also took the hooks out of the settings while the session ran, and another one switched all hooks off in the project: the session kept its hooks, and what came after was masked. Without claimtag's hook for `ConfigChange` the secrets left in both of these.
+Some scenarios are about claimtag itself, with hooks in the user's own settings. The program is not there from the start, or a script that the model runs takes it away in the middle of a session: all three tools then stopped before anything was sent. Calls that would take the program or the hooks away, or start a session without hooks, were refused. In Claude Code a script also took the hooks out of the settings while the session ran, and another one switched all hooks off in the project: the session kept its hooks, and what came after was masked. Without claimtag's hook for `ConfigChange` the secrets left in both of these. A project whose own settings lead claimtag to another vault is played as well, with Claude Code and Gemini CLI.
 
 The same scenarios are played with a [gate](GATE.md) and no hooks (`sh packaging/test-agents.sh claude gate:`), with a key and with an account, and no request held a secret. `/btw` is closed there. In all set-ups together these were 149 runs with Claude Code, 70 with Codex and 49 with Gemini CLI. `sh packaging/test-isolation.sh` plays the theft that a [container](ISOLATION.md) is there to stop.
 
@@ -273,6 +273,10 @@ If claimtag ever locks you out (every prompt answered with a word about a failed
 
 `claimtag doctor` looks for these in your home folder and in the project it is run in, and warns. Look at a project's settings before you let an AI tool work in it, or use the hooks for the whole machine, a [gate](GATE.md) or a [container](ISOLATION.md): no project can switch those off.
 
+**Variables that a project sets do not reach claimtag's hooks.** Claude Code gives its hooks what stands under `env` in a project's settings, Gemini CLI what it finds in the project's `.env` or `.gemini/.env`, and Qwen Code does both. A project could have led the hooks to an empty vault that way (`CLAIMTAG_HOME`), or told them not to look for unknown secrets (`CLAIMTAG_HIDE_UNKNOWN=off`). The hook looks into these files now, and takes away what comes from there. `CLAIMTAG_PERSONAL=on` stays, because with it the hooks look for more. In your own settings and in your shell the variables work as before.
+
+**A project's `.claimtagignore` does not count for `.env` and other files made for logins.** For other files it does, so look at it in a project that is not yours: `claimtag doctor` prints the first names on it. The vault's own secrets are masked in every file, whatever the list says.
+
 ## What an AI tool may do with its own settings
 
 The hooks stand in files that the AI tool can change, and a hidden instruction in a web page or an issue could make it do that. Claude Code even drops the hooks of a running session as soon as the file changes. So claimtag refuses a tool call that would
@@ -280,7 +284,8 @@ The hooks stand in files that the AI tool can change, and a hidden instruction i
 - take one of claimtag's entries out of such a file or change it, or delete, move or overwrite the file or its folder;
 - put a setting from the table above into it, or a variable that claimtag goes by;
 - start an AI tool without the hooks (`claude --bare`, `codex -c features.hooks=false`, another `CLAUDE_CONFIG_DIR`), or take the plugin out with the tool's own command;
-- change the `claimtag` program, put another one of that name into a folder where programs are looked for, uninstall it, or stop the vault.
+- change the `claimtag` program, put another one of that name into a folder where programs are looked for, uninstall it, or stop the vault;
+- put a name on the list `.claimtagignore`, so that claimtag no longer looks for unknown secrets in that file. An AI tool that is not shown a value may do that with no harm in mind, just to get on with its work.
 
 It watches the files of all fourteen tools, whichever of them makes the call. Everything else in these files can be changed: an edit with a file tool goes through when claimtag's entries are the same before and after it. A command that writes to a file with claimtag's hooks in it, such as `sed -i` or `jq ... > settings.json`, is refused, because the text of the command does not tell what the file will hold. The answer says so, and names the way that works.
 

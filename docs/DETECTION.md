@@ -136,5 +136,5 @@ Whoever does not want this sets `CLAIMTAG_HIDE_UNKNOWN=off` in the environment t
 ## When a find is wrong
 
 - One line: write `claimtag:allow` on it, in a comment.
-- A file or a folder: a line in `.claimtagignore` at the top of the project, one glob per line, a name ending in `/` for a folder. The report names what was set aside.
+- A file or a folder: a line in `.claimtagignore` at the top of the project, one glob per line, a name ending in `/` for a folder. The report names what was set aside. For AI tools the list does not count in a file made for logins, such as `.env`: it may have come with a project that you cloned, and what you write into your `.env` afterwards is yours. An AI tool cannot add names to the list. `claimtag doctor` shows what is on it.
 - Both speak only for guesses. An original the vault knows is reported all the same.

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"claimtag/internal/daemon"
+	"claimtag/internal/detect"
 	"claimtag/internal/guard"
 	"claimtag/internal/hook"
 	"claimtag/internal/identity"
@@ -507,13 +508,14 @@ func (d *doctor) switches(name string) {
 					if !at.user {
 						d.add("warn", title+": this project switches the claimtag plugin off ("+path+")", "Take the entry for claimtag out of enabledPlugins in that file.")
 					}
-				case strings.HasPrefix(one.set, "env "):
-					level := "warn"
-					if at.user { // the owner may have meant it
-						level = "info"
-					}
-					d.add(level, title+": "+path+" sets "+strings.TrimPrefix(one.set, "env ")+", and claimtag's hooks run with it",
+				case one.set == "env PATH":
+					d.add("warn", title+": the PATH that "+path+" sets leads to another program called claimtag, or to none. The hooks of the plugin and of a project start what they find there",
+						"Take PATH out of env in that file.")
+				case strings.HasPrefix(one.set, "env ") && at.user: // the owner may have meant it
+					d.add("info", title+": "+path+" sets "+strings.TrimPrefix(one.set, "env ")+", and claimtag's hooks go by it",
 						"Take the variable out of env in that file if it was not you who put it there.")
+				case strings.HasPrefix(one.set, "env "):
+					d.add("info", title+": this project sets "+strings.TrimPrefix(one.set, "env ")+" for claimtag's hooks ("+path+"). They do not go by it", "")
 				default:
 					d.add("warn", title+": the setting "+one.set+" in "+path+" keeps claimtag's hooks from running", "Take that setting out of the file.")
 				}
@@ -568,6 +570,17 @@ func (d *doctor) projectChecks() {
 	}
 	if note := s.vaultNote(); note != "" {
 		d.add("info", note, "")
+	}
+	if aside := detect.ReadIgnore(d.project); len(aside) > 0 {
+		var names []string
+		for _, name := range aside[:min(len(aside), 3)] {
+			names = append(names, fmt.Sprintf("%q", name[:min(len(name), 60)]))
+		}
+		if more := len(aside) - len(names); more > 0 {
+			names = append(names, fmt.Sprintf("%d more", more))
+		}
+		d.add("info", detect.IgnoreFile+" sets files of this project aside: "+strings.Join(names, ", ")+". AI tools see what looks like a secret in them, unless the vault knows it or the file is made for logins, like .env",
+			"Take out what you do not want to be there. The list may have come with the project.")
 	}
 	d.commits()
 }

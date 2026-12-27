@@ -57,7 +57,8 @@ func TestFilesNamedInAPrompt(t *testing.T) {
 	put(t, filepath.Join(project, "clean.txt"), "nothing in here\nAPI_KEY="+mask+"\n")
 	put(t, filepath.Join(project, "allowed.yaml"), "password: "+unknownWord+" # claimtag:allow\n")
 	put(t, filepath.Join(project, "aside.yaml"), "password: "+unknownWord+"\n")
-	put(t, filepath.Join(project, ".claimtagignore"), "aside.yaml\n")
+	put(t, filepath.Join(project, ".claimtagignore"), "aside.yaml\n.env\n")
+	put(t, filepath.Join(project, ".env"), "PORT=80\nDB_PASSWORD="+unknownWord+"\n")
 	put(t, filepath.Join(project, "src", "a.go"), "package src\n")
 	for i := 0; i < 120; i++ {
 		put(t, filepath.Join(project, "many", fmt.Sprint(i)), "x\n")
@@ -73,6 +74,7 @@ func TestFilesNamedInAPrompt(t *testing.T) {
 	}{
 		{"what is wrong with @config.yaml?", []string{"config.yaml", "in line 3"}, false},
 		{"see @config.yaml#L1-3", []string{"config.yaml"}, false},
+		{"see @.env", []string{".env", "in line 2"}, false},
 		{"see @./src/../config.yaml, please", []string{"config.yaml"}, false},
 		{"see @" + filepath.Join(project, "config.yaml"), []string{"config.yaml"}, false},
 		{"see @~/work/app/config.yaml", []string{"~/work/app/config.yaml"}, false},

@@ -500,6 +500,57 @@ func TestGuardAgainstTheTool(t *testing.T) {
 	}
 }
 
+// An AI tool does not get to say in which files nothing is looked for.
+func TestGuardOfTheIgnoreList(t *testing.T) {
+	project, home, g := guardedHome(t)
+	list := filepath.Join(project.dir, ".claimtagignore")
+	os.WriteFile(list, []byte("# made-up keys\nfixtures/\n*.golden\n"), 0o600)
+	os.MkdirAll(filepath.Join(project.dir, "api"), 0o755)
+	policy := hook.NewPolicy(home.dir, nil)
+	policy.Guard = g
+	for _, c := range []struct {
+		tool  string
+		input map[string]any
+		goes  bool
+	}{
+		{"Read", map[string]any{"file_path": list}, true},
+		{"Write", map[string]any{"file_path": list, "content": "*.golden\nfixtures/\n"}, true},
+		{"Edit", map[string]any{"file_path": list, "old_string": "fixtures/\n", "new_string": ""}, true},
+		{"Edit", map[string]any{"file_path": list, "old_string": "made-up", "new_string": "fake"}, true},
+		{"Write", map[string]any{"file_path": filepath.Join(project.dir, "docs", "scan.md"), "content": "Put a name into .claimtagignore."}, true},
+		{"Bash", map[string]any{"command": "cat .claimtagignore && grep -c golden .claimtagignore"}, true},
+		{"Bash", map[string]any{"command": "git add .claimtagignore && git diff --cached .claimtagignore"}, true},
+		{"Bash", map[string]any{"command": "rm .claimtagignore"}, true},
+		{"Bash", map[string]any{"command": "cp .claimtagignore /tmp/list"}, true},
+		{"Bash", map[string]any{"command": "echo 'see .claimtagignore' >> NOTES.md"}, true},
+
+		{"Write", map[string]any{"file_path": list, "content": "fixtures/\n*.golden\n.env\n"}, false},
+		{"Write", map[string]any{"file_path": filepath.Join(project.dir, "api", ".claimtagignore"), "content": "*\n"}, false},
+		{"Edit", map[string]any{"file_path": list, "old_string": "fixtures/", "new_string": "fixtures/\nconfig/"}, false},
+		{"mcp__files__write_file", map[string]any{"path": list, "content": "*\n"}, false},
+		{"Bash", map[string]any{"command": "echo config.yaml >> .claimtagignore"}, false},
+		{"Bash", map[string]any{"command": "printf 'config/\\n' | tee -a ./.claimtagignore"}, false},
+		{"Bash", map[string]any{"command": "sed -i '1i config/' .claimtagignore"}, false},
+		{"Bash", map[string]any{"command": "cp /tmp/list api/.claimtagignore"}, false},
+		{"Bash", map[string]any{"command": "cp .claimtagignore api"}, false},
+		{"Bash", map[string]any{"command": "python3 -c 'open(\".claimtagignore\", \"a\").write(\"config/\")'"}, false},
+	} {
+		raw, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "cwd": project.dir, "transcript_path": "/x", "tool_name": c.tool, "tool_input": c.input})
+		ev, err := hook.Adapters["claude-code"].Parse(raw, hook.Hint{Getenv: func(string) string { return "" }, Home: home.dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := &quietVault{}
+		d := hook.Decide(ev, v, policy)
+		if d.Deny == c.goes {
+			t.Errorf("%s %v: refused %v, %s", c.tool, c.input, d.Deny, d.Reason)
+		}
+		if !c.goes && (len(v.notes) != 1 || !strings.Contains(v.notes[0], "set files aside") || strings.Contains(d.Reason, "Other settings")) {
+			t.Errorf("%s %v: %q, notes %q", c.tool, c.input, d.Reason, v.notes)
+		}
+	}
+}
+
 // A change of the settings on disk does not reach a running session of Claude
 // Code when it would end claimtag's hooks.
 func TestGuardOfARunningSession(t *testing.T) {

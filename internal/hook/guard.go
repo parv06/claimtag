@@ -51,13 +51,14 @@ type Guarded struct {
 	Path string
 	// Holds is set when hooks of claimtag stand in it.
 	Holds bool
-	// Any says what every change of the file does, where each one is a loss:
-	// the file is claimtag's own program.
+	// Any says what a change does that is refused, in a file that holds no
+	// settings: claimtag's own program, or a list of its own.
 	Any string
 	// Loses says what a new content would do to claimtag's hooks, or "".
 	Loses func(content []byte) string
-	// Switch returns the setting that a text names and that can keep hooks
-	// from running, or "".
+	// Switch says what a change of the file that is only known by the text of
+	// a call would do, or "": the text names a setting that can keep hooks from
+	// running.
 	Switch func(text string) string
 	// Broken says what the content that the file has now does to the hooks of
 	// the running session, or "".
@@ -188,8 +189,8 @@ func (p *watch) lossByFile(ev Event) (*Guarded, string) {
 			}
 		} else if g.Holds {
 			return g, ""
-		} else if set := g.Switch(strings.Join(ev.Texts, "\n")); set != "" {
-			return g, "switch hooks off with " + set
+		} else if lost := g.Switch(strings.Join(ev.Texts, "\n")); lost != "" {
+			return g, lost
 		}
 	}
 	return nil, ""
@@ -487,8 +488,8 @@ func (p *watch) lossByCommands(cmds []simple, command, at string, depth int) (*G
 		case g.Holds:
 			return g, ""
 		default:
-			if set := g.Switch(command); set != "" {
-				return g, "switch hooks off with " + set
+			if lost := g.Switch(command); lost != "" {
+				return g, lost
 			}
 		}
 		return nil, ""
@@ -715,8 +716,8 @@ func (p *watch) lossByCode(text, cwd string) (*Guarded, string) {
 	case g.Holds:
 		return g, ""
 	default:
-		if set := g.Switch(text); set != "" {
-			return g, "switch hooks off with " + set
+		if lost := g.Switch(text); lost != "" {
+			return g, lost
 		}
 	}
 	return nil, ""

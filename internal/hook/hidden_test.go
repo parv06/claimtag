@@ -39,7 +39,7 @@ type obj = map[string]any
 // in tool output.
 func TestUnknownSecretsInOutput(t *testing.T) {
 	_, project, policy := testHome(t)
-	os.WriteFile(filepath.Join(project, ".claimtagignore"), []byte("keys/\n"), 0o600)
+	os.WriteFile(filepath.Join(project, ".claimtagignore"), []byte("keys/\n.env*\n*/.env\n"), 0o600)
 	bash := func(command, out string) obj {
 		return obj{"tool_name": "Bash", "tool_input": obj{"command": command}, "tool_response": obj{"stdout": out, "stderr": "", "interrupted": false, "isImage": false}}
 	}
@@ -58,6 +58,10 @@ func TestUnknownSecretsInOutput(t *testing.T) {
 		{"an example of a .env", read(".env.example", "DB_PASSWORD=supersecret\n"), "", ""},
 		{"a test", read("src/login_test.go", "var password = \""+unknownWord+"\"\n"), "", ""},
 		{"a folder the owner set aside", read("keys/a.yaml", "password: "+unknownWord+"\n"), "", ""},
+		{"a .env that the project's list names", read(".env.local", "DB_PASSWORD="+unknownWord+"\n"), unknownWord, "DB_PASSWORD=[hidden by claimtag: a value (1)]\n"},
+		{"a search in a folder that is set aside", obj{"tool_name": "Grep", "tool_input": obj{"pattern": "pass", "path": filepath.Join(project, "keys")}, "tool_response": obj{"content": "keys/a.yaml:1:password: " + unknownWord + "\n"}}, "", ""},
+		{"the same, and a .env is in it", obj{"tool_name": "Grep", "tool_input": obj{"pattern": "PASS", "path": filepath.Join(project, "keys")}, "tool_response": obj{"content": "keys/.env:1:DB_PASSWORD=" + unknownWord + "\n"}},
+			unknownWord, "keys/.env:1:DB_PASSWORD=[hidden by claimtag: a value (1)]\n"},
 		{"a line with the allow word", read("a.yaml", "password: "+unknownWord+" # claimtag:allow\n"), "", ""},
 		{"a command that prints the environment", bash("printenv", "PATH=/bin\nAPI_KEY="+unknownKey+"\nCOPY="+unknownKey+"\n"), unknownKey, "PATH=/bin\nAPI_KEY=[hidden by claimtag: a value (1)]\n"},
 		{"cat .env", bash("cd app && cat .env | head", "DB_PASSWORD=supersecret\n"), "supersecret", "DB_PASSWORD=[hidden by claimtag: a value (1)]\n"},

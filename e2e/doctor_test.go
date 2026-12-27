@@ -78,6 +78,13 @@ func TestDoctor(t *testing.T) {
 	if r.find("no AI tool was found") != "info" || r.find("no browser is connected") != "info" {
 		t.Errorf("AI tools or browsers:\n%s", res.stdout)
 	}
+	// A list of files to leave out may have come with the project.
+	aside := filepath.Join(proj, ".claimtagignore")
+	os.WriteFile(aside, []byte("# x\nfixtures/\na\nb\nc\n"), 0o600)
+	if r, res = w.doctor(t, proj); r.find(".claimtagignore sets files of this project aside", `"fixtures/", "a", "b", 1 more`) != "info" {
+		t.Errorf("the list of files that are left out:\n%s", res.stdout)
+	}
+	os.Remove(aside)
 	// The clipboard is spoken of only where there is a desktop, and the
 	// guard counts as set up once its unit is there.
 	if r.find("clipboard") != "" {

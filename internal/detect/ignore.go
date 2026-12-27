@@ -21,6 +21,11 @@ func ReadIgnore(dir string) Ignore {
 	if err != nil {
 		return nil
 	}
+	return ParseIgnore(raw)
+}
+
+// ParseIgnore reads the content of such a list.
+func ParseIgnore(raw []byte) Ignore {
 	out := Ignore{}
 	for _, line := range strings.Split(string(raw), "\n") {
 		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {

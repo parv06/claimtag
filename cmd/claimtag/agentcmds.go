@@ -214,6 +214,7 @@ func cmdHook(args []string) error {
 		}
 	}
 	cwd, _ := os.Getwd()
+	dropProjectVariables(cwd)
 	// The answer goes out before anything is written to the audit log. A
 	// refusal must not wait for the vault: a tool that gives up on a slow
 	// hook lets the call through.

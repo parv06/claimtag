@@ -22,7 +22,7 @@ const maxGuess = 8 << 20
 func newMasking(ev Event, v Vault, p Policy) *masking {
 	m := &masking{vault: v, hider: &detect.Hider{Keep: v.IsMask}, left: maxGuess}
 	file := outputFile(ev)
-	m.off = p.KnownOnly || setAside(ev, file)
+	m.off, m.aside = p.KnownOnly, setAside(ev, file)
 	m.opt = detect.Options{Name: file, Depth: detect.DefaultDepth, Personal: p.Personal}
 	if m.is = detect.Whole; detect.PrintsSecret(ev.Command) {
 		m.is = detect.Secret
@@ -51,8 +51,11 @@ func (m *masking) look(v any, name string, depth int) {
 			return
 		}
 		opt := m.opt
-		if opt.Name == "" {
+		if opt.Name == "" || m.aside {
 			opt.Name = listedFile(t)
+		}
+		if m.aside && opt.Name == "" { // else a search in a folder found a .env
+			return
 		}
 		if wholeField[name] || name == "" && depth == 0 {
 			opt.Is = m.is
@@ -167,11 +170,13 @@ func listedFile(t string) string {
 	return ""
 }
 
-// setAside says whether the owner has set aside the file that a tool read: it
-// is named in the .claimtagignore above it. That speaks for guesses only. An
-// original the vault knows is masked all the same.
+// setAside says whether the file that a tool read is set aside: it is named in
+// the .claimtagignore above it. That speaks for guesses only. An original the
+// vault knows is masked all the same. A file made for logins cannot be set
+// aside for an AI tool. The list comes with the project, and what somebody
+// writes into their .env after they have cloned it is theirs.
 func setAside(ev Event, file string) bool {
-	if file == "" || ev.Command != "" {
+	if file == "" || ev.Command != "" || detect.MadeForLogins(file) {
 		return false
 	}
 	if !filepath.IsAbs(file) {

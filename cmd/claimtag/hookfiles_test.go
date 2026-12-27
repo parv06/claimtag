@@ -699,10 +699,11 @@ func TestHooksThatAreSwitchedOff(t *testing.T) {
 		}
 	}
 
-	// What only a project should not do.
-	for text, level := range map[string]string{
-		`{"env": {"CLAIMTAG_HIDE_UNKNOWN": "FAKEvalue"}}`:  "info",
-		`{"enabledPlugins": {"claimtag@claimtag": false}}`: "",
+	// The same setting in the home folder, and in a project.
+	for text, want := range map[string][2]string{
+		`{"env": {"CLAIMTAG_HIDE_UNKNOWN": "FAKEvalue"}}`:  {"info go by it", "info do not go by it"},
+		`{"env": {"PATH": "/FAKEvalue"}}`:                  {"warn PATH", "warn PATH"},
+		`{"enabledPlugins": {"claimtag@claimtag": false}}`: {"", "warn plugin off"},
 	} {
 		d := &doctor{home: t.TempDir(), project: t.TempDir()}
 		for _, dir := range []string{d.home, d.project} {
@@ -710,12 +711,18 @@ func TestHooksThatAreSwitchedOff(t *testing.T) {
 			os.WriteFile(filepath.Join(dir, ".claude", "settings.json"), []byte(text), 0o600)
 		}
 		d.switches("claude-code")
+		var got [2]string
 		for _, c := range d.checks {
-			if inProject := strings.Contains(c.What, d.project); inProject != (c.Level == "warn") || !inProject && c.Level != level || strings.Contains(c.What+c.Fix, "FAKEvalue") {
+			i := 0
+			if strings.Contains(c.What, d.project) {
+				i = 1
+			}
+			level, says, _ := strings.Cut(want[i], " ")
+			if got[i] = want[i]; c.Level != level || !strings.Contains(c.What, says) || strings.Contains(c.What+c.Fix, "FAKEvalue") {
 				t.Errorf("%s: %v", text, c)
 			}
 		}
-		if want := map[bool]int{true: 2, false: 1}[level != ""]; len(d.checks) != want {
+		if got != want {
 			t.Errorf("%s: %v", text, d.checks)
 		}
 	}
