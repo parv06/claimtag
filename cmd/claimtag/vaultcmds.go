@@ -35,7 +35,7 @@ func init() {
 	register("list", "list [--json]", "show names, masks and bindings, never values", cmdList)
 	register("remove", "remove NAME", "delete a secret from the vault", cmdRemove)
 	register("mask-file", "mask-file FILE... [--shape] [--check] [--whole-blocks]", "replace known originals in files with masks", cmdMaskFile)
-	register("filter", "filter [--shape]", "copy standard input to standard output with originals masked", cmdFilter)
+	register("filter", "filter [--shape | --request]", "copy standard input to standard output with originals masked; --request is for claimtag's module in Claude Code", cmdFilter)
 	register("reveal", "reveal NAME", "print an original, after the passphrase is entered again", cmdReveal)
 	register("log", "log [-n N] [--json]", "show the audit log", cmdLog)
 	register("status", "status [--gates] [--json]", "show the state of the vault service; --gates lists the AI services it has a gate for", cmdStatus)
@@ -401,8 +401,18 @@ func hitSummary(hits []match.Hit, names map[string]string) string {
 func cmdFilter(args []string) error {
 	fs := flag.NewFlagSet("filter", flag.ContinueOnError)
 	shape := fs.Bool("shape", false, "use same-shape masks where a secret has one")
+	request := fs.Bool("request", false, "standard input is a request to a model, in JSON: print what has to be changed in it before it goes out, as JSON")
+	agent := fs.String("agent", "", "with --request: the AI tool that sends it, for the log")
 	if _, err := parse(fs, args); err != nil {
 		return err
+	}
+	switch {
+	case *request && *shape:
+		return errors.New("--request and --shape do not go together")
+	case *request:
+		return filterRequest(*agent)
+	case *agent != "":
+		return errors.New("--agent belongs to --request")
 	}
 	data, err := io.ReadAll(io.LimitReader(os.Stdin, maxFileSize+1))
 	if err != nil {

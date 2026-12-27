@@ -14,7 +14,7 @@ _claimtag() {
         clipboard) subs="watch copy install uninstall status" flags="--primary --seconds --yes --passphrase-fd" ;;
         completion) subs="bash zsh" flags="" ;;
         doctor) subs="" flags="--project --json" ;;
-        filter) subs="" flags="--shape" ;;
+        filter) subs="" flags="--shape --request --agent" ;;
         hook) subs="" flags="--agent --event --strict" ;;
         ignore) subs="sync" flags="--project --yes" ;;
         import) subs="" flags="--all --name --prefix --shape --yes" ;;

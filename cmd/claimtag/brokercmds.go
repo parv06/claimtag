@@ -204,7 +204,7 @@ func runEnv(given, extra []string, foldCase bool) []string {
 	}
 	out := make([]string, 0, len(given)+len(extra))
 	for _, e := range given {
-		if n := name(e); !sets[n] && !strings.HasPrefix(n, "CLAIMTAG_URL_") && !strings.HasPrefix(n, "CLAIMTAG_GATE_") {
+		if n := name(e); !sets[n] && !strings.HasPrefix(n, "CLAIMTAG_URL_") && !strings.HasPrefix(n, gateVar) {
 			out = append(out, e)
 		}
 	}

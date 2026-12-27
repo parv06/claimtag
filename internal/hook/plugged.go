@@ -828,6 +828,13 @@ func withNames(d Decision) Decision {
 	return d
 }
 
+// Outgoing looks at the JSON body of one request, for a caller that has all of
+// it. p.Clean is given the body and has what became of it. stopped is the reason
+// why the request must not go out.
+func Outgoing(body []byte, v Vault, p Policy) (stopped string) {
+	return outgoing(Event{Kind: Request, Whole: &Whole{Body: body, Type: "application/json"}}, v, p).Reason
+}
+
 // heldBy says what secrets one part of a request holds, by their names.
 func (p Policy) heldBy(part json.RawMessage, v Vault) (d Decision) {
 	var value any

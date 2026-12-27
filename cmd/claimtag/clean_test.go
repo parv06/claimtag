@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	"claimtag/internal/daemon"
+	"claimtag/internal/detect"
 	"claimtag/internal/hook"
 	"claimtag/internal/ipc"
 	"claimtag/internal/match"
@@ -70,6 +71,11 @@ func asking(m *match.Matcher, asked *atomic.Int64) *questions {
 		masked, hits := m.Mask(text)
 		return masked, hits, nil
 	})
+}
+
+func (q *questions) clean(s *scrub.Scrubber, body []byte, kind string) ([]byte, []match.Hit, []detect.Hidden, error) {
+	res, err := q.look(s, body, kind)
+	return res.Body, res.Known, res.Hidden, err
 }
 
 func inJSON(t testing.TB, v any) []byte {

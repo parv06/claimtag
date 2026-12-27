@@ -50,14 +50,25 @@ var errLong = errors.New("a single text in the request is longer than 8 MiB and 
 // of a single tool then. An error means that the request could not be looked
 // at. It never holds a part of the request.
 func cleaner(client *vaultClient, p hook.Policy) func(body []byte, kind string) (clean []byte, found []match.Hit, hidden []detect.Hidden, err error) {
+	look := looker(client, p)
 	return func(body []byte, kind string) ([]byte, []match.Hit, []detect.Hidden, error) {
+		res, _, err := look(body, kind)
+		return res.Body, res.Known, res.Hidden, err
+	}
+}
+
+// looker is the cleaner with all that it knows: also where it changed the body,
+// and whether the vault answered.
+func looker(client *vaultClient, p hook.Policy) func(body []byte, kind string) (res scrub.Result, answered bool, err error) {
+	return func(body []byte, kind string) (scrub.Result, bool, error) {
 		claim := client.claim()
 		q := newQuestions(func(text []byte) ([]byte, []match.Hit, error) {
 			return maskedBy(func() (*ipc.Response, error) {
 				return ipc.Call(socketPath(), &ipc.Request{Op: ipc.OpMaskText, Text: text, Claimed: claim})
 			})
 		})
-		return q.clean(&scrub.Scrubber{IsMask: client.IsMask, KnownOnly: p.KnownOnly, Personal: p.Personal}, body, kind)
+		res, err := q.look(&scrub.Scrubber{IsMask: client.IsMask, KnownOnly: p.KnownOnly, Personal: p.Personal}, body, kind)
+		return res, !q.down.Load(), err
 	}
 }
 
@@ -97,15 +108,15 @@ func newQuestions(ask func(text []byte) ([]byte, []match.Hit, error)) *questions
 	return &questions{ask: ask, joined: maxQuestion, most: hook.MaxText, overlap: overlap}
 }
 
-func (q *questions) clean(s *scrub.Scrubber, body []byte, kind string) ([]byte, []match.Hit, []detect.Hidden, error) {
+func (q *questions) look(s *scrub.Scrubber, body []byte, kind string) (scrub.Result, error) {
 	if kind == "" {
 		kind = "application/json"
 	}
 	if err := q.collect(body, kind); err != nil {
-		return nil, nil, nil, err
+		return scrub.Result{}, err
 	}
 	if q.askAll(); q.long.Load() {
-		return nil, nil, nil, errLong
+		return scrub.Result{}, errLong
 	}
 	s.Known = q.known
 	res, err := s.Body(body, kind)
@@ -114,11 +125,11 @@ func (q *questions) clean(s *scrub.Scrubber, body []byte, kind string) ([]byte, 
 	}
 	switch {
 	case err != nil:
-		return nil, nil, nil, err
+		return scrub.Result{}, err
 	case res.Changed() == 0:
-		return body, nil, nil, nil
+		return scrub.Result{Body: body}, nil
 	}
-	return res.Body, res.Known, res.Hidden, nil
+	return res, nil
 }
 
 // collect writes down the texts that the vault will be asked about. All but

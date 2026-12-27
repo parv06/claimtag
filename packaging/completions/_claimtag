@@ -10,7 +10,7 @@ _claimtag() {
     'clipboard:swap a copied secret for its mask (Linux\: X11, and Wayland desktops through XWayland)'
     'completion:print a script that lets your shell complete claimtag'\''s commands and options'
     'doctor:check the whole set-up and say how to fix what is wrong; changes nothing'
-    'filter:copy standard input to standard output with originals masked'
+    'filter:copy standard input to standard output with originals masked; --request is for claimtag'\''s module in Claude Code'
     'hook:answer one hook event of an AI tool (read from standard input)'
     'ignore:write the ignore files AI tools read, after showing the change'
     'import:store the secrets of a .env file in the vault and put masks in the file ('\''-'\'' reads NAME=value lines from standard input)'
@@ -48,7 +48,7 @@ _claimtag() {
     clipboard) subs=(watch copy install uninstall status); flags=(--primary --seconds --yes --passphrase-fd) ;;
     completion) subs=(bash zsh); flags=() ;;
     doctor) subs=(); flags=(--project --json) ;;
-    filter) subs=(); flags=(--shape) ;;
+    filter) subs=(); flags=(--shape --request --agent) ;;
     hook) subs=(); flags=(--agent --event --strict) ;;
     ignore) subs=(sync); flags=(--project --yes) ;;
     import) subs=(); flags=(--all --name --prefix --shape --yes) ;;

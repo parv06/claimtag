@@ -74,6 +74,16 @@ type Result struct {
 	Known []match.Hit
 	// Hidden is what looked like a secret and was not in the vault.
 	Hidden []detect.Hidden
+	// Edits are the changes that made Body out of a JSON document, in the order
+	// of the text.
+	Edits []Edit
+}
+
+// An Edit puts another text in the place of one part of a document, from the
+// byte at Start to the one before End.
+type Edit struct {
+	Start, End int
+	Text       []byte
 }
 
 // Changed is how many secrets were taken out.
@@ -261,7 +271,9 @@ func (s *Scrubber) JSON(doc []byte) (Result, error) {
 			out = make([]byte, 0, len(doc)+256)
 		}
 		out = append(out, doc[done:t.start]...)
+		from := len(out)
 		out = appendString(out, value)
+		res.Edits = append(res.Edits, Edit{Start: t.start, End: t.end, Text: out[from:len(out):len(out)]})
 		done = t.end
 	}
 	if h.Places > 0 {

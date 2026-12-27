@@ -23,7 +23,7 @@ var completions = map[string]struct{ subs, flags string }{
 	"clipboard":  {"watch copy install uninstall status", "--primary --seconds --yes --passphrase-fd"},
 	"completion": {"bash zsh", ""},
 	"doctor":     {"", "--project --json"},
-	"filter":     {"", "--shape"},
+	"filter":     {"", "--shape --request --agent"},
 	"hook":       {"", "--agent --event --strict"},
 	"ignore":     {"sync", "--project --yes"},
 	"import":     {"", "--all --name --prefix --shape --yes"},

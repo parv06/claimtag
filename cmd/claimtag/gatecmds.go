@@ -187,6 +187,9 @@ func (w *ways) gate(name string) (ipc.Gate, bool) {
 	return w.gates[i], true
 }
 
+// gateVar begins the names of the variables that give the address of a gate.
+const gateVar = "CLAIMTAG_GATE_"
+
 // gateEnv returns the variables that lead AI tools to the gates.
 func (w *ways) gateEnv(look func(string) (string, bool)) (env []string, err error) {
 	for _, v := range gateVars {
@@ -203,7 +206,7 @@ func (w *ways) gateEnv(look func(string) (string, bool)) (env []string, err erro
 		env = append(env, v.name+"="+to)
 	}
 	for _, g := range w.gates {
-		env = append(env, "CLAIMTAG_GATE_"+varName(g.Name)+"="+g.URL)
+		env = append(env, gateVar+varName(g.Name)+"="+g.URL)
 	}
 	return env, nil
 }
