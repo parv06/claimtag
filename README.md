@@ -191,7 +191,7 @@ Supported: Claude Code, Codex, GitHub Copilot, Grok Build, Gemini CLI, Windsurf,
 
 It also stops your AI tool from running `aws`, `gcloud` or `gh` with your stored login, which is why it is your decision. [docs/GUARD.md](docs/GUARD.md) lists what it stops and what gets around it.
 
-**Editors.** Plugins for VS Code and JetBrains IDEs are in `editors/`. They show what a mask stands for and warn when an original is typed into a file.
+**Editors.** Plugins for VS Code and JetBrains IDEs are in `editors/`, and `claimtag lsp` is a language server for Neovim, Vim, Helix, Emacs, Sublime Text, Kate and others ([docs/EDITORS.md](docs/EDITORS.md)). They mark originals and what looks like a secret while you write, put the mask in with one click, or a new secret into the vault, and say what a mask stands for. The two plugins can put the masks in on every save.
 
 ## Everyday commands
 

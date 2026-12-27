@@ -1,0 +1,13 @@
+<!-- Only for packaging/test-jetbrains.sh. It is not in the plugin that is given out. -->
+<idea-plugin>
+    <id>io.claimtag.inside</id>
+    <name>Claimtag Inside</name>
+    <vendor>claimtag</vendor>
+    <version>0</version>
+    <idea-version since-build="263"/>
+    <depends>com.intellij.modules.platform</depends>
+    <depends>io.claimtag.jetbrains</depends>
+    <extensions defaultExtensionNs="com.intellij">
+        <appStarter id="claimtag-inside" implementation="io.claimtag.inside.Inside"/>
+    </extensions>
+</idea-plugin>

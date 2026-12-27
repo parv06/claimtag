@@ -68,4 +68,4 @@ Read these before you rely on macOS or Windows.
 
 - **AI tool hooks** are the same program on every system (`claimtag hook --agent NAME`). The files `claimtag agents install` writes are the same; the Copilot hook file carries both a `bash` and a `powershell` command. Which shell tool names each AI tool uses on Windows is taken from its documentation and has not been checked against the running tools.
 - **Browser extension.** `claimtag browser install` writes the bridge's file where each system's browsers look for it, and on Windows also sets the registry key. The extension itself is the same package.
-- **Editor plugins.** The VS Code plugin and every editor with `claimtag lsp` reach the vault through the `claimtag` program, on all three systems. The JetBrains plugin opens the vault's socket itself, in the same folders as the command line, which it can on all three systems too. No plugin has been run inside an editor on macOS or Windows.
+- **Editor plugins.** Both plugins and every editor with `claimtag lsp` reach the vault through the `claimtag` program, on all three systems. No plugin has been run inside an editor on macOS or Windows.

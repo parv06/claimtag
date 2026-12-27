@@ -5,7 +5,7 @@ claimtag has two ways into an editor:
 - a **plugin** for VS Code and one for the JetBrains IDEs, in `editors/`;
 - a **language server**, `claimtag lsp`, for every editor that speaks the
   [Language Server Protocol](https://microsoft.github.io/language-server-protocol/):
-  Neovim, Vim, Helix, Emacs, Sublime Text, Kate and more. The VS Code plugin uses it too.
+  Neovim, Vim, Helix, Emacs, Sublime Text, Kate and more. Both plugins use it too.
 
 Both help the person who writes. Neither stops an AI tool: that is done by the
 hooks ([INTEGRATIONS.md](INTEGRATIONS.md)), the gate ([GATE.md](GATE.md)) and the
@@ -192,15 +192,15 @@ Kate starts one server for a kind of file, so this is for the kinds that have no
 }
 ```
 
-### JetBrains IDEs, with LSP4IJ
+### JetBrains IDEs before 2026.3, and Android Studio
 
-claimtag's own plugin ([editors/jetbrains](../editors/jetbrains/README.md)) knows the
-vault's secrets and not the ones that only look like one. The free plugin LSP4IJ runs
-the language server in the same IDE
+For 2026.3 and newer there is claimtag's own plugin
+([editors/jetbrains](../editors/jetbrains/README.md)). An older IDE can run the language
+server with the free plugin LSP4IJ
 ([documentation](https://github.com/redhat-developer/lsp4ij/blob/main/docs/UserDefinedLanguageServer.md)):
 *Settings > Languages & Frameworks > Language Servers (LSP4IJ)*, `+`, the command `claimtag lsp`,
 and under *Mappings* the file name patterns it is to look at, such as `*.env`, `*.yml`,
-`*.json`. Use one of the two, or originals are marked twice.
+`*.json`. Use one of the two, or everything is marked twice.
 
 ### Zed
 

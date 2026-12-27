@@ -6,15 +6,17 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.components.service
+import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
 import java.util.concurrent.TimeUnit
 
-// Tools | Claimtag: Write Ignore Files.
+// Tools | Claimtag | Write Ignore Files.
 //
 // It runs "claimtag ignore sync" for the project. The command-line tool
 // first only says what it would write. The files are written after a yes.
-class IgnoreSyncAction : AnAction() {
+class IgnoreSyncAction : AnAction(), DumbAware {
     // Tells the IDE that update() below is cheap enough for a background thread.
     override fun getActionUpdateThread() = ActionUpdateThread.BGT
 
@@ -28,7 +30,7 @@ class IgnoreSyncAction : AnAction() {
         val app = ApplicationManager.getApplication()
         // Running a program is slow work, so it leaves the window's thread ...
         app.executeOnPooledThread {
-            val preview = run(listOf("claimtag", "ignore", "sync", "--project", folder))
+            val preview = run(listOf("ignore", "sync", "--project", folder))
             // ... and comes back to it to show a dialog.
             app.invokeLater {
                 if (!preview.contains("Nothing was written")) {
@@ -38,7 +40,7 @@ class IgnoreSyncAction : AnAction() {
                 val answer = Messages.showOkCancelDialog(project, preview, "Claimtag: Write the Ignore Files?", "Write", "Cancel", null)
                 if (answer == Messages.OK) {
                     app.executeOnPooledThread {
-                        val done = run(listOf("claimtag", "ignore", "sync", "--project", folder, "--yes"))
+                        val done = run(listOf("ignore", "sync", "--project", folder, "--yes"))
                         notify(project, done.lines().takeLast(6).joinToString("\n"))
                     }
                 }
@@ -46,14 +48,14 @@ class IgnoreSyncAction : AnAction() {
         }
     }
 
-    private fun run(command: List<String>): String = try {
-        val process = ProcessBuilder(command).redirectErrorStream(true).start()
+    private fun run(arguments: List<String>): String = try {
+        val process = ProcessBuilder(listOf(service<Checker>().program()!!.path) + arguments).redirectErrorStream(true).start()
         process.outputStream.close() // the tool must not wait for an answer on its input
         val out = process.inputStream.bufferedReader().readText()
         if (!process.waitFor(15, TimeUnit.SECONDS)) process.destroy()
         out.trim()
     } catch (ex: Exception) {
-        "claimtag could not run. Is the claimtag command on the PATH?"
+        "claimtag could not run. Is the claimtag command installed?"
     }
 
     private fun notify(project: Project, text: String) {

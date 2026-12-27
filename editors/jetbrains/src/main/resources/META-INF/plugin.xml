@@ -3,15 +3,17 @@
     <name>Claimtag</name>
     <vendor>claimtag</vendor>
     <description><![CDATA[
-        Works with the claimtag vault on the same machine.
+        Works with the claimtag program and its vault on the same machine.
         <ul>
+            <li>Marks the vault's originals in an open file, with a quick fix that puts the mask in.</li>
+            <li>Marks what looks like a secret, with a quick fix that puts it into the vault and its mask into the file.</li>
             <li>Hover over a mask to see which secret it stands for and where the vault may send the original.</li>
-            <li>A warning appears where a secret the vault knows is written in clear, with the quick fix "Replace with mask".</li>
+            <li>Tools | Claimtag | Masks on Every Save puts the masks in each time a file is written. It is off at first.</li>
             <li>The status bar shows whether the vault is unlocked, locked or not running.</li>
-            <li>Tools | Claimtag: Write Ignore Files runs "claimtag ignore sync" for the project.</li>
+            <li>Tools | Claimtag | Write Ignore Files runs "claimtag ignore sync" for the project.</li>
         </ul>
-        The plugin stores no secret and never asks the vault for one. To check an open file it sends the
-        file's text to the vault service on this machine, over its local socket. Nothing goes anywhere else.
+        The plugin starts "claimtag lsp" and gives it the text of open files. That program asks the vault on this
+        machine. Nothing goes anywhere else, and the plugin is never given a secret from the vault.
     ]]></description>
 
     <!-- The platform module only: the plugin loads in every IDE built on the IntelliJ Platform. -->
@@ -20,16 +22,29 @@
     <extensions defaultExtensionNs="com.intellij">
         <!-- language="" means every language, plain text included. -->
         <externalAnnotator language="" implementationClass="io.claimtag.jetbrains.OriginalAnnotator"/>
+        <editorNotificationProvider implementation="io.claimtag.jetbrains.Banner"/>
         <platform.backend.documentation.targetProvider implementation="io.claimtag.jetbrains.MaskDocumentationProvider"/>
         <statusBarWidgetFactory id="io.claimtag.status" implementation="io.claimtag.jetbrains.VaultStatusWidgetFactory"/>
         <notificationGroup id="Claimtag" displayType="BALLOON"/>
     </extensions>
 
+    <applicationListeners>
+        <listener class="io.claimtag.jetbrains.MasksOnSave" topic="com.intellij.openapi.fileEditor.FileDocumentManagerListener"/>
+    </applicationListeners>
+
     <actions>
-        <action id="io.claimtag.IgnoreSync" class="io.claimtag.jetbrains.IgnoreSyncAction"
-                text="Claimtag: Write Ignore Files"
-                description="Write the ignore files AI tools read, after showing the change">
+        <group id="io.claimtag.Menu" text="Claimtag" popup="true">
             <add-to-group group-id="ToolsMenu" anchor="last"/>
-        </action>
+            <action id="io.claimtag.MasksOnSave" class="io.claimtag.jetbrains.MasksOnSaveSwitch"
+                    text="Masks on Every Save"
+                    description="Put the masks in the place of the vault's originals each time a file is written"/>
+            <action id="io.claimtag.MarkUnknown" class="io.claimtag.jetbrains.MarkUnknownSwitch"
+                    text="Mark What Looks Like a Secret"
+                    description="Mark values that the vault does not know, too"/>
+            <separator/>
+            <action id="io.claimtag.IgnoreSync" class="io.claimtag.jetbrains.IgnoreSyncAction"
+                    text="Write Ignore Files…"
+                    description="Write the ignore files that AI tools read, after showing the change"/>
+        </group>
     </actions>
 </idea-plugin>

@@ -296,7 +296,7 @@ Chrome, Manifest V3, built with WXT.
 
 ## 14. Editor plugins
 
-VS Code (TypeScript), then JetBrains (Kotlin, platform module only). Both: mark masks with a hover that names the secret and its binding; warn when a known original is in an open file and offer "Replace with mask"; show the vault's status; run `claimtag ignore sync`. They store no secret and are never sent one. The VS Code plugin starts `claimtag lsp` and shows what it says, so it marks what only looks like a secret too; the JetBrains plugin talks to `claimtagd` over its socket.
+VS Code (TypeScript), then JetBrains (Kotlin, platform module only). Both: mark masks with a hover that names the secret and its binding; warn when a known original is in an open file and offer "Replace with mask"; show the vault's status; run `claimtag ignore sync`. They store no secret and are never sent one. Both start `claimtag lsp` and show what it says, so they mark what only looks like a secret too. A project cannot change their settings, and no shell is used to start the program.
 
 `claimtag lsp` is the same help for every editor that speaks the Language Server Protocol. `docs/EDITORS.md` has what it does and the settings.
 

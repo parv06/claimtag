@@ -31,11 +31,11 @@ class VaultStatusWidget : StatusBarWidget, StatusBarWidget.TextPresentation {
     // The widget shows text and nothing else, so it is its own presentation.
     override fun getPresentation(): StatusBarWidget.WidgetPresentation = this
 
-    override fun getText() = Logic.statusText(service<VaultCache>().status).first
-    override fun getTooltipText() = Logic.statusText(service<VaultCache>().status).second
+    override fun getText() = Logic.statusText(service<Checker>().status).first
+    override fun getTooltipText() = Logic.statusText(service<Checker>().status).second
     override fun getAlignment() = 0f
 
-    // Called once the widget is in the status bar. The cache refreshes itself;
+    // Called once the widget is in the status bar. The checker asks by itself;
     // here we only ask the bar to draw the text again every few seconds.
     override fun install(statusBar: StatusBar) {
         timer = AppExecutorUtil.getAppScheduledExecutorService()

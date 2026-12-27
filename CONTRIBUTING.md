@@ -23,6 +23,15 @@ Thank you for looking. This is a small project with a narrow promise, so a few r
     (cd editors/vscode && npm test)
     (cd editors/jetbrains && ./gradlew test)
 
+These need Docker, and the program that they are about. They run in containers without a network, with empty profiles and fake secrets, and touch none of your own settings. GitHub does not run them, so run the one that belongs to your change:
+
+| Script | What it runs |
+| --- | --- |
+| `packaging/test-vscode.sh` | the plugin inside the VS Code of this machine |
+| `packaging/test-jetbrains.sh` | the plugin inside the IDE that Gradle downloaded for the build |
+| `packaging/test-agents.sh` | Claude Code, Codex and Gemini CLI of this machine, against a service that the test plays |
+| `packaging/test-isolation.sh` | the same tools with `claimtag run --isolated` |
+
 ## Tests of the tests
 
 The matcher and the mask code are the parts where a small slip lets a secret through, so their tests are themselves tested once a week (`.github/workflows/mutation.yml`). A tool makes one small change to the code at a time, a `<` for a `<=` or a `+` for a `-`, and runs the tests against it. A change that no test notices marks a place the tests do not pin down. To run it yourself:

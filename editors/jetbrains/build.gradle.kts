@@ -54,6 +54,19 @@ intellijPlatform {
     }
 }
 
+// A second plugin that uses the first one inside the IDE. It is built only for
+// packaging/test-jetbrains.sh and is in no package.
+val inside = sourceSets.create("inside") {
+    compileClasspath += sourceSets.main.get().output + sourceSets.main.get().compileClasspath
+}
+tasks.register<Jar>("insideJar") {
+    archiveFileName = "claimtag-inside.jar"
+    destinationDirectory = layout.buildDirectory.dir("inside")
+    from(inside.output.classesDirs)
+    // Not among the resources, where the build puts the plugin's own manifest in its place.
+    from("src/inside/plugin.xml") { into("META-INF") }
+}
+
 tasks.test {
     useJUnit()
     // Where the Go programs are, for the test that talks to a real vault.

@@ -1,12 +1,55 @@
 package io.claimtag.jetbrains
 
-// A small JSON reader, enough for the vault's answers.
+// A small JSON reader and writer, enough for the talk with "claimtag lsp".
 //
 // Why not a library: the plugin depends on the platform module only, and a
 // reader this small is easier to check than a dependency. It reads objects
 // into Map, arrays into List, and strings, numbers, true, false and null.
-// It only reads what the local vault service sent.
 object Json {
+    /** Writes Map, Iterable, String, Number, Boolean and null. */
+    fun write(value: Any?): String = StringBuilder().also { write(value, it) }.toString()
+
+    private fun write(value: Any?, out: StringBuilder) {
+        when (value) {
+            null, is Boolean, is Number -> out.append(value)
+            is String -> quote(value, out)
+            is Map<*, *> -> {
+                out.append('{')
+                var first = true
+                for ((k, v) in value) {
+                    if (!first) out.append(',')
+                    first = false
+                    quote(k as String, out)
+                    out.append(':')
+                    write(v, out)
+                }
+                out.append('}')
+            }
+            is Iterable<*> -> {
+                out.append('[')
+                value.forEachIndexed { i, v ->
+                    if (i > 0) out.append(',')
+                    write(v, out)
+                }
+                out.append(']')
+            }
+            else -> throw IllegalArgumentException("not a JSON value: ${value::class}")
+        }
+    }
+
+    private fun quote(s: String, out: StringBuilder) {
+        out.append('"')
+        for (c in s) {
+            when {
+                c == '"' || c == '\\' -> out.append('\\').append(c)
+                // Half of a surrogate pair cannot be written as UTF-8.
+                c < ' ' || c.isSurrogate() -> out.append("\\u").append(c.code.toString(16).padStart(4, '0'))
+                else -> out.append(c)
+            }
+        }
+        out.append('"')
+    }
+
     fun parse(text: String): Any? {
         val reader = Reader(text)
         val value = reader.value()
