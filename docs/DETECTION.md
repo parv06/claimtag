@@ -88,7 +88,7 @@ On 27 December 2026, with the tests in `internal/detect` (`go test -v -run 'HowM
 | Letters and digits, 20 to 24 characters | 98.7 to 99.5 % |
 | Passwords of a word with digits, capitals or signs | 98.7 to 100 % |
 | 20 small letters in random order | 87 % |
-| A password of two plain words, `wordword` | 5.5 %, and 42 % more as possible |
+| A password of two plain words, `wordword` | 8.2 %, and 40 % more as possible |
 
 Without the last kind of the table that is 22,671 of 22,920, or 98.9 %. In a `.env` file it was all of them. The names of 405 secret settings and 119 other settings of widely used programs are a test of their own: all of the first are found in a `.env` file, and none of the others is taken for one.
 
