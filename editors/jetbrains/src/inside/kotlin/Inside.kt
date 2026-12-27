@@ -46,8 +46,10 @@ import io.claimtag.jetbrains.Settings
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.function.Function
 import javax.swing.JComponent
+import kotlin.concurrent.thread
 import kotlin.system.exitProcess
 
 // Inside uses the plugin in a real IDE that has no window: it opens files,
@@ -113,6 +115,28 @@ class Inside : ModernApplicationStarter() {
 
     private fun text(editor: Editor): String = onScreen { editor.document.text }
     private fun onDisk(name: String): String = Files.readString(folder.resolve(name))
+
+    /**
+     * Saves with [save] and waits until the file holds what it should. The IDE can
+     * still be writing when a save has returned: a look right after it finds the old
+     * text now and then, or an empty file. What must [never] stand in the file is
+     * looked for all the time, from before the save until the end.
+     */
+    private fun saved(name: String, want: String, never: String? = null, save: () -> Unit) {
+        val done = AtomicBoolean()
+        val seen = AtomicBoolean()
+        val watch = thread {
+            while (!done.get()) if (never != null && never in runCatching { onDisk(name) }.getOrDefault("")) seen.set(true)
+        }
+        try {
+            onScreen(save)
+            until("$name holds what was saved", 10) { onDisk(name).takeIf { it == want } }
+        } finally {
+            done.set(true)
+            watch.join()
+        }
+        check(!seen.get()) { "$name held an original for a moment" }
+    }
 
     /** The plugin's marks: severity, the text that is marked, and what is said about it. */
     private fun marks(editor: Editor): List<Triple<HighlightSeverity, String, HighlightInfo>> = onScreen {
@@ -307,23 +331,23 @@ class Inside : ModernApplicationStarter() {
             // Off at first.
             var editor = show("off.conf", "a = 1\n")
             write(editor, "a = 1\nb = ${second.second}\n")
-            onScreen { FileDocumentManager.getInstance().saveDocument(editor.document) }
-            check(onDisk("off.conf").contains(second.second)) { "it was changed although nobody asked for that" }
+            // Not changed: nobody has asked for that.
+            saved("off.conf", "a = 1\nb = ${second.second}\n") { FileDocumentManager.getInstance().saveDocument(editor.document) }
             onScreen { ActionUtil.performAction(action, event()) }
             check(action.isSelected(event())) { "the menu entry is not ticked" }
             for (k in 0 until 40) {
                 editor = show("saved$k.conf", "a = 1\n")
                 write(editor, "a = 1\nb = ${second.second}\n")
-                onScreen { if (k % 2 == 0) FileDocumentManager.getInstance().saveDocument(editor.document) else FileDocumentManager.getInstance().saveAllDocuments() }
-                check(onDisk("saved$k.conf") == masked) { "saved $k: ${onDisk("saved$k.conf")}" }
+                saved("saved$k.conf", masked, never = second.second) {
+                    if (k % 2 == 0) FileDocumentManager.getInstance().saveDocument(editor.document) else FileDocumentManager.getInstance().saveAllDocuments()
+                }
                 check(text(editor) == masked) { "in the editor $k: ${text(editor)}" }
             }
             // What only looks like a secret is left alone.
             editor = show("unknown.conf", "a = 1\n")
             val unknown = "npm_" + "FAKEabcdefghijklmnopqrstuvwxyz012345"
             write(editor, "t = $unknown\n")
-            onScreen { FileDocumentManager.getInstance().saveDocument(editor.document) }
-            check(onDisk("unknown.conf") == "t = $unknown\n") { onDisk("unknown.conf") }
+            saved("unknown.conf", "t = $unknown\n") { FileDocumentManager.getInstance().saveDocument(editor.document) }
             onScreen { ActionUtil.performAction(action, event()) }
             check(!action.isSelected(event())) { "the menu entry is still ticked" }
         },
@@ -339,9 +363,8 @@ class Inside : ModernApplicationStarter() {
             Settings.masksOnSave = true
             val at = show("at-once.conf", "a = 1\n")
             write(at, "b = ${second.second}\n")
-            onScreen { FileDocumentManager.getInstance().saveDocument(at.document) }
+            saved("at-once.conf", "b = ${maskOf(second.first)}\n", never = second.second) { FileDocumentManager.getInstance().saveDocument(at.document) }
             Settings.masksOnSave = false
-            check(onDisk("at-once.conf") == "b = ${maskOf(second.first)}\n") { onDisk("at-once.conf") }
             show("lock.conf", "STRIPE = ${first.second}\nplain ${second.second}\n")
             until("claimtag: 3") { widget().takeIf { it == "claimtag: 3" } }
             marked(editor, error to first.second, error to second.second)
