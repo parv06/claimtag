@@ -1,6 +1,6 @@
 # <picture><source media="(prefers-color-scheme: dark)" srcset="../docs/media/logo-dark.svg"><img src="../docs/media/logo.svg" alt="claimtag" width="360"></picture>
 
-Languages: [English](../README.md) / [Русский](README.ru.md) / [Беларуская](README.be.md) / [Română](README.ro.md) / **Eesti** / [Latviešu](README.lv.md) / [ქართული](README.ka.md) / [Հայերեն](README.hy.md) / [Azərbaycanca](README.az.md) / [Кыргызча](README.ky.md) / [Тоҷикӣ](README.tg.md) / [日本語](README.ja.md) / [Türkçe](README.tr.md)
+Languages: [English](../README.md) / [Русский](README.ru.md) / [Беларуская](README.be.md) / [Українська](README.uk.md) / [Română](README.ro.md) / **Eesti** / [Latviešu](README.lv.md) / [ქართული](README.ka.md) / [Հայերեն](README.hy.md) / [Azərbaycanca](README.az.md) / [Кыргызча](README.ky.md) / [Тоҷикӣ](README.tg.md) / [日本語](README.ja.md) / [Türkçe](README.tr.md)
 
 > See on ingliskeelse README tõlge. Kui tekstid lähevad lahku, on õige ingliskeelne tekst. Tõlge on tehtud masinaga ja ükski inimene, kelle emakeel on eesti keel, ei ole seda veel lugenud: parandused on teretulnud.
 
