@@ -4,7 +4,7 @@ _claimtag() {
   local -a commands subs flags
   commands=(
     'add:store a secret; the value comes from a hidden prompt or standard input'
-    'agents:list the supported AI tools, or set one up (every change is shown first)'
+    'agents:list the supported AI tools, set one up or take the hooks out again (every change is shown first)'
     'bind:say where the broker may send a secret (see '\''claimtag bind --help'\'')'
     'browser:let the browser extension reach the vault (the change is shown first)'
     'clipboard:swap a copied secret for its mask (Linux\: X11, and Wayland desktops through XWayland)'
@@ -42,14 +42,14 @@ _claimtag() {
   fi
   case $words[2] in
     add) subs=(); flags=(--shape) ;;
-    agents) subs=(install); flags=(--settings --project --system --yes) ;;
+    agents) subs=(install remove); flags=(--settings --project --user --system --yes) ;;
     bind) subs=(); flags=(--alias --host --scheme --path --header --header-scheme --allow-private --database --user --tls --methods --passphrase-fd --clear --help) ;;
     browser) subs=(install); flags=(--extension-id --browser --dir --yes) ;;
     clipboard) subs=(watch copy install uninstall status); flags=(--primary --seconds --yes --passphrase-fd) ;;
     completion) subs=(bash zsh); flags=() ;;
     doctor) subs=(); flags=(--project --json) ;;
     filter) subs=(); flags=(--shape) ;;
-    hook) subs=(); flags=(--agent --event) ;;
+    hook) subs=(); flags=(--agent --event --strict) ;;
     ignore) subs=(sync); flags=(--project --yes) ;;
     import) subs=(); flags=(--all --name --prefix --shape --yes) ;;
     init) subs=(); flags=(--tpm --no-recovery-key --passphrase-fd --allow-pipe) ;;

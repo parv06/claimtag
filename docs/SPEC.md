@@ -146,9 +146,11 @@ Known weakness, stated on purpose: `lock` needs nothing, and a locked vault cann
 | `claimtag run --isolated -- <tool>` | Linux, with Docker. The same in a container without a network. `ISOLATION.md` |
 | `claimtag log` | Shows the audit log. Entries that follow each other and say the same are one line with their number; `--json` prints each. The log file is limited to 16 MiB: a full file is renamed to end in `.1`, in place of the one before it, and a new one is begun, so at least 16 MiB of history is kept and at most 32 MiB of disk is used |
 | `claimtag status` | Vault and broker state. `--gates` lists the gates |
-| `claimtag agents install <tool>` | Proposes the plugin or hook setup for an AI tool and shows every change before writing. `--system` does it for every user of the machine (Claude Code, Codex); without the rights for that it prints the command to run |
+| `claimtag agents` | Lists the AI tools that claimtag has hooks for |
+| `claimtag agents install <tool>` | Proposes the plugin or hook setup for an AI tool in a project and shows every change before writing. `--user` does it for all projects of the user, in the tool's settings in the home folder, with the full path of the program; `all --user` for every AI tool found on the machine. `--system` does it for every user of the machine (Claude Code, Codex); without the rights for that it prints the command to run. Only claimtag's own entries in a settings file change |
+| `claimtag agents remove <tool>` | Takes claimtag's entries out again, after a yes: from the project, with `--user` from the home folder, with `--system` from the machine's files. `all` for every tool. Refused when an AI tool started it |
 | `claimtag ignore sync` | Writes the ignore files that AI tools read, after showing the change |
-| `claimtag hook --agent <name>` | Agent adapter, section 11 |
+| `claimtag hook --agent <name>` | Agent adapter, section 11. `--event` names the event for tools that do not say it on standard input. `--strict` ends with status 1 when an event could not be looked at, so that the tool stops instead of going on |
 | `claimtag lsp [--mask-on-save]` | Language server for editors, on standard input and output: `docs/EDITORS.md` |
 | `claimtag mcp` | MCP server, section 12 |
 | `claimtag filter` | Copies standard input to standard output with known originals masked |

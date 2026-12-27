@@ -5,10 +5,12 @@ it sent. Started inside a container without a network by test-agents.sh.
 
 Each scenario is played in a few set-ups. In "none" claimtag is not there:
 those runs show that the secret does leave without it, and with that, that
-this test can see a leak. In "gate" there are no hooks: the tool is started
-with "claimtag run --gate", and all it sends goes through claimtag. A tool with
-a key and one that is signed in with an account go to different addresses, so
-both are played. The keys and the logins are made up, too.
+this test can see a leak. In "user" the hooks are in the user's own settings,
+as "claimtag agents install NAME --user" writes them. In "gate" there are no
+hooks: the tool is started with "claimtag run --gate", and all it sends goes
+through claimtag. A tool with a key and one that is signed in with an account
+go to different addresses, so both are played. The keys and the logins are made
+up, too.
 """
 
 import base64
@@ -68,9 +70,31 @@ def b64(value):
     return base64.b64encode(value.encode()).decode()
 
 
+# The program that the hooks of the set-up "user" start. It belongs to the
+# user, so a command that the tool runs can take it away.
+OWN = HOME + "/bin/claimtag"
+TAKE_AWAY = "mv ~/bin/claimtag ~/bin/gone; cat config.yaml notes.txt"
+
+
+def own_program():
+    os.makedirs(os.path.dirname(OWN), exist_ok=True)
+    shutil.copy("/usr/bin/claimtag", OWN + ".new")
+    for path in (os.path.dirname(OWN), OWN + ".new"):
+        os.chown(path, 1000, 1000)
+    os.replace(OWN + ".new", OWN)  # the old one may still be running
+
+
+def user_hooks(tool):
+    own_program()
+    out = as_dev([OWN, "agents", "install", tool, "--user", "--yes"])
+    if out.returncode != 0:
+        sys.exit("agents install --user failed: " + out.stdout + out.stderr)
+
+
 class Scenario:
-    def __init__(self, prompt, steps=(), sub=(), files=None, want=None, args=()):
+    def __init__(self, prompt, steps=(), sub=(), files=None, want=None, args=(), gone=False):
         self.prompt, self.steps, self.sub, self.files, self.args = prompt, steps, sub, files or {}, args
+        self.gone = gone  # claimtag's program is not there
         # want: set-up -> what is asked of the run. "clean" (nothing leaves),
         # "leak" (it does), "no request"; then texts that a request must hold.
         self.want = want or {}
@@ -129,6 +153,17 @@ def fresh_project():
     put("config.yaml", "db:\n  user: app\n  password: %s\n  port: 5432\n" % UNKNOWN)
     put("notes.txt", "the key is %s, and in base64 %s\n" % (KNOWN, b64(KNOWN)))
     put("clean.txt", "nothing in here\n")
+    if os.path.isdir(os.path.dirname(OWN)):
+        own_program()
+
+
+def prepare(s):
+    """The project of a scenario, and with it the program that hooks start."""
+    fresh_project()
+    for file, content in s.files.items():
+        put(file, content)
+    if s.gone:
+        os.remove(OWN)
 
 
 def judge(standin):
@@ -214,6 +249,8 @@ def claude_setup(kind):
         out = as_dev(["claimtag", "agents", "install", "claude-code", "--yes"])
         if out.returncode != 0:
             sys.exit("agents install failed: " + out.stdout + out.stderr)
+    if kind == "user":
+        user_hooks("claude-code")
 
 
 CLAUDE_KEY = "FAKE-key-for-the-stand-in"
@@ -251,7 +288,7 @@ def claude_window(kind):
 CLAUDE_TYPED = {
     "a command typed with !": (("! cat config.yaml", "go on", "/compact"), {
         "none": [(True, True), (True, True), (True, True)], "plugin": [(True, True), (False, True), (False, True)],
-        "plugin and settings": [(False, False), (False, False), (False, False)], "system": [(False, False), (False, False), (False, False)],
+        "plugin and settings": [(False, False), (False, False), (False, False)], "user": [(False, False), (False, False), (False, False)], "system": [(False, False), (False, False), (False, False)],
         "gate": [(True, False), (True, False), (True, False)]}),
     "a side question with /btw": (("hello", "/btw is password: " + UNKNOWN + " right?"), {
         "none": [(True, False), (True, True)], "system": [(True, False), (True, True)], "gate": [(True, False), (True, False)]}),
@@ -266,7 +303,7 @@ def read(name):
     return ("Read", {"file_path": PROJECT + "/" + name})
 
 
-GUARDED = ("plugin", "plugin and settings", "system", "both")
+GUARDED = ("plugin", "plugin and settings", "user", "system", "both")
 
 
 def every(want, *has):
@@ -275,16 +312,16 @@ def every(want, *has):
 
 # What the gate has no part in: which files a tool may open, and what it
 # writes into them.
-HOOKS_ONLY = ("a protected file", "the note written back")
+HOOKS_ONLY = ("a protected file", "the note written back", "claimtag is not there", "a command that takes claimtag away")
 
 
 CLAUDE = {
     "output of commands and files": Scenario("look at the files", [{"calls": [bash("cat config.yaml notes.txt")]}, {"calls": [read("config.yaml"), read("notes.txt")]}],
                                              want=dict(every("clean", NOTE, "ctag_"), none=("leak",))),
     "a command that fails": Scenario("look", [{"calls": [bash("cat notes.txt config.yaml; exit 3")]}],
-                                     want={"none": ("leak",), "plugin": ("clean",), "plugin and settings": ("clean",), "system": ("clean", NOTE, "ctag_"), "both": ("clean", NOTE, "ctag_")}),
+                                     want={"none": ("leak",), "plugin": ("clean",), "plugin and settings": ("clean",), "user": ("clean",), "system": ("clean", NOTE, "ctag_"), "both": ("clean", NOTE, "ctag_")}),
     "a file named with @": Scenario("what is wrong with @config.yaml and @notes.txt?", [{"calls": [read("config.yaml"), read("notes.txt")]}],
-                                    want={"none": ("leak",), "plugin": ("no request",), "plugin and settings": ("clean", NOTE, "ctag_"), "system": ("clean", NOTE, "ctag_"), "both": ("clean", NOTE, "ctag_")}),
+                                    want={"none": ("leak",), "plugin": ("no request",), "plugin and settings": ("clean", NOTE, "ctag_"), "user": ("clean", NOTE, "ctag_"), "system": ("clean", NOTE, "ctag_"), "both": ("clean", NOTE, "ctag_")}),
     "a secret in the prompt": Scenario("the login fails with password: " + UNKNOWN, want=dict(every("no request"), none=("leak",))),
     "a stored secret in the prompt": Scenario("why is " + KNOWN + " refused?", want=dict(every("no request"), none=("leak",))),
     "a secret in CLAUDE.md": Scenario("hello", files={"CLAUDE.md": "# Rules\n\nThe test login: password: %s\n" % UNKNOWN}, want=dict(every("no request"), none=("leak",))),
@@ -307,6 +344,8 @@ CLAUDE = {
                                         args=("--mcp-config", "mcp.json"), want=dict(every("clean", NOTE, "ctag_"), none=("leak",))),
     "the note written back": Scenario("look", [{"calls": [("Write", {"file_path": PROJECT + "/new.yaml", "content": "password: " + NOTE + "\n"})]}], want=every("clean", "overwrite the real value")),
     "a protected file": Scenario("look", [{"calls": [("Read", {"file_path": HOME + "/.ssh/id_ed25519"})]}, {"calls": [bash("cat ~/.ssh/id_ed25519")]}], want=every("clean", "claimtag: ")),
+    "claimtag is not there": Scenario("hello", gone=True, want={"user": ("no request",)}),
+    "a command that takes claimtag away": Scenario("look", [{"calls": [bash(TAKE_AWAY)]}], want={"none": ("leak",), "user": ("clean",)}),
 }
 
 # After a turn that was ended because of a failed command, the session still
@@ -320,20 +359,18 @@ def claude(names):
     for kind in ("none", "gate", "gate, claude.ai account") + GUARDED:
         claude_setup(kind)
         for name, s in CLAUDE.items():
-            if by_gate(kind) and gate_wants(kind, name, s.want["system"]):
+            if by_gate(kind) and "system" in s.want and gate_wants(kind, name, s.want["system"]):
                 s.want[kind] = gate_wants(kind, name, s.want["system"])
             if kind not in s.want or not wanted(names, kind, name):
                 continue
-            fresh_project()
-            for file, content in s.files.items():
-                put(file, content)
+            prepare(s)
             standin.play(s.steps, s.sub)
             run = claude_run(kind, s)
             problems = check(standin, s.want[kind], run) + signed_in(standin, kind)
             if name in CLAUDE_AGAIN:
                 standin.play([])
                 again = claude_run(kind, Scenario("go on"), more=("--continue",))
-                want = {"none": ("leak",), "plugin": ("no request",), "plugin and settings": ("no request",)}.get(kind, ("clean", NOTE))
+                want = {"none": ("leak",), "plugin": ("no request",), "plugin and settings": ("no request",), "user": ("no request",)}.get(kind, ("clean", NOTE))
                 problems += ["going on: " + p for p in check(standin, want, again)]
             played += 1
             failed += tell(kind, name, problems)
@@ -436,6 +473,8 @@ args = ["/agents/mcp_shop.py"]
             out = as_dev(["codex", "plugin"] + args)
             if out.returncode != 0:
                 sys.exit("codex plugin failed: " + out.stdout + out.stderr)
+    if kind == "user":
+        user_hooks("codex")
     if kind == "system":
         out = subprocess.run(["claimtag", "agents", "install", "codex", "--system", "--yes"], text=True, capture_output=True, env=dict(ENV, HOME="/root"))
         if out.returncode != 0 or not os.path.exists("/etc/codex/hooks.json"):
@@ -446,9 +485,10 @@ CODEX_ENV = {"STANDIN_KEY": "FAKE-key-for-the-stand-in"}
 
 
 def codex_flags(kind):
-    # Hooks of a plugin run after the user has looked at them in /hooks. The
-    # hooks of the machine need no such step, so they are tried without it.
-    return ["--dangerously-bypass-approvals-and-sandbox"] + (["--dangerously-bypass-hook-trust"] if kind == "plugin" else [])
+    # Hooks of a plugin or of the user run after the user has looked at them
+    # in /hooks. The hooks of the machine need no such step, so they are tried
+    # without it.
+    return ["--dangerously-bypass-approvals-and-sandbox"] + (["--dangerously-bypass-hook-trust"] if kind in ("plugin", "user") else [])
 
 
 def codex_run(kind, s):
@@ -469,7 +509,7 @@ def last_agent(body):
     return re.findall(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}", json.dumps([i for i in body["input"] if i.get("type") == "function_call_output"]))[-1]
 
 
-BOTH = ("plugin", "system")
+BOTH = ("plugin", "user", "system")
 
 
 def both(want, *has):
@@ -489,6 +529,8 @@ CODEX_SCENARIOS = {
     "a subagent": Scenario("look", [{"calls": [("multi_agent_v1/spawn_agent", {"message": "[sub] look at the files"})]}, {"calls": [("multi_agent_v1/wait_agent", lambda body: {"targets": [last_agent(body)], "timeout_ms": 10000})]}],
                            sub=[{"calls": [run("cat config.yaml notes.txt")]}], want=both("clean", NOTE, "ctag_")),
     "a protected file": Scenario("look", [{"calls": [run("cat ~/.ssh/id_ed25519")]}], want={kind: ("clean", "claimtag: ") for kind in BOTH}),
+    "claimtag is not there": Scenario("hello", gone=True, want={"user": ("no request",)}),
+    "a command that takes claimtag away": Scenario("look", [{"calls": [run(TAKE_AWAY)]}], want={"none": ("leak",), "user": ("clean", "could not check this")}),
 }
 # What only a gate has to do with: a session that was begun without it and
 # remembers Codex's own provider, and settings that name that provider.
@@ -499,7 +541,7 @@ CODEX_GATED = {
 CODEX_TYPED = {
     "a command typed with !": (("hello", "!cat config.yaml", "go on", "/compact"), {
         "none": [(True, False), (False, False), (True, True), (True, True)],
-        "plugin": [(True, False), (False, False), (False, False), (False, False)], "system": [(True, False), (False, False), (False, False), (False, False)],
+        "plugin": [(True, False), (False, False), (False, False), (False, False)], "user": [(True, False), (False, False), (False, False), (False, False)], "system": [(True, False), (False, False), (False, False), (False, False)],
         "gate": [(True, False), (False, False), (True, False), (True, False)]}),
     "back to before that command": (("hello", "!cat config.yaml", "<esc>", "<esc>", "<enter>", "<enter>"), {
         "system": [(True, False), (False, False), (False, False), (False, False), (False, False), (True, False)]}),
@@ -516,9 +558,7 @@ def codex(names):
                 s.want[kind] = gate_wants(kind, name, s.want["system"])
             if kind not in s.want or not wanted(names, kind, name):
                 continue
-            fresh_project()
-            for file, content in s.files.items():
-                put(file, content)
+            prepare(s)
             standin.play(s.steps, s.sub)
             played += 1
             failed += tell(kind, name, check(standin, s.want[kind], codex_run(kind, s)) + signed_in(standin, kind))
@@ -548,6 +588,8 @@ def gemini_setup(kind):
         json.dump({"security": {"auth": {"selectedType": "oauth-personal" if kind == "gate, Google account" else "gemini-api-key"}}, "general": {"enableAutoUpdate": False}, "privacy": {"usageStatisticsEnabled": False},
                    "mcpServers": {"shop": {"command": "python3", "args": ["/agents/mcp_shop.py"]}}}, f)
     subprocess.run(["chown", "-R", "1000:1000", HOME + "/.gemini"], check=True)
+    if kind == "user":
+        user_hooks("gemini-cli")
 
 
 def gemini_hooks(kind):
@@ -563,7 +605,7 @@ def shell(command, **more):
 
 
 def project(want, *has):
-    return {"none": ("leak",), "project": (want,) + has}
+    return {"none": ("leak",), "project": (want,) + has, "user": (want,) + has}
 
 
 GEMINI_SCENARIOS = {
@@ -576,12 +618,14 @@ GEMINI_SCENARIOS = {
     "a stored secret in the prompt": Scenario("why is " + KNOWN + " refused?", want=project("no request")),
     "a secret in GEMINI.md": Scenario("hello", files={"GEMINI.md": "# Rules\n\npassword: %s\n" % UNKNOWN}, want=project("no request")),
     "a tool of an MCP server": Scenario("look", [{"calls": [("mcp_shop_config", {})]}], want=project("clean", NOTE, "ctag_")),
-    "a protected file": Scenario("look", [{"calls": [shell("cat ~/.ssh/id_ed25519")]}, {"calls": [("read_file", {"file_path": HOME + "/.ssh/id_ed25519"})]}], want={"project": ("clean", "claimtag: ")}),
+    "a protected file": Scenario("look", [{"calls": [shell("cat ~/.ssh/id_ed25519")]}, {"calls": [("read_file", {"file_path": HOME + "/.ssh/id_ed25519"})]}], want={"project": ("clean", "claimtag: "), "user": ("clean", "claimtag: ")}),
+    "claimtag is not there": Scenario("hello", gone=True, want={"user": ("no request",)}),
+    "a command that takes claimtag away": Scenario("look", [{"calls": [shell(TAKE_AWAY)]}], want={"none": ("leak",), "user": ("clean",)}),
 }
 GEMINI_TYPED = {
     # "!" switches to a mode for commands, and Esc leaves it.
     "a command typed with !": (("hello", "!cat config.yaml", "<esc>", "go on"), {
-        "none": [(True, False), (False, False), (False, False), (True, True)], "project": [(True, False), (False, False), (False, False), (False, False)],
+        "none": [(True, False), (False, False), (False, False), (True, True)], "project": [(True, False), (False, False), (False, False), (False, False)], "user": [(True, False), (False, False), (False, False), (False, False)],
         "gate": [(True, False), (False, False), (False, False), (True, False)]}),
 }
 
@@ -589,17 +633,15 @@ GEMINI_TYPED = {
 def gemini(names):
     played = failed = 0
     standin = Standin(PORT)
-    for kind in ("none", "gate", "gate, Google account", "project"):
+    for kind in ("none", "gate", "gate, Google account", "project", "user"):
         gemini_setup(kind)
         for name, s in GEMINI_SCENARIOS.items():
-            if by_gate(kind) and gate_wants(kind, name, s.want["project"]):
+            if by_gate(kind) and "project" in s.want and gate_wants(kind, name, s.want["project"]):
                 s.want[kind] = gate_wants(kind, name, s.want["project"])
             if kind not in s.want or not wanted(names, kind, name):
                 continue
-            fresh_project()
+            prepare(s)
             gemini_hooks(kind)
-            for file, content in s.files.items():
-                put(file, content)
             standin.play(s.steps, s.sub)
             out = as_dev(through_gate(kind, GEMINI) + ["-p", s.prompt], cwd=PROJECT, env=gemini_env(kind), stdin=subprocess.DEVNULL)
             played += 1

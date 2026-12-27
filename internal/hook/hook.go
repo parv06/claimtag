@@ -94,6 +94,9 @@ type Event struct {
 	Swaps bool
 	// Form tells the forms of a tool's events apart, for its adapter.
 	Form string
+	// Guest is the tool that sent the event, where it is another one than the
+	// hook file was written for.
+	Guest string
 }
 
 // Found names a secret that was seen in a text. It never holds a value.
@@ -1005,25 +1008,27 @@ func flatten(v any) string {
 }
 
 // Run handles one event from the named tool and returns the answer for it.
-// Whatever goes wrong, it returns an empty answer rather than an error: a
-// hook that fails must not stop the AI tool from working.
+// When something goes wrong the answer is empty and says so in Failed.
 func Run(agent string, raw []byte, hint Hint, v Vault, p Policy) (out Answer) {
 	defer func() {
 		if recover() != nil {
-			out = Answer{}
+			out = Answer{Failed: "a fault in claimtag kept it from looking at this event"}
 		}
 	}()
 	a, ok := Adapters[agent]
 	if !ok {
-		return Answer{}
+		return Answer{Failed: "claimtag does not know this tool"}
 	}
 	if hint.Getenv == nil {
 		hint.Getenv = func(string) string { return "" }
 	}
 	hint.Home = p.Home
 	ev, err := a.Parse(raw, hint)
-	if err != nil {
+	if errors.Is(err, ErrNotForUs) {
 		return Answer{}
+	}
+	if err != nil {
+		return Answer{Failed: "claimtag could not read this event"}
 	}
 	if ev.Cwd == "" {
 		ev.Cwd = hint.Cwd
@@ -1040,14 +1045,17 @@ const MaxEvent = 32 << 20
 // is a refusal. After a tool has run, its output goes on as it is, and the
 // log says so.
 func Oversize(agent string, head []byte, hint Hint, v Vault) (out Answer) {
+	large := func(what string) Answer {
+		return Answer{Failed: fmt.Sprintf("%s is larger than %d MiB, which is more than claimtag checks", what, MaxEvent>>20)}
+	}
 	defer func() {
 		if recover() != nil {
-			out = Answer{}
+			out = large("this event")
 		}
 	}()
 	a, ok := Adapters[agent]
 	if !ok {
-		return Answer{}
+		return large("this event")
 	}
 	if hint.Getenv == nil {
 		hint.Getenv = func(string) string { return "" }
@@ -1056,11 +1064,14 @@ func Oversize(agent string, head []byte, hint Hint, v Vault) (out Answer) {
 	// that come before the one that made it large.
 	probe, err := json.Marshal(topStrings(head))
 	if err != nil {
-		return Answer{}
+		return large("this event")
 	}
 	ev, err := a.Parse(probe, hint)
 	if err != nil {
-		return Answer{}
+		if errors.Is(err, ErrNotForUs) {
+			return Answer{}
+		}
+		return large("this event")
 	}
 	if ev.Cwd == "" {
 		ev.Cwd = hint.Cwd
@@ -1076,13 +1087,13 @@ func Oversize(agent string, head []byte, hint Hint, v Vault) (out Answer) {
 		what, tool = "this prompt", "a prompt"
 		if ev.Fixed || ev.Rewrite {
 			v.Note("check-prompt", "error", fmt.Sprintf("a prompt of more than %d MiB was not checked", MaxEvent>>20))
-			return Answer{}
+			return large("this prompt")
 		}
 	case PostTool:
 		v.Note("mask-output", "error", fmt.Sprintf("%s output of more than %d MiB was not checked", tool, MaxEvent>>20))
-		return Answer{}
+		return large("this output")
 	default:
-		return Answer{}
+		return large("this event")
 	}
 	v.Note("deny-oversize", "refused", fmt.Sprintf("%s of more than %d MiB could not be checked", tool, MaxEvent>>20))
 	return a.Render(ev, Decision{Deny: true, Reason: fmt.Sprintf(

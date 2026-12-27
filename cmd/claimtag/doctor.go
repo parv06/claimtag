@@ -303,26 +303,30 @@ func (d *doctor) agents() {
 	// Claude Code: a plugin, plus permission rules in a settings file.
 	if d.onPath("claude") || d.exists(d.home, ".claude") {
 		found++
-		settings := d.readJSON(filepath.Join(d.home, ".claude", "settings.json"))
-		enabled := false
+		own := scope{user: true, dir: d.home}
+		settings := d.readJSON(setupFiles("claude-code", "claimtag", own)[0].path)
+		plugin := false
 		if plugins, ok := settings["enabledPlugins"].(map[string]any); ok {
 			for name, on := range plugins {
 				if strings.HasPrefix(name, "claimtag@") && on == true {
-					enabled = true
+					plugin = true
 				}
 			}
 		}
-		for _, f := range []string{filepath.Join(d.home, ".claude", "settings.json"), filepath.Join(d.project, ".claude", "settings.json"), filepath.Join(d.project, ".claude", "settings.local.json")} {
-			if d.fileHas(f, "claimtag hook") || d.fileHas(f, `"claimtag"`) && d.fileHas(f, `"hook"`) {
-				enabled = true
-			}
+		if plugin {
+			d.add("ok", "Claude Code: the claimtag plugin is switched on", "")
+		}
+		hooks := d.hooked("claude-code")
+		if plugin && hooks {
+			d.add("info", "Claude Code: the plugin and the hooks in a settings file both run, so everything is checked twice", "Keep one of the two.")
 		}
 		system := d.systemHooks("claude-code", "Claude Code")
-		if enabled {
-			d.add("ok", "Claude Code: the claimtag plugin or its hooks are switched on", "")
-		} else if !system {
-			d.add("warn", "Claude Code: the claimtag plugin is not switched on in your settings (a plugin loaded with --plugin-dir cannot be seen from here)",
-				"Run 'claimtag agents install claude-code' for the steps.")
+		if !plugin && !hooks && !system {
+			d.add("warn", "Claude Code: the claimtag plugin is not switched on in your settings, and there are no hooks (a plugin loaded with --plugin-dir cannot be seen from here)",
+				"Run 'claimtag agents install claude-code --user', or without --user for the steps to the plugin.")
+		}
+		if !system { // the hooks for the whole machine cannot be switched off this way
+			d.switches("claude-code")
 		}
 		have := map[string]bool{}
 		if perms, ok := settings["permissions"].(map[string]any); ok {
@@ -365,49 +369,43 @@ func (d *doctor) agents() {
 		}
 	}
 
-	// Codex: a plugin. Where Codex records it is not written on its pages,
-	// so the files it is known to read are searched for the hook command.
+	// Codex: a plugin, or hooks in a file. Where Codex records a plugin is not
+	// written on its pages.
 	if d.onPath("codex") || d.exists(d.home, ".codex") {
 		found++
-		on := false
-		for _, f := range []string{"hooks.json", "config.toml"} {
-			on = on || d.fileHas(filepath.Join(d.home, ".codex", f), "claimtag hook")
+		if hooks, system := d.hooked("codex"), d.systemHooks("codex", "Codex"); !hooks && !system {
+			d.add("info", "Codex: no claimtag hook found in your settings (an installed plugin cannot be seen from here)",
+				"Run 'claimtag agents install codex --user', or without --user for the steps to the plugin.")
 		}
-		on = on || d.fileHas(filepath.Join(d.project, ".codex", "hooks.json"), "claimtag hook")
-		if system := d.systemHooks("codex", "Codex"); on {
-			d.add("ok", "Codex: the claimtag hooks are set up", "")
-		} else if !system {
-			d.add("info", "Codex: no claimtag hook found in ~/.codex (an installed plugin cannot be seen from here)", "Run 'claimtag agents install codex' for the steps.")
-		}
-		d.add("info", "Codex carries on when a hook fails or runs out of time; it has no setting for that", "")
+		d.switches("codex")
 	}
 
-	// The tools that are set up per project, with one file each.
-	for _, t := range []struct {
-		name, title, file string
-		programs          []string
-		folders           []string
-		onFailure         string
-	}{
-		{"copilot", "GitHub Copilot", ".github/hooks/claimtag.json", []string{"copilot"}, []string{".github/hooks"}, "refuses the tool call when the hook cannot start, and carries on when it runs out of time"},
-		{"grok-build", "Grok Build", ".cursor/hooks.json", []string{"cursor", "cursor-agent", "grok"}, []string{".cursor"}, "carries on when a hook fails"},
-		{"gemini-cli", "Gemini CLI", ".gemini/settings.json", []string{"gemini"}, []string{".gemini"}, "carries on when a hook fails"},
-		{"windsurf", "Windsurf", ".devin/hooks.v1.json", []string{"windsurf"}, []string{".devin", ".windsurf"}, "carries on when a hook fails"},
-		{"kiro", "Kiro", ".kiro/hooks/claimtag.json", []string{"kiro", "kiro-cli"}, []string{".kiro"}, "refuses the tool call when the hook cannot start"},
-	} {
-		here := d.onPath(t.programs...)
-		for _, f := range t.folders {
-			here = here || d.exists(d.project, filepath.FromSlash(f))
+	for _, name := range toolNames() {
+		setup := hookSetups[name]
+		if setup.pluginOnly {
+			continue
 		}
-		if !here {
+		// A tool that is used here has a program on PATH or a file in the
+		// project. A folder in the home folder may be left from one that was
+		// tried once.
+		used, home := d.onPath(setup.programs...), setup.isHere(d.home, func(string) (string, error) { return "", fs.ErrNotExist })
+		for _, f := range setup.inProject {
+			used = used || d.exists(d.project, filepath.FromSlash(f))
+		}
+		if !used && !home {
 			continue
 		}
 		found++
-		if d.fileHas(filepath.Join(d.project, filepath.FromSlash(t.file)), "claimtag hook") {
-			d.add("ok", t.title+": hooks are set up in this project ("+t.file+"). "+t.title+" "+t.onFailure, "")
-		} else {
-			d.add("warn", t.title+": no claimtag hooks in this project ("+t.file+")", "Run 'claimtag agents install "+t.name+"' in the project.")
+		if d.hooked(name) {
+			d.switches(name)
+			continue
 		}
+		level := "warn"
+		if !used {
+			level = "info"
+		}
+		d.add(level, installers[name].title+": no claimtag hooks in this project or in your own settings",
+			"Run 'claimtag agents install "+name+" --user', or without --user to set up this project alone.")
 	}
 	if found == 0 {
 		d.add("info", "no AI tool was found on PATH, in your home folder or in this project", "'claimtag agents' lists the tools that can be set up.")
@@ -436,35 +434,82 @@ func (d *doctor) gates(st *ipc.Status) {
 	}
 }
 
+// hooked looks for claimtag's hooks of one tool in the owner's settings and in
+// the project, and says what it found. The program that a hook names has to be
+// there.
+func (d *doctor) hooked(name string) bool {
+	title, found := installers[name].title, 0
+	for _, at := range d.scopes() {
+		here := false
+		for _, f := range hookPlaces(name, at) {
+			program, ok := f.startedBy()
+			if !ok {
+				continue
+			}
+			where := "for all your projects (" + f.path + ")"
+			if !at.user {
+				where = "in this project (" + f.path + ")"
+			}
+			if filepath.IsAbs(program) {
+				if _, err := os.Stat(program); err != nil {
+					here = true
+					d.add("fail", title+": the hooks "+where+" start "+program+", which is not there. "+whenGone(name, true),
+						"Run 'claimtag agents install "+name+" --user' again, or take the hooks out: claimtag agents remove "+name+" --user")
+					continue
+				}
+			}
+			if !here {
+				d.add("ok", title+": hooks are set up "+where+". "+whenGone(name, at.user), "")
+			}
+			here = true
+		}
+		if here {
+			found++
+		}
+	}
+	if found > 1 {
+		d.add("info", title+": the hooks in your own settings and those of this project both run, so everything is checked twice", "")
+	}
+	return found > 0
+}
+
+// scopes are the places that hold hooks: the home folder and the project.
+func (d *doctor) scopes() []scope {
+	if d.project == d.home {
+		return []scope{{user: true, dir: d.home}}
+	}
+	return []scope{{user: true, dir: d.home}, {dir: d.project}}
+}
+
+// switches reports a setting that keeps the hooks of a tool from running. A
+// project can hold one, and then even the user's own hooks do not run there.
+func (d *doctor) switches(name string) {
+	s := hookSetups[name]
+	for _, at := range d.scopes() {
+		for _, rel := range s.offIn {
+			path := at.in(rel)
+			raw, ok := d.read(path)
+			if !ok {
+				continue
+			}
+			if setting := s.switchedOff(path, raw); setting != "" {
+				d.add("warn", installers[name].title+": the setting "+setting+" in "+path+" keeps claimtag's hooks from running", "Take that setting out of the file.")
+			}
+		}
+	}
+}
+
 // systemHooks says whether the hooks for every user of the machine are there,
 // and whether they start a program that is.
 func (d *doctor) systemHooks(name, title string) bool {
 	file := systemSetups[name].file()
-	if !d.fileHas(file, "hook") || !d.fileHas(file, "claimtag") {
-		return false
-	}
-	doc := d.readJSON(file)
-	program := ""
-	hooks, _ := doc["hooks"].(map[string]any)
-	for _, list := range hooks {
-		groups, _ := list.([]any)
-		for _, g := range groups {
-			group, _ := g.(map[string]any)
-			entries, _ := group["hooks"].([]any)
-			for _, e := range entries {
-				entry, _ := e.(map[string]any)
-				if command, _ := entry["command"].(string); strings.Contains(command, "claimtag") {
-					program = strings.Trim(strings.TrimSuffix(command, " hook --agent codex"), `"'`)
-				}
-			}
-		}
-	}
-	if program == "" {
+	program, ok := hookFile{path: file}.startedBy()
+	if !ok {
 		return false
 	}
 	if _, err := os.Stat(program); err != nil {
-		d.add("fail", title+": "+file+" starts "+program+", which is not there. Claude Code stops every prompt and tool call then, and Codex runs with no guard",
-			"Install claimtag again, or delete the file.")
+		d.add("fail", title+": "+file+" starts "+program+", which is not there. "+whenGone(name, true),
+			"Install claimtag again, or take the hooks out: claimtag agents remove "+name+" --system")
 		return true
 	}
 	d.add("ok", title+": hooks for every user of this machine are set up ("+file+")", "")

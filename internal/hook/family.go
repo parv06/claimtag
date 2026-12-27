@@ -95,13 +95,10 @@ func (t dialect) parseMap(m map[string]any, hint Hint) (Event, error) {
 			ev.Cwd, _ = roots[0].(string)
 		}
 	}
-	name := textField(m, eventFields)
-	if name == "" {
-		name = hint.Event
-	}
+	name := hint.named(textField(m, eventFields))
 	kind, ok := t.events[name]
 	if !ok {
-		return ev, ErrNotForUs
+		return ev, unknown(name)
 	}
 	files := Files{}
 	if t.files != nil {

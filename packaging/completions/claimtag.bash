@@ -8,14 +8,14 @@ _claimtag() {
     fi
     case "${COMP_WORDS[1]}" in
         add) subs="" flags="--shape" ;;
-        agents) subs="install" flags="--settings --project --system --yes" ;;
+        agents) subs="install remove" flags="--settings --project --user --system --yes" ;;
         bind) subs="" flags="--alias --host --scheme --path --header --header-scheme --allow-private --database --user --tls --methods --passphrase-fd --clear --help" ;;
         browser) subs="install" flags="--extension-id --browser --dir --yes" ;;
         clipboard) subs="watch copy install uninstall status" flags="--primary --seconds --yes --passphrase-fd" ;;
         completion) subs="bash zsh" flags="" ;;
         doctor) subs="" flags="--project --json" ;;
         filter) subs="" flags="--shape" ;;
-        hook) subs="" flags="--agent --event" ;;
+        hook) subs="" flags="--agent --event --strict" ;;
         ignore) subs="sync" flags="--project --yes" ;;
         import) subs="" flags="--all --name --prefix --shape --yes" ;;
         init) subs="" flags="--tpm --no-recovery-key --passphrase-fd --allow-pipe" ;;

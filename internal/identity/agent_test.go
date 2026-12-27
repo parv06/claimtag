@@ -20,6 +20,9 @@ func TestAgentOf(t *testing.T) {
 		{"", "aider", nil, "aider"},
 		{"/usr/bin/python3", "python3", []string{"python3", "/home/u/.local/bin/aider"}, "aider"},
 		{"/usr/bin/node", "node", []string{"node", "/home/u/.vscode/extensions/saoudrizwan.claude-dev-3.2.1/dist/x.js"}, "Cline"},
+		{"/usr/bin/node", "node", []string{"node", "/usr/lib/node_modules/@qwen-code/qwen-code/cli.js"}, "Qwen Code"},
+		{"/usr/lib/node_modules/@charmland/crush/bin/crush-linux", "", nil, "Crush"},
+		{"/usr/bin/node", "node", []string{"node", "/home/u/.vscode/extensions/kilocode.kilo-code-5.1.0/dist/x.js"}, "Kilo Code"},
 		// Not AI tools.
 		{"/usr/bin/zsh", "zsh", []string{"/usr/bin/zsh"}, ""},
 		{"/usr/libexec/gnome-terminal-server", "gnome-terminal-", nil, ""},

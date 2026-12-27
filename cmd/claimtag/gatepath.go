@@ -348,8 +348,10 @@ func optionValues(args []string, long, short string) (values []string) {
 // tomlStrings returns the strings in a TOML text by their full names, such as
 // "model_providers.azure.base_url". Everything else in it is passed over. That
 // is enough for the few names that are looked for here.
-func tomlStrings(data []byte) map[string]string {
-	r := &tomlReader{text: strings.TrimPrefix(string(data), "\ufeff"), found: map[string]string{}}
+func tomlStrings(data []byte) map[string]string { return readToml(data).found }
+
+func readToml(data []byte) *tomlReader {
+	r := &tomlReader{text: strings.TrimPrefix(string(data), "\ufeff"), found: map[string]string{}, off: map[string]bool{}}
 	table := ""
 	for r.space(true); r.text != ""; r.space(true) {
 		if r.text[0] == '[' {
@@ -364,12 +366,13 @@ func tomlStrings(data []byte) map[string]string {
 		}
 		_, r.text, _ = strings.Cut(r.text, "\n")
 	}
-	return r.found
+	return r
 }
 
 type tomlReader struct {
 	text  string // what is still to be read
 	found map[string]string
+	off   map[string]bool // the names whose value is false
 }
 
 // space passes over blanks, and over line ends and notes when lines is set.
@@ -482,6 +485,7 @@ func (r *tomlReader) value(name string, depth int) {
 	if end < 0 {
 		end = len(r.text)
 	}
+	r.off[name] = strings.TrimSpace(r.text[:end]) == "false"
 	r.text = r.text[end:]
 }
 

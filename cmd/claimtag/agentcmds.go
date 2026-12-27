@@ -190,21 +190,22 @@ func ownDirs(p paths.Paths, home, cwd string) []string {
 	return out
 }
 
-// cmdHook never fails: whatever happens, the AI tool must keep working.
+// cmdHook answers one event. An event that claimtag could not look at goes
+// on, with an entry in the log. With --strict the command ends with status 1
+// then, and the hook file says what follows from a hook that failed: in the
+// set-ups that use the option, the action is stopped.
 func cmdHook(args []string) error {
 	fs := flag.NewFlagSet("hook", flag.ContinueOnError)
 	agent := fs.String("agent", "", "")
 	eventName := fs.String("event", "", "")
+	strict := fs.Bool("strict", false, "")
 	if _, err := parse(fs, args); err != nil || *agent == "" {
-		return fmt.Errorf("usage: claimtag hook --agent NAME [--event EVENT]   (agents: %s)", strings.Join(hook.AdapterNames(), ", "))
+		return fmt.Errorf("usage: claimtag hook --agent NAME [--event EVENT] [--strict]   (agents: %s)", strings.Join(hook.AdapterNames(), ", "))
 	}
 	if _, ok := hook.Adapters[*agent]; !ok {
 		return fmt.Errorf("unknown agent %q; one of: %s", *agent, strings.Join(hook.AdapterNames(), ", "))
 	}
-	raw, err := io.ReadAll(io.LimitReader(os.Stdin, hook.MaxEvent+1))
-	if err != nil {
-		return nil
-	}
+	raw, readErr := io.ReadAll(io.LimitReader(os.Stdin, hook.MaxEvent+1))
 	event := *eventName
 	if i := strings.Index(string(raw), `"hook_event_name"`); i >= 0 && event == "" {
 		rest := strings.TrimLeft(string(raw[i+len(`"hook_event_name"`):]), ": \t\"")
@@ -220,7 +221,9 @@ func cmdHook(args []string) error {
 	client := &vaultClient{agent: *agent, event: event, later: &notes}
 	hint := hook.Hint{Event: *eventName, Getenv: os.Getenv, Cwd: cwd}
 	var out hook.Answer
-	if len(raw) > hook.MaxEvent {
+	if readErr != nil {
+		out.Failed = "claimtag could not read this event"
+	} else if len(raw) > hook.MaxEvent {
 		// Too large to read, so not judged: see hook.Oversize.
 		out = hook.Oversize(*agent, raw[:hook.MaxEvent], hint, client)
 	} else {
@@ -237,6 +240,16 @@ func cmdHook(args []string) error {
 	}
 	if out.Stderr != "" {
 		fmt.Fprintln(os.Stderr, out.Stderr)
+	}
+	if out.Failed != "" {
+		then := ", and it went on"
+		if *strict {
+			then, out.Exit = ", so it was stopped", 1
+			fmt.Fprintln(os.Stderr, "claimtag: "+strings.TrimPrefix(out.Failed, "claimtag ")+then)
+		}
+		if len(notes) == 0 {
+			client.Note("check-event", "error", out.Failed+then)
+		}
 	}
 	client.sendNotes(notes)
 	if out.Exit != 0 {

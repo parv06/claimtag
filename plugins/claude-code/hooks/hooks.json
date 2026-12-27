@@ -2,25 +2,25 @@
   "description": "claimtag: protected paths, prompt check, output masking, session note. Needs the claimtag command on PATH and Claude Code 2.1.332 or newer. If the claimtag command is missing or fails, tool calls and prompts are stopped (onFailure: block).",
   "hooks": {
     "SessionStart": [
-      { "hooks": [ {"type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code"], "timeout": 10} ] }
+      { "hooks": [ {"type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code", "--strict"], "timeout": 10} ] }
     ],
     "UserPromptSubmit": [
-      { "hooks": [ {"type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code"], "timeout": 10, "onFailure": "block"} ] }
+      { "hooks": [ {"type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code", "--strict"], "timeout": 10, "onFailure": "block"} ] }
     ],
     "PreToolUse": [
-      { "matcher": "*", "hooks": [ {"type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code"], "timeout": 10, "onFailure": "block"} ] }
+      { "matcher": "*", "hooks": [ {"type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code", "--strict"], "timeout": 10, "onFailure": "block"} ] }
     ],
     "PreSkillShellCommand": [
-      { "matcher": "Bash|PowerShell", "hooks": [ {"type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code"], "timeout": 10, "onFailure": "block"} ] }
+      { "matcher": "Bash|PowerShell", "hooks": [ {"type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code", "--strict"], "timeout": 10, "onFailure": "block"} ] }
     ],
     "PostToolUse": [
-      { "matcher": "*", "hooks": [ {"type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code"], "timeout": 20, "onFailure": "block"} ] }
+      { "matcher": "*", "hooks": [ {"type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code", "--strict"], "timeout": 20, "onFailure": "block"} ] }
     ],
     "PreCompact": [
-      { "hooks": [ {"type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code"], "timeout": 10, "onFailure": "block"} ] }
+      { "hooks": [ {"type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code", "--strict"], "timeout": 10, "onFailure": "block"} ] }
     ],
     "PostToolBatch": [
-      { "hooks": [ {"type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code"], "timeout": 20, "onFailure": "block"} ] }
+      { "hooks": [ {"type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code", "--strict"], "timeout": 20, "onFailure": "block"} ] }
     ]
   }
 }

@@ -17,14 +17,14 @@ func init() {
 // options that the program really has, so it cannot fall behind them.
 var completions = map[string]struct{ subs, flags string }{
 	"add":        {"", "--shape"},
-	"agents":     {"install", "--settings --project --system --yes"},
+	"agents":     {"install remove", "--settings --project --user --system --yes"},
 	"bind":       {"", "--alias --host --scheme --path --header --header-scheme --allow-private --database --user --tls --methods --passphrase-fd --clear --help"},
 	"browser":    {"install", "--extension-id --browser --dir --yes"},
 	"clipboard":  {"watch copy install uninstall status", "--primary --seconds --yes --passphrase-fd"},
 	"completion": {"bash zsh", ""},
 	"doctor":     {"", "--project --json"},
 	"filter":     {"", "--shape"},
-	"hook":       {"", "--agent --event"},
+	"hook":       {"", "--agent --event --strict"},
 	"ignore":     {"sync", "--project --yes"},
 	"import":     {"", "--all --name --prefix --shape --yes"},
 	"init":       {"", "--tpm --no-recovery-key --passphrase-fd --allow-pipe"},

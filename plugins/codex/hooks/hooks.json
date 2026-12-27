@@ -1,19 +1,19 @@
 {
   "hooks": {
     "SessionStart": [
-      { "hooks": [ { "type": "command", "command": "claimtag hook --agent codex", "timeout": 10 } ] }
+      { "hooks": [ { "type": "command", "command": "claimtag hook --agent codex --strict", "timeout": 10 } ] }
     ],
     "UserPromptSubmit": [
-      { "hooks": [ { "type": "command", "command": "claimtag hook --agent codex", "timeout": 10 } ] }
+      { "hooks": [ { "type": "command", "command": "claimtag hook --agent codex --strict || { echo \"claimtag could not check this, so it was stopped.\" >&2; exit 2; }", "commandWindows": "claimtag hook --agent codex --strict", "timeout": 10 } ] }
     ],
     "PreCompact": [
-      { "hooks": [ { "type": "command", "command": "claimtag hook --agent codex", "timeout": 10 } ] }
+      { "hooks": [ { "type": "command", "command": "claimtag hook --agent codex --strict", "timeout": 10 } ] }
     ],
     "PreToolUse": [
-      { "matcher": "*", "hooks": [ { "type": "command", "command": "claimtag hook --agent codex", "timeout": 10 } ] }
+      { "matcher": "*", "hooks": [ { "type": "command", "command": "claimtag hook --agent codex --strict || { echo \"claimtag could not check this, so it was stopped.\" >&2; exit 2; }", "commandWindows": "claimtag hook --agent codex --strict", "timeout": 10 } ] }
     ],
     "PostToolUse": [
-      { "matcher": "*", "hooks": [ { "type": "command", "command": "claimtag hook --agent codex", "timeout": 20 } ] }
+      { "matcher": "*", "hooks": [ { "type": "command", "command": "claimtag hook --agent codex --strict || { echo \"claimtag could not check this, so it was stopped.\" >&2; exit 2; }", "commandWindows": "claimtag hook --agent codex --strict", "timeout": 20 } ] }
     ]
   }
 }

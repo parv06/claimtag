@@ -1,6 +1,9 @@
 package hook
 
-import "strings"
+import (
+	"bytes"
+	"strings"
+)
 
 // Adapters for GitHub Copilot, Grok Build, Gemini CLI, Windsurf and Kiro.
 // Each follows the tool's official hooks page as read on 25 December 2026.
@@ -63,7 +66,7 @@ func init() {
 					ev.Output = text
 				}
 			default:
-				return ev, ErrNotForUs
+				return ev, unknown(hint.Event)
 			}
 			return ev, nil
 		},
@@ -107,7 +110,7 @@ func init() {
 var grokTerminal = dialect{
 	name: "grok-build",
 	events: map[string]Kind{"sessionstart": SessionStart, "userpromptsubmit": Prompt, "beforesubmitprompt": Prompt,
-		"pretooluse": PreTool, "beforeshellexecution": PreTool, "beforemcpexecution": PreTool, "beforereadfile": PreTool,
+		"pretooluse": PreTool, "beforeshellexecution": PreTool, "beforemcpexecution": PreTool, "beforereadfile": PreTool, "beforetabfileread": PreTool,
 		"posttooluse": PostTool},
 	files: grokTerminalFiles,
 	deny:  decision("deny"),
@@ -124,7 +127,7 @@ func parseGrokTerminal(raw []byte, hint Hint) (Event, error) {
 	if err := decode(raw, &m); err != nil {
 		return Event{}, err
 	}
-	name := strings.ToLower(strings.ReplaceAll(str(m, "hookEventName"), "_", ""))
+	name := strings.ToLower(strings.ReplaceAll(hint.named(str(m, "hookEventName")), "_", ""))
 	m["hookEventName"] = name
 	if grokTerminal.events[name] == Prompt && textField(m, promptFields) == "" {
 		var rest []string
@@ -166,11 +169,18 @@ func init() {
 			if g.Event == "" {
 				return parseGrokTerminal(raw, hint)
 			}
-			ev := Event{Cwd: g.Cwd, Tool: g.Event, Form: g.Event}
+			// The Agents Window starts hooks written for Claude Code as well.
+			// Its page does not say whose names it gives them, so both do.
+			name := g.Event
+			if own := map[string]string{"SessionStart": "sessionStart", "UserPromptSubmit": "beforeSubmitPrompt",
+				"PreToolUse": "preToolUse", "PostToolUse": "postToolUse"}[name]; own != "" {
+				name = own
+			}
+			ev := Event{Cwd: g.Cwd, Tool: name, Form: name}
 			if ev.Cwd == "" && len(g.Roots) > 0 {
 				ev.Cwd = g.Roots[0]
 			}
-			switch g.Event {
+			switch name {
 			case "sessionStart":
 				ev.Kind = SessionStart
 			case "beforeSubmitPrompt":
@@ -223,7 +233,7 @@ func init() {
 					ev.Output = g.Output
 				}
 			default:
-				return ev, ErrNotForUs
+				return ev, unknown(name)
 			}
 			return ev, nil
 		},
@@ -294,7 +304,8 @@ func init() {
 				return Event{}, err
 			}
 			ev := Event{Cwd: g.Cwd}
-			switch g.Event {
+			name := hint.named(g.Event)
+			switch name {
 			case "SessionStart":
 				ev.Kind = SessionStart
 			case "BeforeAgent":
@@ -324,7 +335,7 @@ func init() {
 					}
 				}
 			default:
-				return ev, ErrNotForUs
+				return ev, unknown(name)
 			}
 			return ev, nil
 		},
@@ -383,7 +394,8 @@ func init() {
 			if ev.Cwd == "" {
 				ev.Cwd = hint.Getenv("DEVIN_PROJECT_DIR")
 			}
-			switch w.Event {
+			name := hint.named(w.Event)
+			switch name {
 			case "SessionStart":
 				ev.Kind = SessionStart
 			case "UserPromptSubmit":
@@ -401,7 +413,7 @@ func init() {
 					ev.Output = w.Output
 				}
 			default:
-				return ev, ErrNotForUs
+				return ev, unknown(name)
 			}
 			return ev, nil
 		},
@@ -448,11 +460,11 @@ func init() {
 		Name: "kiro",
 		Parse: func(raw []byte, hint Hint) (Event, error) {
 			var k kiroEvent
-			decode(raw, &k) // a prompt event may come without any JSON
-			name := k.Event
-			if name == "" {
-				name = hint.Event
+			// A prompt may come in the variable alone, without any JSON.
+			if err := decode(raw, &k); err != nil && (len(bytes.TrimSpace(raw)) > 0 || hint.Getenv("USER_PROMPT") == "") {
+				return Event{}, err
 			}
+			name := hint.named(k.Event)
 			ev := Event{Cwd: k.Cwd}
 			switch name {
 			case "SessionStart", "AgentSpawn", "agentSpawn":
@@ -475,7 +487,7 @@ func init() {
 					ev.Output = k.Output
 				}
 			default:
-				return ev, ErrNotForUs
+				return ev, unknown(name)
 			}
 			return ev, nil
 		},

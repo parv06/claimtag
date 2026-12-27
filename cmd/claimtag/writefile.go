@@ -115,6 +115,15 @@ func writeChanges(changes []change, targets []string) (int, error) {
 				made = append(made, dir)
 			}
 		}
+		if c.gone {
+			if err := os.Remove(targets[i]); err != nil {
+				return done, err
+			}
+			dropEmpty(filepath.Dir(targets[i]))
+			done++
+			fmt.Println("deleted " + c.path)
+			continue
+		}
 		if err := writeFile(targets[i], c.content, c.mode); err != nil {
 			return done, err
 		}
@@ -133,6 +142,20 @@ func writeChanges(changes []change, targets []string) (int, error) {
 		fmt.Println("wrote " + c.path)
 	}
 	return done, nil
+}
+
+// dropEmpty deletes the folders of a plugin that claimtag made, when they are
+// empty: .../plugins/claimtag/hooks, and the one above it.
+func dropEmpty(dir string) {
+	if filepath.Base(dir) == "hooks" && filepath.Base(filepath.Dir(dir)) == "claimtag" {
+		if filepath.Base(filepath.Dir(filepath.Dir(dir))) != "plugins" || os.Remove(dir) != nil {
+			return
+		}
+		dir = filepath.Dir(dir)
+	}
+	if filepath.Base(dir) == "claimtag" && filepath.Base(filepath.Dir(dir)) == "plugins" {
+		os.Remove(dir)
+	}
 }
 
 var errNotWritten = errors.New("not every file was written")

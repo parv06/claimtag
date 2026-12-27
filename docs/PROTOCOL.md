@@ -40,7 +40,7 @@ For every connection the service asks the kernel for the peer's credentials (`SO
 | `log` | `limit` | a vault | `entries` |
 | `note` | `note` (`op`, `result`, `reason`) | | |
 
-`note` lets the hook adapter record a decision it made by itself, such as a denied file read. Its entries are logged as `hook:<op>`.
+`note` lets the hook adapter record a decision it made by itself, such as a denied file read. Its entries are logged as `hook:<op>`, with the result `ok`, `refused` or `error`. [INTEGRATIONS.md](INTEGRATIONS.md) says what each `op` means.
 
 `seal` decides what opens the vault from now on. `"seal": "chip"` binds it to the machine's security chip, `"seal": "passphrase"` releases it, and without `seal` the vault keeps what it has; `new_passphrase` replaces the passphrase. Every `seal` gives the vault a new data key and encrypts each secret again. `recover` opens a bound vault with the passphrase and the recovery key, whether it is locked or not, and seals it anew in the same step; `seal` is `"chip"` (this machine's chip) or `"passphrase"`. With `no_recovery` no recovery key is made.
 

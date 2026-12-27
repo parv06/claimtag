@@ -88,11 +88,18 @@ One thing to know about a fixed port: while the service is not running, another 
 | Continue | `apiBase` of a model | [config.yaml](https://docs.continue.dev/reference) | no |
 | Cline | "Use custom base URL" in the provider's settings | [Anthropic in Cline](https://docs.cline.bot/provider-config/anthropic) | no |
 | Roo Code | "Use custom base URL" in the provider's settings | [Anthropic in Roo Code](https://roocodeinc.github.io/Roo-Code/providers/anthropic) | no |
+| Kilo Code | `baseURL` in the `options` of a provider, in `~/.config/kilo/kilo.json` | [OpenAI compatible providers](https://kilo.ai/docs/ai-providers/openai-compatible) | no |
+| Qwen Code | `baseUrl` of a model in `modelProviders`, in `~/.qwen/settings.json` | [Model providers](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/model-providers) | no |
+| Crush | `provider add NAME --type completions --base-url http://127.0.0.1:7777/gate/openai/v1` in `~/.config/crush/crushrc` | [Configuration](https://crush.charm.land/configuration) | no |
+| goose | `"base_url": "http://127.0.0.1:7777/gate/openai/v1/chat/completions"` in a file in `~/.config/goose/custom_providers/` | [Custom providers](https://goose-docs.ai/docs/getting-started/providers) | no |
+| Droid with a key of your own | `baseUrl` of a model in `customModels`, in `~/.factory/settings.json` | [Custom models](https://docs.factory.com/model-independence/byok) | no |
 | Copilot CLI with a key of your own | `baseUrl` in `~/.copilot/providers.json` | [Add LLM models](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-llm-models) | no |
 | A program with OpenAI's Python library | `OPENAI_BASE_URL=http://127.0.0.1:7777/gate/openai/v1` | [openai-python](https://github.com/openai/openai-python) | no |
 | A program with Anthropic's Python library | `ANTHROPIC_BASE_URL=http://127.0.0.1:7777/gate/anthropic` | [anthropic-sdk-python](https://github.com/anthropics/anthropic-sdk-python) | no |
 
 "Tried" means: the real program was started with `claimtag run --gate` in a container without a network, with a stand-in for the AI service, and nothing that arrived there held a secret. `sh packaging/test-agents.sh claude gate:` plays it. The accounts and keys in that test are made up, so the real services have not seen a request through a gate yet. For a tool marked "no", look into `claimtag log` after its first request: a line `gate` says that it came this way.
+
+For goose and Crush the gate matters more than for others: goose lets no hook stop a prompt or change an output, and Crush shows no hook what you type ([INTEGRATIONS.md](INTEGRATIONS.md)).
 
 A tool that sends everything through its maker's own servers has no such setting. Grok Build (formerly Cursor) is one, [also with a key of your own](https://docs.grok.com/build/agents-window/help/models-and-usage/api-keys). For those the hooks and the ignore files are what there is.
 

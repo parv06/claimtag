@@ -123,6 +123,47 @@ func TestSystemHooksOfCodex(t *testing.T) {
 	}
 }
 
+// Taking them out: claimtag's own file goes, and in the one that everybody
+// shares the rest stays as it was, for the same readers.
+func TestRemoveSystemHooks(t *testing.T) {
+	dir := t.TempDir()
+	claude, codex := filepath.Join(dir, "managed-settings.d", "50-claimtag.json"), filepath.Join(dir, "hooks.json")
+	at(t, "claude-code", claude)
+	at(t, "codex", codex)
+	theirs := "{\n  \"hooks\": {\n    \"Stop\": [\n      {\n        \"hooks\": []\n      }\n    ]\n  }\n}\n"
+	os.WriteFile(codex, []byte(theirs), 0o644)
+	for _, name := range []string{"claude-code", "codex"} {
+		changes, err := systemChanges(name, "/usr/bin/claimtag")
+		if err != nil {
+			t.Fatal(err)
+		}
+		quiet(t, func() error { return applyChanges(changes, true) })
+	}
+	if out, err := quiet(t, func() error { return removeSystem("all", false) }); err != nil || !strings.Contains(out, "delete this file") || !strings.Contains(out, "Nothing was written") {
+		t.Errorf("without a yes: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(claude); err != nil {
+		t.Error("the file went without a yes")
+	}
+	if _, err := quiet(t, func() error { return removeSystem("all", true) }); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Stat(claude); err == nil {
+		t.Error("the file of Claude Code is still there")
+	}
+	raw, _ := os.ReadFile(codex)
+	info, err := os.Stat(codex)
+	if string(raw) != theirs || err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o644 {
+		t.Errorf("the file of Codex: %v %v\n%s", info.Mode(), err, raw)
+	}
+	if out, err := quiet(t, func() error { return removeSystem("codex", true) }); err != nil || !strings.Contains(out, "Nothing to take out") {
+		t.Errorf("a second time: %v\n%s", err, out)
+	}
+	if err := removeSystem("kiro", true); err == nil {
+		t.Error("a tool without such a file")
+	}
+}
+
 // A program in one user's home folder is of no use to the others.
 func TestProgramForEverybody(t *testing.T) {
 	home := t.TempDir()

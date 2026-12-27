@@ -36,6 +36,9 @@ type Answer struct {
 	Stdout []byte
 	Stderr string
 	Exit   int
+	// Failed says why the event was not looked at, or not whole. The set-up
+	// decides what follows from that: see "claimtag hook --strict".
+	Failed string
 }
 
 func jsonAnswer(v any) Answer { return Answer{Stdout: marshal(v)} }
@@ -198,6 +201,24 @@ func AdapterNames() []string {
 // ErrNotForUs marks an event the hook has nothing to say about.
 var ErrNotForUs = errors.New("event not handled")
 
+// unknown is the answer to an event that is on no list. One that does not say
+// what it is may be anything, and counts as not looked at.
+func unknown(name string) error {
+	if name == "" {
+		return errors.New("the event does not say what it is")
+	}
+	return ErrNotForUs
+}
+
+// named returns the event's name: the one in the event, or else the one that
+// the hook file passes with --event.
+func (h Hint) named(name string) string {
+	if name == "" {
+		return h.Event
+	}
+	return name
+}
+
 // decode reads JSON with every number in the form it was written in. A number
 // of more than 15 digits would otherwise come back rounded to the tool, when
 // something else in the same output was masked.
@@ -272,6 +293,28 @@ type claudeEvent struct {
 	Transcript string `json:"transcript_path"`
 	// Instructions is what the user typed after /compact.
 	Instructions string `json:"custom_instructions"`
+	// Two fields by which Grok Build shows itself: see guest.
+	Terminal string `json:"hookEventName"`
+	Window   string `json:"cursor_version"`
+}
+
+// guest names the tool that really sent an event to the hooks of Claude Code.
+// Grok Build, Devin and Trae read Claude Code's settings file as well and
+// start the hooks in it. They send their own events and take their own
+// answers, so they get the adapter that they have with a hook file of their
+// own. A refusal in the wrong form would go unheard.
+func guest(c claudeEvent, hint Hint) string {
+	switch {
+	case c.Window != "", c.Event == "" && c.Terminal != "", c.Event != "" && c.Event[0] >= 'a':
+		return "grok-build"
+	case c.Transcript != "": // every event of Claude Code has it
+		return ""
+	case hint.Getenv("DEVIN_PROJECT_DIR") != "":
+		return "windsurf"
+	case hint.Getenv("TRAE_PROJECT_DIR") != "":
+		return "trae"
+	}
+	return ""
 }
 
 // toolEvent fills in the paths, command and texts of a tool call, from the
@@ -336,8 +379,14 @@ func init() {
 			if err := decode(raw, &c); err != nil {
 				return Event{}, err
 			}
+			if tool := guest(c, hint); tool != "" {
+				ev, err := Adapters[tool].Parse(raw, hint)
+				ev.Guest = tool
+				return ev, err
+			}
 			ev := Event{Cwd: c.Cwd}
-			switch c.Event {
+			name := hint.named(c.Event)
+			switch name {
 			case "SessionStart":
 				ev.Kind = SessionStart
 			case "UserPromptSubmit":
@@ -372,11 +421,14 @@ func init() {
 					ev.Calls = append(ev.Calls, one)
 				}
 			default:
-				return ev, ErrNotForUs
+				return ev, unknown(name)
 			}
 			return ev, nil
 		},
 		Render: func(ev Event, d Decision) Answer {
+			if ev.Guest != "" {
+				return Adapters[ev.Guest].Render(ev, d)
+			}
 			switch ev.Kind {
 			case SessionStart:
 				if d.Context == "" {
@@ -442,7 +494,8 @@ func init() {
 				return Event{}, err
 			}
 			ev := Event{Cwd: c.Cwd}
-			switch c.Event {
+			name := hint.named(c.Event)
+			switch name {
 			case "SessionStart":
 				ev.Kind = SessionStart
 			case "UserPromptSubmit":
@@ -469,7 +522,7 @@ func init() {
 				guessToolEvent(&ev, c.Tool, c.Input)
 				ev.Kind, ev.Output = PostTool, c.Response
 			default:
-				return ev, ErrNotForUs
+				return ev, unknown(name)
 			}
 			return ev, nil
 		},
