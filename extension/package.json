@@ -9,10 +9,10 @@
     "build:test": "wxt build --mode test",
     "build:firefox": "wxt build -b firefox --mv3",
     "package": "wxt zip && wxt zip -b edge && wxt zip -b firefox --mv3",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "node engine.mjs && tsc --noEmit",
     "test:unit": "vitest run",
     "test:e2e": "wxt build && wxt build --mode test && playwright test",
-    "test": "tsc --noEmit && vitest run && wxt build && wxt build --mode test && playwright test",
+    "test": "npm run typecheck && vitest run && wxt build && wxt build --mode test && playwright test",
     "postinstall": "wxt prepare"
   },
   "devDependencies": {
