@@ -28,6 +28,9 @@ func TestEverydayCommands(t *testing.T) {
 	os.MkdirAll(filepath.Join(home, "src"), 0o700)
 	places := map[string]string{"a project": project, "a project below the home folder": near, "the home folder": home}
 	for _, command := range strings.Split(strings.TrimSpace(everyday), "\n") {
+		if backslashes && strings.Contains(command, "'# Keys are in ~/.ssh'") {
+			continue // cmd.exe has no such quotes: on Windows a name in them is no text
+		}
 		text := strings.ReplaceAll(command, `\n`, "\n")
 		for where, cwd := range places {
 			if where == "the home folder" && (walksHere.MatchString(command) || backslashes) {
@@ -889,6 +892,7 @@ realpath src | xargs ls
 {ls -la src} | head
 (cd src && ls) | xargs grep -n foo
 { echo '# Keys are in ~/.ssh'; cat README.md; } | tee docs/notes.md
+{ echo "# Keys are in ~/.ssh"; cat README.md; } | tee docs/notes.md
 (echo "~/.aws is not touched"; git log --oneline) | head
 for f in src/*.go; do echo $f; done | xargs grep -rn foo
 cd ~/src && for i in a b; do echo $i; done | xargs -I{} grep -rn foo app
