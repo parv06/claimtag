@@ -71,6 +71,37 @@ func TestShownIn(t *testing.T) {
 	}
 }
 
+// FuzzListing reads texts as what a search, a diff or a person's message shows.
+func FuzzListing(f *testing.F) {
+	for _, text := range []string{
+		"config/.env:3:DB_PASSWORD=harborlantern\nconfig/.env-4-A=1\n--\ntests/a_test.go:9:\tpassword := \"Test1234!\"\n",
+		"==> config/.env <==\nA=1\n\nDB_PASSWORD=harborlantern\n\n==> b.txt <==\ny\n",
+		"src/a.go\n1:x\n\nconfig/.env\n2-# x\n3:DB_PASSWORD=harborlantern\n--\n9:B=2\n",
+		"Found 1 match\n---\nFile: /w/.netrc\nL3: machine a login b password harborlantern\n---\n",
+		"diff --git a/.env b/.env\n--- a/.env\n+++ b/.env\n@@ -1,2 +1,2 @@ C=3\n A=1\n-DB_PASSWORD=harborlantern\n+DB_PASSWORD=a\n\\ No newline at end of file\n",
+		"*** Begin Patch\n*** Update File: config/.env.example\n@@\n-A=1\n+DB_PASSWORD=harborlantern\n*** End Patch\n",
+		"\x1b[35m.env\x1b[0m:\x1b[32m3\x1b[0m:DB_PASSWORD=harborlantern\r\nC:\\Users\\a b\\.env:3:A=1\r\n",
+		"please use Xk29dLmQ81zPqR7vTb, the public key is `AAAAC3NzaC1lZDI1NTE5AAAAI` and export A=1 B=2",
+		"  1  export DB_PASSWORD=harborlantern\n  2  ls\n: 1766829600:0;curl -u a:harborlantern x\n",
+	} {
+		f.Add([]byte(text))
+	}
+	marks := literal.New([]string{".env", "rc", "test", "example"}, true)
+	f.Fuzz(func(t *testing.T, text []byte) {
+		for _, is := range []Extent{Piece, Whole, Message, Secret} {
+			checkAs(t, text, Options{Depth: DefaultDepth, Is: is})
+			checkAs(t, text, Options{Depth: DefaultDepth, Is: is, Listed: true, Personal: true})
+		}
+		for _, file := range ShownIn(text, marks, func(string) bool { return true }) {
+			for _, l := range file.Lines {
+				if l.Start < 0 || l.Start > l.End || l.End > len(text) || strings.Contains(string(text[l.Start:l.End]), "\n") {
+					t.Fatalf("%q: bad line %v of %q", text, l, file.Name)
+				}
+			}
+		}
+	})
+}
+
 // A bad password in a file that is made for logins counts as much in the output
 // of a search as it does in the file.
 func TestLoginFilesInAListing(t *testing.T) {

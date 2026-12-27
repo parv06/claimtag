@@ -380,8 +380,13 @@ func TestOnePerPlace(t *testing.T) {
 
 func check(t *testing.T, text []byte, name string) {
 	t.Helper()
+	checkAs(t, text, Options{Name: name, Depth: DefaultDepth})
+}
+
+func checkAs(t *testing.T, text []byte, opt Options) {
+	t.Helper()
 	end := 0
-	for _, f := range Search(text, Options{Name: name, Depth: DefaultDepth}) {
+	for _, f := range Search(text, opt) {
 		if f.Start < end || f.Start >= f.End || f.End > len(text) || f.Sure < Possible || f.Sure > Certain || f.Rule == "" || f.Name == "" || f.Line < 1 {
 			t.Fatalf("%q: bad find %+v, the one before ended at %d", text, f, end)
 		}
