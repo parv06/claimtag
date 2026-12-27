@@ -195,8 +195,13 @@ func claudeUnmasked(name string) []Event {
 	// sent is what the last line leads back to. The results of calls that ran
 	// side by side hang on that line one step off it.
 	parents, last := map[string]string{}, ""
-	each(func(l *transcriptLine) {
-		if l.UUID != "" {
+	eachLine(name, -1, func(line []byte) { // all of them, so nothing else in them is read
+		var l struct {
+			UUID      string `json:"uuid"`
+			Parent    string `json:"parentUuid"`
+			Sidechain bool   `json:"isSidechain"`
+		}
+		if json.Unmarshal(line, &l) == nil && !l.Sidechain && l.UUID != "" {
 			parents[l.UUID], last = l.Parent, l.UUID
 		}
 	}, `"uuid":"`)

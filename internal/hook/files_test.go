@@ -424,6 +424,20 @@ func TestSessionsThatHoldASecret(t *testing.T) {
 	}
 }
 
+// A prompt waits for the look through its session, and a long session is
+// mostly outputs that a hook has seen. What stands in those is not taken apart.
+func TestLongSessions(t *testing.T) {
+	line := `{"parentUuid":%s,"isSidechain":false,"type":"user","message":{"role":"user","content":[%s{"type":"tool_result","is_error":%v,"tool_use_id":"t1","content":"Exit code 1"}]},"uuid":%q}` + "\n"
+	seen := strings.Repeat(`{"type":"tool_result","tool_use_id":"t0","content":"ok"},`, 20_000)
+	file := put(t, filepath.Join(t.TempDir(), "session.jsonl"), fmt.Sprintf(line, "null", "", true, "u1")+fmt.Sprintf(line, `"u1"`, seen, false, "u2"))
+	old := time.Now().Add(-time.Minute)
+	os.Chtimes(file, old, old)
+	var found []Event
+	if n := testing.AllocsPerRun(1, func() { found = claudeUnmasked(file) }); n > 10_000 || len(found) != 1 {
+		t.Errorf("%d outputs found with %.0f allocations", len(found), n)
+	}
+}
+
 // Codex keeps the output of a command typed with "!" until the next prompt.
 // Its session may be spread over several files, one for each step back.
 func TestCodexSessionsThatHoldASecret(t *testing.T) {
