@@ -756,6 +756,23 @@ func TestAnInstallWhereHooksAreSwitchedOff(t *testing.T) {
 	}
 }
 
+// The owner has put the hooks into a file with comments by hand, as claimtag
+// told them to. "No hooks" would send them round in a circle.
+func TestDoctorOnHooksPutInByHand(t *testing.T) {
+	home := atHome(t)
+	d := &doctor{home: home, project: t.TempDir()}
+	f := setupFiles("gemini-cli", "/opt/claimtag", scope{user: true, dir: home})[0]
+	os.MkdirAll(filepath.Dir(f.path), 0o755)
+	os.WriteFile(f.path, []byte("{\n  // mine\n"+strings.TrimPrefix(f.part(), "{\n")), 0o600)
+	if !d.hooked("gemini-cli") || len(d.checks) != 1 || d.checks[0].Level != "warn" || !strings.Contains(d.checks[0].What, "not plain JSON") {
+		t.Errorf("%+v", d.checks)
+	}
+	os.WriteFile(f.path, []byte("{\n  // mine\n  \"theme\": \"dark\"\n}\n"), 0o600)
+	if d.checks = nil; d.hooked("gemini-cli") || len(d.checks) != 0 {
+		t.Errorf("without them: %+v", d.checks)
+	}
+}
+
 // One file that has to be changed by hand hides nothing of what is left to do
 // for the others, and the text for it is shown.
 func TestWhatIsLeftForTheOwner(t *testing.T) {

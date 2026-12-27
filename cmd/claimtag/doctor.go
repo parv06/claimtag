@@ -450,6 +450,12 @@ func (d *doctor) hooked(name string) bool {
 		for _, f := range hookPlaces(name, at) {
 			program, ok := f.startedBy()
 			if !ok {
+				// Hooks that the owner has put in by hand, beside comments.
+				if _, raw, err := f.open(); f.whole == nil && err != nil && looksOurs(raw) {
+					here = true
+					d.add("warn", title+": "+f.path+" names claimtag's hooks, but it is not plain JSON, so claimtag cannot tell whether they run",
+						"Not every tool reads a file with comments in it. Take them out and run 'claimtag doctor' again, or look for the hooks in "+title+" itself.")
+				}
 				continue
 			}
 			where := "for all your projects (" + f.path + ")"
