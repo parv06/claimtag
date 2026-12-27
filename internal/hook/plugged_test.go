@@ -512,7 +512,12 @@ func TestFilesInTheRequestsOfCline(t *testing.T) {
 		return m, v.notes
 	}
 	ssh, notes := filepath.Join(home, ".ssh", "config"), filepath.Join(project, "notes.txt")
-	m, said := ask(ssh, "Host FAKE-bastion", notes, "nothing in here", "~/.cargo/credentials.toml", "Host FAKE-bastion", notes, "use "+secret, filepath.Join(project, "innocent", "config"), "Host FAKE-bastion")
+	files := []string{ssh, "Host FAKE-bastion", notes, "nothing in here", "~/.cargo/credentials.toml", "Host FAKE-bastion", notes, "use " + secret}
+	wants := []string{"", "claimtag took ~/.ssh/config out of this prompt", "nothing in here", "claimtag took ~/.cargo/credentials.toml out of this prompt", "use " + mask}
+	if info, err := os.Lstat(filepath.Join(project, "innocent")); err == nil && info.Mode()&os.ModeSymlink != 0 { // not every Windows lets a test make one
+		files, wants = append(files, filepath.Join(project, "innocent", "config"), "Host FAKE-bastion"), append(wants, "innocent/config out of this prompt")
+	}
+	m, said := ask(files...)
 	turns, _ := m["messages"].([]any)
 	if len(turns) != 1 {
 		t.Fatalf("%v", m)
@@ -522,7 +527,7 @@ func TestFilesInTheRequestsOfCline(t *testing.T) {
 	for _, part := range turn["content"].([]any) {
 		texts = append(texts, str(part.(map[string]any), "content"))
 	}
-	for i, want := range []string{"", "claimtag took ~/.ssh/config out of this prompt", "nothing in here", "claimtag took ~/.cargo/credentials.toml out of this prompt", "use " + mask, "innocent/config out of this prompt"} {
+	for i, want := range wants {
 		if !strings.Contains(filepath.ToSlash(texts[i]), want) {
 			t.Errorf("part %d: %q", i, texts[i])
 		}
