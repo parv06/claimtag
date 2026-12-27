@@ -168,36 +168,73 @@ func TestShellWords(t *testing.T) {
 	for _, c := range []struct{ in, want string }{
 		{"cat a > b", `[{"words":["cat","a","b"],"written":[2]}]`},
 		{"> b cat a >> c", `[{"words":["b","cat","a","c"],"written":[0,3]}]`},
-		{"a >| b", `[{"words":["a"]},{"words":["b"],"written":[0]}]`},
-		{"a &> b", `[{"words":["a"]},{"words":["b"],"written":[0]}]`},
-		{"a >& b", `[{"words":["a"]},{"words":["b"],"written":[0]}]`},
-		{"a < b", `[{"words":["a","b"]}]`},
-		{"a | b & c", `[{"words":["a"]},{"words":["b"]},{"words":["c"]}]`},
+		{"a >| b", `[{"words":["a","b"],"written":[1]}]`},
+		{"a &> b", `[{"words":["a","b"],"written":[1]}]`},
+		{"a >& b", `[{"words":["a","b"],"written":[1]}]`},
+		{"a >&2b", `[{"words":["a","2b"],"written":[1]}]`},
+		{"a 2>&1 | b >&2; c 2>&- <&3 d", `[{"words":["a"]},{"words":["b"],"piped":true},{"words":["c","d"]}]`},
+		{"a 2> b 3 > c", `[{"words":["a","b","3","c"],"written":[1,3]}]`},
+		{"a < b c", `[{"words":["a","b","c"],"given":[1]}]`},
+		{"a | b & c", `[{"words":["a"]},{"words":["b"],"piped":true},{"words":["c"]}]`},
+		{"a |& b || c && d", `[{"words":["a"]},{"words":["b"],"piped":true},{"words":["c"]},{"words":["d"]}]`},
 		{`ls * "*" "a"* \* 'x?'`, `[{"words":["ls","*","*","a*","*","x?"],"quoted":[2,4,5]}]`},
-		{"cat <<EOF > f\na b\nEOF\nls", `[{"words":["cat","f","a b\n"],"written":[1],"quoted":[2]},{"words":["ls"]}]`},
-		{"cat <<'E F' | tr a b\nx\nE F\nls", `[{"words":["cat","x\n"],"quoted":[1]},{"words":["tr","a","b"]},{"words":["ls"]}]`},
-		{"cat <<-E\n\tx\n\tE\nls", `[{"words":["cat","\tx\n"],"quoted":[1]},{"words":["ls"]}]`},
-		{"a <<X <<Y\n1\nX\n2\nY\nls", `[{"words":["a","1\n","2\n"],"quoted":[1,2]},{"words":["ls"]}]`},
-		{"a <<X\n1", `[{"words":["a","1"],"quoted":[1]}]`},
+		{"cat <<EOF > f\na b\nEOF\nls", `[{"words":["cat","f","a b\n"],"written":[1],"quoted":[2],"doc":[2]},{"words":["ls"]}]`},
+		{"cat <<'E F' | tr a b\nx\nE F\nls", `[{"words":["cat","x\n"],"quoted":[1],"doc":[1]},{"words":["tr","a","b"],"piped":true},{"words":["ls"]}]`},
+		{"cat <<-E\n\tx\n\tE\nls", `[{"words":["cat","\tx\n"],"quoted":[1],"doc":[1]},{"words":["ls"]}]`},
+		{"a <<X <<Y\n1\nX\n2\nY\nls", `[{"words":["a","1\n","2\n"],"quoted":[1,2],"doc":[1,2]},{"words":["ls"]}]`},
+		{"a <<X\n1", `[{"words":["a","1"],"quoted":[1],"runs":[1],"doc":[1]}]`},
 		{"a <<X", `[{"words":["a"]}]`},
-		{"a <<< 'b c'", `[{"words":["a","b c"]}]`},
-		{"echo $((2 * 3)) x", `[{"words":["echo","$2 * 3","x"],"quoted":[1]}]`},
-		{"echo $((2", `[{"words":["echo","$2"]}]`},
+		{"a <<< 'b c' d", `[{"words":["a","b c","d"],"given":[1]}]`},
+		{"a <<$'X'\n1\n$X\nb", `[{"words":["a","1\n"],"quoted":[1],"runs":[1],"doc":[1]},{"words":["b"]}]`},
+		{"echo $((2 * 3)) x", `[{"words":["echo","$2 * 3","x"],"quoted":[1],"varies":[1]}]`},
+		{"echo $((2", `[{"words":["echo","$2"],"varies":[1],"runs":[1]}]`},
+		{"echo $((cat x); (ls))", `[{"words":["echo","$cat x); (ls"],"varies":[1],"runs":[1]}]`},
+		{`echo "$X" '$X' $X \$X`, `[{"words":["echo","$X","$X","$X","$X"],"varies":[1,3]}]`},
+		{"echo \"`a`\" '`a`' \"$(b \"c d\" ')')\"", "[{\"words\":[\"echo\",\"`a`\",\"`a`\",\"$(b \\\"c d\\\" ')')\"],\"varies\":[3],\"runs\":[1,3]}]"},
+		{"cat $(a b) c", `[{"words":["cat","$"],"varies":[1],"cut":true},{"words":["a","b"]},{"words":["c"]}]`},
+		{"cat `a b` c", `[{"words":["cat"],"cut":true},{"words":["a","b"],"cut":true},{"words":["c"]}]`},
+		{"diff <(a) b", `[{"words":["diff"],"cut":true},{"words":["a"]},{"words":["b"]}]`},
+		{"cat (a b) c", `[{"words":["cat"],"cut":true},{"words":["a","b"]},{"words":["c"]}]`},
+		{"(a b) | c", `[{"words":["a","b"]},{"words":["c"],"piped":true}]`},
+		{"cat @(a b) c", `[{"words":["a","b"]},{"words":["cat","*","c"],"cut":true}]`},
+		{"a # b 'c\nd' e", `[{"words":["a","#","b","c\nd","e"]}]`},
+		{"a#b \\#c", `[{"words":["a#b","#c"]}]`},
+		{"a !$ !b ! c != d", `[{"words":["a","!$","!b","!","c","!=","d"],"varies":[1,2]}]`},
+		{"echo \"a \\`b\\` \\$c\"", "[{\"words\":[\"echo\",\"a `b` $c\"]}]"},
+		{"git commit -m \"$(cat <<'E'\nthe \"x y\" (it's `z`)\nE\n)\" && ls", "[{\"words\":[\"git\",\"commit\",\"-m\",\"$(cat <<'E'\\nthe \\\"x y\\\" (it's `z`)\\nE\\n)\"],\"varies\":[3],\"runs\":[3]},{\"words\":[\"ls\"]}]"},
 	} {
 		type view struct {
 			Words   []string `json:"words"`
 			Written []int    `json:"written,omitempty"`
+			Given   []int    `json:"given,omitempty"`
 			Quoted  []int    `json:"quoted,omitempty"`
+			Varies  []int    `json:"varies,omitempty"`
+			Runs    []int    `json:"runs,omitempty"`
+			Doc     []int    `json:"doc,omitempty"`
+			Cut     bool     `json:"cut,omitempty"`
+			Piped   bool     `json:"piped,omitempty"`
 		}
 		var got []view
 		for _, cmd := range simpleCommands(c.in, 0) {
-			v := view{Words: cmd.words}
-			for i := range cmd.words {
-				if cmd.written[i] {
+			v := view{Words: cmd.texts(), Cut: cmd.cut, Piped: cmd.piped}
+			for i, w := range cmd.words {
+				if w.written {
 					v.Written = append(v.Written, i)
 				}
-				if cmd.quoted[i] {
+				if w.given {
+					v.Given = append(v.Given, i)
+				}
+				if w.quoted {
 					v.Quoted = append(v.Quoted, i)
+				}
+				if w.varies {
+					v.Varies = append(v.Varies, i)
+				}
+				if w.runs {
+					v.Runs = append(v.Runs, i)
+				}
+				if w.doc {
+					v.Doc = append(v.Doc, i)
 				}
 			}
 			got = append(got, v)
@@ -592,6 +629,21 @@ docker image ls 'app*'
 docker exec db psql -U app -c 'SELECT * FROM t'
 docker build -t a:b . --build-arg X=*
 docker cp x:/app/. out/
+docker cp web:/etc/nginx/nginx.conf .
+git ls-files | xargs grep -n x
+git ls-files -z | tar -czT - --null -f out.tgz
+cp -r /usr/share/doc/x .
+rsync -a host:x/ .
+scp -r host:x .
+kubectl cp ns/pod:/tmp/x.log ./x.log
+aws s3 sync dist/ s3://bucket/a --delete
+aws s3 cp --recursive dist s3://bucket/a
+python3 -m zipfile -l dist/x.whl
+rclone ls remote:a
+gzip -kr dist
+grep -d skip x *
+grep -1 -i needle src/a.go
+zip -9r out.zip dist
 redis-cli KEYS '*'
 redis-cli --scan --pattern 'user:*'
 mongosh --eval 'db.a.find({b: /.*x.*/})'

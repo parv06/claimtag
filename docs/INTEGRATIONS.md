@@ -115,7 +115,16 @@ A `*` in a command is a product, a regular expression or the end of a comment mo
 
 A name such as `.ssh` or `.aws/credentials` without a folder in front is also tried in the home folder, because `git -C ~`, a `cd` to a folder that is not known and a program can all mean that one. One name alone (`echo .aws >> .gitignore`) is taken for the one in the project, unless something in the command points elsewhere.
 
-The programs that count as going through a whole tree: `find`, `bfs`, `fd`, `rg`, `ag`, `ack`, `ug`, `tree`, `du`, `ncdu`, `tar`, `7z`, `rsync`, `git grep`, and with the option that makes them do so `grep -r`, `ls -R`, `cp -r`, `scp -r`, `zip -r`, and on Windows `Get-ChildItem -Recurse`, `Copy-Item -Recurse`, `findstr /s`, `xcopy /s`, `robocopy /s`. The program is looked for where a shell would run it, also after `sudo`, `env`, `xargs`, `timeout` and their like, so `echo find` and `apt install tree` are not searches.
+A protected name in a text that no program opens is no reason to refuse: the message of `git commit -m`, the title and body that `gh` and `glab` are given, what `grep`, `rg` or `git log -S` look for, what `echo` and `printf` print, and a here-document that `cat` or `tee` writes to a file. Such a text is left out only where it is certain that nothing opens what it names:
+
+- Every program in the line, and each of its options, has to be one that is known to run nothing and to open only what it is given by name. With any other, the text is read like the rest: `echo ~/.ssh/id_rsa | xargs cat`, `cat $(echo ~/.ssh/id_rsa)`, and a script that is written and then run are refused.
+- A text that goes into a file which another program reads by itself (below `.git`, a git hook, a `config`, `package.json`) is read like the rest.
+- A line with an error in it, a quote that is left open, and quotes that the shells do not read alike: no text is left out. On Windows that goes for every single quote outside a here-document, because cmd.exe has none.
+- A comment (`# as in ~/.ssh/config`) is read both ways. Most shells pass over it. A zsh that somebody types into runs what follows, and an AI tool that uses the terminal of an editor types into one.
+
+A variable that the line does not set, and the output of a command, are read as any text and as nothing at all: `cat ~/.ss"$X"h/id_rsa`, `grep -r $(cat list) ~`.
+
+The programs that count as going through a whole tree: `find`, `bfs`, `fd`, `rg`, `ag`, `ack`, `ug`, `rgrep`, `tree`, `du`, `ncdu`, `tar`, `7z`, `rar`, `rsync`, `rclone`, `git grep`, `aws s3 sync`, `gsutil rsync`, `docker cp`, `kubectl cp`, `python3 -m zipfile` and `-m tarfile`, and with the option that makes them do so `grep -r`, `ls -R`, `cp -r`, `scp -r`, `diff -r`, `zip -r`, `gzip -r`, `zstd -r`, `aws s3 cp --recursive`, `gsutil cp -r`, and on Windows `Get-ChildItem -Recurse`, `Copy-Item -Recurse`, `findstr /s`, `xcopy /s`, `robocopy /s`. The option counts in every form these programs take: `-rn`, `-1R`, `-rA3`, `--recurs`, `-d recurse`. A folder that comes through a pipe counts, too: `echo ~ | xargs grep -r x`. The folder that a copy goes to is not one that it reads: `cp -r x .` passes everywhere. The program is looked for where a shell would run it, also after `sudo`, `env`, `xargs`, `timeout` and their like, so `echo find` and `apt install tree` are not searches.
 
 When a search is refused for starting above a protected path, the answer names the folder it started in and the protected path below it, and tells the model to name the folders it needs. Two consequences are worth knowing:
 
@@ -131,6 +140,8 @@ What this reading cannot see, and no reading of a command's text can:
 - A file that reaches the model without a tool call. That is what the next section is about.
 
 On Linux the file-open guard (`claimtag-guard`) is the check that does not depend on reading text: it sees the file being opened, whoever asks. The hook is the layer in front of it.
+
+**This reading is held against real shells.** `packaging/test-shells.sh` changes command lines at random, runs every one that the hook allows in bash, dash, zsh and busybox, also typed into bash and zsh as into a terminal, and watches whether the protected file was opened. The last run, on 27 December 2026, took 123,000 lines and ran those that were allowed in six shells, 380,000 times in all. It found one form that opened the file (`echo ~$1 | xargs grep -r x`); like all that the runs before it had found, that is closed, and stands in the tests. What such a run cannot show: fish, ksh, PowerShell and cmd.exe were not run, and it only makes lines out of the pieces it is given.
 
 Limits of the work the hook does for one call: at most 16,384 words of a command (4,096 on Windows) are looked up on disk, those of the command itself before those of a text in it (the rest is still read and compared with the protected list as text), a word longer than 4,096 bytes is not read as a path, 128 folders may be listed to follow wildcards through links, 512 texts of an unknown tool's input are read as paths, and the system is asked for the home folders of 8 other users (`~name`).
 

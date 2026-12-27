@@ -200,9 +200,13 @@ func printed(command, cwd string, p Policy) []string { return printedIn(command,
 func printedIn(command, at string, p Policy, depth int) []string {
 	var out []string
 	vars := map[string]string{"PWD": at}
-	for _, cmd := range shellCommands(command) {
+	for _, cmd := range simpleCommands(command, 0) {
 		var words []string
-		for _, w := range cmd {
+		for _, w := range cmd.words {
+			if w.doc {
+				continue // a text, and no name of a file
+			}
+			w := w.text
 			words = append(words, braces(substitute(w, vars))...)
 			if depth < maxNested && strings.ContainsAny(w, " \t\n;|&") { // sh -c '...'
 				out = append(out, printedIn(w, at, p, depth+1)...)
@@ -229,9 +233,9 @@ func printedIn(command, at string, p Policy, depth int) []string {
 					out = append(out, file)
 				}
 			}
-		case name == "cd" || name == "pushd" || name == "chdir" || name == "set-location" || name == "sl":
-			if len(args) > 0 && args[0] != "-" && !hasMeta(args[0]) {
-				if to := p.absolute(args[0], at); len(to) <= maxWord {
+		default:
+			if to, ok := goesTo(words[i:], p.Home); ok && to != "" {
+				if to = p.absolute(to, at); len(to) <= maxFolder {
 					at = to
 					vars["PWD"] = at
 				}

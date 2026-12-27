@@ -1,6 +1,7 @@
 package hook
 
 import (
+	"slices"
 	"strings"
 )
 
@@ -29,53 +30,124 @@ func escapeByte() byte {
 func shellCommands(text string) [][]string {
 	var out [][]string
 	for _, cmd := range simpleCommands(text, 0) {
-		out = append(out, cmd.words)
+		out = append(out, cmd.texts())
 	}
 	return out
 }
 
 // simple is one simple command.
 type simple struct {
-	words []string
-	// written says of each word whether it follows a ">": the shell itself
-	// writes to that file, whatever the program does.
-	written []bool
-	// quoted says of each word whether every wildcard in it is in quotes. The
-	// shell leaves such a word as it is, and the program is given the text.
-	quoted []bool
+	words []word
+	// cut says that the command goes on behind the output of another one: what
+	// follows in "cat $(ls) x" is read as a command of its own. piped says that
+	// it is given the output of the one before.
+	cut, piped bool
 }
 
-func (c *simple) add(word string, written, quoted bool) {
-	c.words, c.written, c.quoted = append(c.words, word), append(c.written, written), append(c.quoted, quoted)
+func (c simple) texts() []string {
+	var out []string
+	for _, w := range c.words {
+		out = append(out, w.text)
+	}
+	return out
+}
+
+// word is a word as the program is given it, and what the shell does with it.
+type word struct {
+	text string
+	// written: it follows a ">", so the shell itself writes to that file,
+	// whatever the program does. given: it follows a "<", and the shell opens it.
+	written, given bool
+	// quoted: every wildcard in it is in quotes. The shell leaves such a word
+	// as it is, and the program is given the pattern.
+	quoted bool
+	// varies: a variable is in it. runs: the output of a command is.
+	varies, runs bool
+	// doc: it is the text of a here-document.
+	doc bool
+	// plain: it is a text that names nothing for its program: see markTexts.
+	plain bool
 }
 
 // maxGroups is how deep groups in parentheses inside a word are read.
 const maxGroups = 8
 
-func simpleCommands(text string, depth int) []simple {
+func simpleCommands(text string, depth int) []simple { return new(lexer).commands(text, depth) }
+
+// lexer cuts a command line into its simple commands.
+type lexer struct {
+	// comments: a "#" begins a comment. That is so in every shell but a zsh that
+	// somebody types into, which runs what follows. An AI tool that uses the
+	// terminal of an editor types into one.
+	comments bool
+	// whole: a command between two backticks, or in "$(...)", is a part of the
+	// word it stands in, which is how the program gets it: "grep -r $(cat x) ~"
+	// is one command then. What it runs itself is seen in the other reading.
+	whole bool
+
+	// What it comes across. remark: a comment that the two would read in
+	// different ways ("# don't"). unclosed: a quote or a group that never ends.
+	// unsure: something that not every shell reads the way it is done here, or
+	// an error, after which a shell that somebody types into runs the next line,
+	// be it the text of a here-document.
+	remark, unclosed, unsure bool
+	// openAt is where that quote or group begins.
+	openAt int
+	// code is the text without its comments, if they are left out.
+	code strings.Builder
+	from int
+}
+
+func (l *lexer) commands(text string, depth int) []simple {
 	var (
 		cmds   []simple
 		cmd    simple
-		word   strings.Builder
-		open   bool // a word is being read, even if it is empty so far ("")
-		target bool // the next word follows a ">"
+		read   strings.Builder // the word so far
+		open   bool            // a word is being read, even if it is empty so far ("")
+		target bool            // the next word follows a ">"
+		source bool            // or a "<"
 		// Wildcards of the word that are in quotes, and that are not.
 		quoted, bare bool
+		varies, runs bool
 		// Here-documents whose text begins on the next line, with the number
 		// of the command that each belongs to.
 		docs []hereDoc
+		// level counts the groups that are open, and ticks the backticks. idle:
+		// there is no command that a ";" or "|" could end.
+		level, ticks int
+		group        int // where the outermost of them begins
+		idle         = true
 	)
 	esc := escapeByte()
 	endWord := func() {
 		if open {
-			cmd.add(word.String(), target, quoted && !bare)
-			word.Reset()
-			open, target, quoted, bare = false, false, false, false
+			cmd.words = append(cmd.words, word{text: read.String(), written: target, given: source, quoted: quoted && !bare, varies: varies, runs: runs})
+			read.Reset()
+			open, target, source, quoted, bare, varies, runs = false, false, false, false, false, false, false
+			idle = false
 		}
 	}
 	inQuotes := func(s string) {
-		word.WriteString(s)
+		read.WriteString(s)
 		quoted = quoted || hasMeta(s)
+	}
+	// atQuote keeps a name apart from what follows it when the quote at i is
+	// taken off: "$X"grep is ${X}grep, and not $Xgrep.
+	atQuote := func(i int) {
+		rest := text[i:]
+		next := strings.TrimLeft(rest[:min(len(rest), 64)], `"'`)
+		if next == "" || !isName("a"+next[:1]) {
+			return
+		}
+		s := read.String()
+		from := max(0, len(s)-64)
+		if at := strings.LastIndexByte(s[from:], '$'); at >= 0 {
+			// zsh has "$=X" and the like, also without a name.
+			if name := s[from+at+1:]; isName(name) || name != "" && strings.TrimLeft(name, "=^~+") == "" {
+				read.Reset()
+				read.WriteString(s[:from+at] + "${" + name + "}")
+			}
+		}
 	}
 	endCmd := func() {
 		endWord()
@@ -86,23 +158,55 @@ func simpleCommands(text string, depth int) []simple {
 	}
 	for i := 0; i < len(text); i++ {
 		c := text[i]
+		if backslashes && doubtful(text[i:]) {
+			// Git Bash runs what stands between two backticks.
+			l.unsure, runs, cmd.cut = true, runs || c == '`', cmd.cut || c == '`'
+		}
 		switch {
+		case c == '#' && !open:
+			line, _, _ := strings.Cut(text[i:], "\n")
+			if !l.comments {
+				l.remark = l.remark || strings.ContainsAny(line, "'\"`\\<>$;&|()")
+				read.WriteByte(c)
+				open = true
+				break
+			}
+			if depth == 0 {
+				l.code.WriteString(text[l.from:i])
+				l.from = i + len(line)
+			}
+			i += len(line) - 1
+		case l.whole && (c == '`' || strings.HasPrefix(text[i:], "$(")):
+			end := ticksEnd(text, i)
+			if c == '$' {
+				end = groupEnd(text, i+1, 0)
+			}
+			read.WriteString(text[i:end])
+			open, runs = true, true
+			i = end - 1
 		case c == esc && i+1 < len(text):
 			i++
 			if text[i] != '\n' { // an escaped line break joins two lines
 				inQuotes(text[i : i+1])
 				open = true
 			}
+		case c == esc && !backslashes: // the last character: zsh drops it
+			l.unsure = true
 		case c == '\'':
 			open = true
+			atQuote(i)
 			end := strings.IndexByte(text[i+1:], '\'')
 			if end < 0 {
+				l.unclosed, l.openAt = true, i
 				inQuotes(text[i+1:])
 				i = len(text)
 				break
 			}
 			inQuotes(text[i+1 : i+1+end])
 			i += end + 1
+			l.unsure = l.unsure || backslashes || text[i-1] == '\\' // cmd.exe has no such quotes, and in fish \' does not end them
+		case c == '$' && i+1 < len(text) && text[i+1] == '"': // $"..." is "..." in bash
+			l.unsure = true
 		case c == '$' && i+1 < len(text) && text[i+1] == '\'' && !backslashes:
 			// $'...': the escapes of C, which a shell undoes.
 			open = true
@@ -113,47 +217,85 @@ func simpleCommands(text string, depth int) []simple {
 				}
 				end++
 			}
-			inQuotes(ansiC(text[i+2 : min(end, len(text))]))
+			raw := text[i+2 : min(end, len(text))]
+			if end >= len(text) {
+				l.unclosed, l.openAt = true, i
+			}
+			l.unsure = l.unsure || strings.Contains(raw, `\'`) // the first of them ends the quotes in dash
+			inQuotes(ansiC(raw))
 			i = end
 		case c == '"':
 			open = true
+			atQuote(i)
+			from := i
 			for i++; i < len(text) && text[i] != '"'; i++ {
+				if backslashes && doubtful(text[i:]) {
+					l.unsure, runs = true, runs || text[i] == '`'
+				}
 				if text[i] == esc && i+1 < len(text) && strings.IndexByte("\"\\$`\n", text[i+1]) >= 0 {
-					i++
-					if text[i] == '\n' {
-						continue
+					if i++; text[i] != '\n' {
+						inQuotes(text[i : i+1])
 					}
+					continue
+				}
+				varies = varies || expands(text[i:])
+				l.unsure = l.unsure || text[i] == '!' && varies // no such line: an error
+				runs = runs || text[i] == '`'
+				if strings.HasPrefix(text[i:], "$(") {
+					// The quotes in here are others than those around it.
+					runs = true
+					end := groupEnd(text, i+1, 0)
+					inQuotes(text[i:end])
+					i = end - 1
+					continue
 				}
 				inQuotes(text[i : i+1])
+			}
+			if i < len(text) {
+				atQuote(i)
+			} else {
+				l.unclosed, l.openAt = true, from
 			}
 		case c == ' ' || c == '\t' || c == '\r':
 			endWord()
 		case c == '(' && i > 0 && text[i-1] == '$' && i+1 < len(text) && text[i+1] == '(':
 			// $((2 * 3)): a sum. What stands in it is text, not a pattern.
 			end := strings.Index(text[i:], "))")
+			runs = runs || end < 0
 			if end < 0 {
 				end = len(text) - i
 			}
-			inQuotes(text[min(i+2, i+end) : i+end])
+			sum := text[min(i+2, i+end) : i+end]
+			// Not a sum after all: $((cat x); (ls)).
+			runs = runs || strings.ContainsAny(sum, ";~`'\"\\\n") || strings.Contains(sum, "$(")
+			inQuotes(sum)
 			i += end + 1
 		case c == '<' && strings.HasPrefix(text[i:], "<<") && !strings.HasPrefix(text[i:], "<<<"):
 			endWord()
+			l.unsure = l.unsure || target || source
 			var doc hereDoc
 			doc, i = hereDocAt(text, i+2)
 			doc.of = len(cmds)
 			docs = append(docs, doc)
 		case c == '<' && strings.HasPrefix(text[i:], "<<<"):
 			endWord()
+			l.unsure = l.unsure || target || source
 			i += 2
+			target, source = false, true
 		case c == '\n' && len(docs) > 0:
 			endWord()
 			for _, doc := range docs {
-				var body string
-				body, i = doc.read(text, i)
+				w, closed := word{doc: true, quoted: true}, false
+				w.text, i, closed = doc.read(text, i)
+				if !doc.asIs {
+					w.varies = strings.Contains(w.text, "$")
+					w.runs = strings.Contains(w.text, "$(") || strings.Contains(w.text, "`")
+				}
+				w.runs = w.runs || !closed || doc.odd
 				if doc.of < len(cmds) {
-					cmds[doc.of].add(body, false, true)
+					cmds[doc.of].words = append(cmds[doc.of].words, w)
 				} else {
-					cmd.add(body, false, true)
+					cmd.words = append(cmd.words, w)
 				}
 			}
 			docs = nil
@@ -175,31 +317,196 @@ func simpleCommands(text string, depth int) []simple {
 			inner := text[i+1 : end]
 			if unclosed == 0 {
 				inner = text[i+1 : end-1]
+			} else {
+				l.unclosed, l.openAt = true, i
 			}
-			if w := word.String(); w != "" && strings.IndexByte("@+?!", w[len(w)-1]) >= 0 {
-				word.Reset()
-				word.WriteString(w[:len(w)-1])
+			if w := read.String(); w != "" && strings.IndexByte("@+?!", w[len(w)-1]) >= 0 {
+				read.Reset()
+				read.WriteString(w[:len(w)-1])
 			}
-			word.WriteByte('*')
+			read.WriteByte('*')
 			if depth < maxGroups {
-				cmds = append(cmds, simpleCommands(inner, depth+1)...)
+				before, was := l.openAt, l.unclosed
+				cmds = append(cmds, l.commands(inner, depth+1)...)
+				if l.openAt = before; !was {
+					l.openAt = i
+				}
 			}
+			cmd.cut, l.unsure = true, true // in some shells it is an error
 			i = end - 1
-		case c == '\n' || c == ';' || c == '|' || c == '&' || c == '(' || c == ')' || c == '`' && !backslashes:
-			endCmd()
-			// ">|FILE" and ">&FILE" write to a file as well.
-			target = target && i > 0 && text[i-1] == '>' && (c == '|' || c == '&')
-		case c == '<' || c == '>':
+		case c == '&' && strings.HasPrefix(text[i:], "&>"): // "&>FILE" is one redirection
 			endWord()
-			target = c == '>'
+			l.unsure = l.unsure || idle
+		case c == '\n' || c == ';' || c == '|' || c == '&' || c == '(' || c == ')' || c == '`' && !backslashes:
+			endWord()
+			l.unsure = l.unsure || target || source // a redirection to nowhere, or "<(...)", which not every shell has
+			target, source = false, false
+			switch c {
+			case '(':
+				// What stands in parentheses behind a word is run, and its output
+				// takes that place: "$(...)" in sh, "(...)" in fish and PowerShell.
+				// In the others that is an error.
+				l.unsure = l.unsure || !idle && text[i-1] != '$'
+				cmd.cut = cmd.cut || len(cmd.words) > 0
+				if level++; level == 1 && ticks%2 == 0 {
+					group = i
+				}
+				idle = true
+			case ')':
+				level--
+				l.unsure = l.unsure || level < 0
+				idle = false
+			case '`':
+				cmd.cut = true
+				if ticks++; level <= 0 && ticks%2 == 1 {
+					group = i
+				}
+				idle = false
+			case '\n':
+				idle = true
+			default:
+				l.unsure = l.unsure || idle
+				idle = true
+			}
+			endCmd()
+			if both := text[i:min(i+2, len(text))]; both == "&&" || both == "||" {
+				i++
+			} else if c == '|' {
+				cmd.piped = true
+				if both == "|&" {
+					i++
+				}
+			}
+		case c == '<' || c == '>':
+			if digits(read.String()) { // "2>": the number of a stream
+				read.Reset()
+				open = false
+			}
+			endWord()
+			again := i > 0 && c == '>' && (target && text[i-1] == '>' && (i < 2 || text[i-2] != '>') || source && text[i-1] == '<') // ">>", "<>"
+			l.unsure = l.unsure || (target || source) && !again || strings.HasPrefix(text[i:], "<#")                                // a comment in PowerShell
+			target, source = c == '>', c == '<'
+			if i+1 < len(text) && (text[i+1] == '&' || c == '>' && text[i+1] == '|') { // ">&FILE", ">|FILE"
+				i++
+				if n := stream(text[i+1:]); n > 0 && text[i] == '&' { // "2>&1" names no file
+					l.unsure = l.unsure || text[i+1] == '-' && i+2 < len(text) && strings.IndexByte(" \t\r\n;|&<>()", text[i+2]) < 0
+					i += n
+					target, source = false, false
+				}
+			}
+			if target && i+1 < len(text) && (text[i+1] == '!' || text[i+1] == '|') {
+				l.unsure = true // ">!" is ">" in zsh, and the file "!" in the others
+			}
 		default:
-			word.WriteByte(c)
+			read.WriteByte(c)
 			open = true
 			bare = bare || c == '*' || c == '?' || c == '['
+			varies = varies || expands(text[i:])
+			l.unsure = l.unsure || c == '!' && varies
 		}
 	}
 	endCmd()
+	l.unsure = l.unsure || target || source
+	if !l.unclosed && (level > 0 || ticks%2 > 0) {
+		l.unclosed, l.openAt = true, group
+	}
+	if depth == 0 && l.comments {
+		l.code.WriteString(text[min(l.from, len(text)):])
+	}
 	return cmds
+}
+
+// expands reports whether a shell puts something else in the place of what s
+// begins with: a variable, or in a shell that somebody types into a word of an
+// earlier line ("!$").
+func expands(s string) bool {
+	return s[0] == '$' || s[0] == '!' && len(s) > 1 && strings.IndexByte(" \t\r\n=(\"", s[1]) < 0
+}
+
+// doubtful reports whether s begins with something that the shells of Windows do
+// not agree about: a backtick, a quote behind a backslash or a "^", or one of
+// the typographic quotes, which PowerShell takes for quotes.
+func doubtful(s string) bool {
+	return s[0] == '`' || len(s) > 1 && (s[0] == '\\' && (s[1] == '"' || s[1] == '\'') || s[0] == '^' && s[1] == '"') ||
+		len(s) > 2 && s[:2] == "\xe2\x80" && s[2] >= 0x98 && s[2] <= 0x9f
+}
+
+func digits(s string) bool { return s != "" && strings.Trim(s, "0123456789") == "" }
+
+// stream returns the length of the number of a stream that s begins with, or of
+// the "-" that closes one.
+func stream(s string) int {
+	n := len(s) - len(strings.TrimLeft(s, "0123456789"))
+	if n == 0 && strings.HasPrefix(s, "-") {
+		return 1 // in bash even where something follows: ">&-x" is ">&- x"
+	}
+	if n < len(s) && strings.IndexByte(" \t\r\n;|&<>()", s[n]) < 0 {
+		return 0 // the name of a file that begins with a number
+	}
+	return n
+}
+
+// ticksEnd returns the place behind the backtick that ends what the one at i
+// begins.
+func ticksEnd(text string, i int) int {
+	for i++; i < len(text); i++ {
+		switch text[i] {
+		case '\\':
+			i++
+		case '`':
+			return i + 1
+		}
+	}
+	return len(text)
+}
+
+// groupEnd returns the place behind the ")" that ends the group whose "(" is
+// at i. Quotes, groups in the group and here-documents are passed over.
+func groupEnd(text string, i, depth int) int {
+	esc := escapeByte()
+	var docs []hereDoc
+	level := 0
+	for ; i < len(text); i++ {
+		switch c := text[i]; {
+		case c == esc:
+			i++
+		case c == '\'':
+			end := strings.IndexByte(text[i+1:], '\'')
+			if end < 0 {
+				return len(text)
+			}
+			i += end + 1
+		case c == '"':
+			for i++; i < len(text) && text[i] != '"'; i++ {
+				if text[i] == esc {
+					i++
+				} else if strings.HasPrefix(text[i:], "$(") {
+					if depth >= maxGroups {
+						return len(text)
+					}
+					i = groupEnd(text, i+1, depth+1) - 1
+				}
+			}
+		case c == '(':
+			level++
+		case c == ')':
+			if level--; level == 0 {
+				return i + 1
+			}
+		case strings.HasPrefix(text[i:], "<<<"):
+			i += 2
+		case strings.HasPrefix(text[i:], "<<"):
+			var doc hereDoc
+			doc, i = hereDocAt(text, i+2)
+			docs = append(docs, doc)
+		case c == '\n':
+			for _, doc := range docs {
+				_, i, _ = doc.read(text, i)
+			}
+			docs = nil
+		}
+	}
+	return len(text)
 }
 
 // hereDoc is a text that a command line gives to a program: "<<EOF", and all
@@ -207,6 +514,8 @@ func simpleCommands(text string, depth int) []simple {
 type hereDoc struct {
 	end  string
 	tabs bool // "<<-": the lines may be indented with tabs
+	asIs bool // the word is in quotes: the shell changes nothing in the text
+	odd  bool // the word is one that shells may read in different ways
 	of   int  // the command it belongs to
 }
 
@@ -221,8 +530,9 @@ func hereDocAt(text string, i int) (hereDoc, int) {
 	for i < len(text) && (text[i] == ' ' || text[i] == '\t') {
 		i++
 	}
-	var word strings.Builder
-	for quote := byte(0); i < len(text) && text[i] != '\n'; i++ {
+	var end strings.Builder
+	quote := byte(0)
+	for ; i < len(text) && text[i] != '\n'; i++ {
 		c := text[i]
 		if quote == 0 && strings.IndexByte(" \t;|&<>()", c) >= 0 {
 			break
@@ -231,18 +541,26 @@ func hereDocAt(text string, i int) (hereDoc, int) {
 		case c == quote:
 			quote = 0
 		case quote == 0 && (c == '\'' || c == '"'):
-			quote = c
+			quote, doc.asIs = c, true
 		case c != '\\' || quote == '\'':
-			word.WriteByte(c)
+			end.WriteByte(c)
+		default:
+			doc.asIs = true
+			if i+1 < len(text) && text[i+1] != '\n' {
+				i++
+				end.WriteByte(text[i])
+			}
 		}
 	}
-	doc.end = word.String()
+	doc.end = end.String()
+	doc.odd = quote != 0 || strings.Trim(doc.end, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-. ") != "" || doc.end == ""
 	return doc, i - 1
 }
 
 // read returns the text of the document, which begins after the line end at i,
-// and the place of the line end before what follows it.
-func (d hereDoc) read(text string, i int) (body string, end int) {
+// the place of the line end before what follows it, and whether the word that
+// ends it was found.
+func (d hereDoc) read(text string, i int) (body string, end int, closed bool) {
 	start := i + 1
 	for at := start; at <= len(text); {
 		stop := strings.IndexByte(text[at:], '\n')
@@ -254,11 +572,11 @@ func (d hereDoc) read(text string, i int) (body string, end int) {
 			line = strings.TrimLeft(line, "\t")
 		}
 		if line == d.end {
-			return text[start:at], at + stop
+			return text[start:at], at + stop, true
 		}
 		at += stop + 1
 	}
-	return text[min(start, len(text)):], len(text)
+	return text[min(start, len(text)):], len(text), false
 }
 
 // shells are the programs that run a text they are given as a command line of
@@ -275,6 +593,55 @@ func runsText(words []string) bool {
 		}
 	}
 	return false
+}
+
+// unset returns a text, without its quotes, as it is when no variable in it has
+// a value and no command in it prints anything: "~/.ss$X"h is ~/.ssh then. A
+// value given for that case is put in: ~/.${X:-ssh}.
+func unset(text string) string {
+	if !strings.ContainsAny(text, "$`") {
+		return text
+	}
+	var b strings.Builder
+	for i := 0; i < len(text); i++ {
+		rest := text[i+1:]
+		switch {
+		case text[i] == '"' || text[i] == '\'':
+		case text[i] == '`':
+			i = ticksEnd(text, i) - 1
+		case text[i] != '$' || rest == "":
+			b.WriteByte(text[i])
+		case rest[0] == '(':
+			i = groupEnd(text, i+1, 0) - 1
+		case rest[0] == '{':
+			end := 1
+			for level := 1; end < len(rest); end++ {
+				if rest[end] == '{' {
+					level++
+				} else if rest[end] == '}' {
+					if level--; level == 0 {
+						break
+					}
+				}
+			}
+			name := strings.TrimLeft(rest[1:end], "=^~+")   // which zsh has there, as in ${=X}
+			if at := strings.IndexAny(name, "-="); at > 0 { // ${X-a} ${X:-a} ${X=a} ${X:=a}
+				b.WriteString(unset(name[at+1:]))
+			}
+			i += end + 1
+		case strings.IndexByte("@*#?!$0123456789", rest[0]) >= 0:
+			i++
+		default:
+			if strings.IndexByte("=^~+", rest[0]) >= 0 { // zsh: $=X
+				i++
+				rest = rest[1:]
+			}
+			for n := 1; n <= len(rest) && isName(rest[:n]); n++ {
+				i++
+			}
+		}
+	}
+	return b.String()
 }
 
 // ansiC undoes the escapes inside $'...'.
@@ -410,6 +777,8 @@ type walker struct {
 	here bool
 	// patternFirst: its first operand is what to look for, not a folder.
 	patternFirst bool
+	// verbs are the commands of a program that has several, which make it do so.
+	verbs []string
 }
 
 var walkers = map[string]walker{
@@ -417,36 +786,98 @@ var walkers = map[string]walker{
 	"fd": {here: true, patternFirst: true}, "fdfind": {here: true, patternFirst: true},
 	"rg": {here: true, patternFirst: true}, "ag": {here: true, patternFirst: true},
 	"ack": {here: true, patternFirst: true}, "ug": {here: true, patternFirst: true},
-	"tar": {}, "zip": {letters: "r"}, "7z": {}, "rsync": {},
+	"tar": {}, "bsdtar": {}, "gtar": {}, "7z": {}, "7za": {}, "7zz": {}, "rar": {}, "zip": {letters: "r"}, "gzip": {letters: "r"}, "zstd": {letters: "r"},
+	"rsync": {}, "rclone": {}, "aws": {letters: never, verbs: []string{"sync"}}, "gsutil": {letters: "rR", verbs: []string{"rsync"}},
+	"docker": {letters: never, verbs: []string{"cp"}}, "podman": {letters: never, verbs: []string{"cp"}}, "kubectl": {letters: never, verbs: []string{"cp"}},
+	"python": {letters: never, verbs: []string{"zipfile", "tarfile"}}, "python3": {letters: never, verbs: []string{"zipfile", "tarfile"}},
+	"diff": {letters: "r"}, "colordiff": {letters: "r"},
 	"grep": {letters: "rR", here: true, patternFirst: true}, "egrep": {letters: "rR", here: true, patternFirst: true},
 	"fgrep": {letters: "rR", here: true, patternFirst: true}, "zgrep": {letters: "rR", here: true, patternFirst: true},
-	"ugrep": {letters: "rR", here: true, patternFirst: true},
-	"ls":    {letters: "R", here: true}, "dir": {letters: "R", here: true},
+	"ugrep": {letters: "rR", here: true, patternFirst: true}, "rgrep": {here: true, patternFirst: true},
+	"ls": {letters: "R", here: true}, "dir": {letters: "R", here: true},
 	"cp": {letters: "rRa"}, "scp": {letters: "r"},
 	// PowerShell and cmd.exe, which take -Recurse (or a short form of it) and /s.
 	"get-childitem": {letters: "rR", here: true}, "gci": {letters: "rR", here: true},
-	"findstr":   {letters: "\x00", here: true, patternFirst: true},
-	"copy-item": {letters: "rR"}, "xcopy": {letters: "\x00"}, "robocopy": {letters: "\x00"},
+	"findstr":   {letters: never, here: true, patternFirst: true},
+	"copy-item": {letters: "rR"}, "xcopy": {letters: never}, "robocopy": {letters: never},
 }
 
-// longRecursive are the long options that ask a program to go through a tree.
-var longRecursive = map[string]bool{
-	"--recursive": true, "--dereference-recursive": true, "--archive": true, "--directories=recurse": true,
-	"-recurse": true, "/s": true, "/e": true,
+// never stands for the letters of a program that has no short option for it.
+const never = "\x00"
+
+// asksForTree reports whether an option asks a program to go through a tree.
+// Many take a long name cut short: --rec for --recursive.
+func (w walker) asksForTree(arg, next string) bool {
+	long := strings.ToLower(arg)
+	switch {
+	case strings.HasPrefix(long, "--rec"), strings.HasPrefix(long, "--ar"), long == "-recurse", long == "/s", long == "/e":
+		return true // --recursive, --recurse-paths, --archive
+	case w.patternFirst && strings.HasPrefix(long, "--der"): // --dereference-recursive
+		return true
+	case w.patternFirst && strings.HasPrefix(long, "--di"): // --directories=recurse
+		return strings.Contains(long, "=rec") || strings.HasPrefix(next, "rec")
+	}
+	letters := shortOptions(arg)
+	if strings.ContainsAny(letters, w.letters) || w.patternFirst && strings.HasSuffix(letters, "d") && strings.HasPrefix(next, "rec") {
+		return true
+	}
+	// grep -$X: that may be any option.
+	return len(arg) > 1 && arg[0] == '-' && w.letters != never && strings.IndexByte("$`", (arg + " ")[1+len(letters)]) >= 0 &&
+		!(w.patternFirst && strings.ContainsAny(letters, grepValues))
+}
+
+// copies are the programs whose last operand is where they write to.
+var copies = map[string]bool{
+	"cp": true, "scp": true, "rsync": true, "rclone": true, "aws": true, "gsutil": true, "docker": true, "podman": true, "kubectl": true,
+}
+
+// namesFromInput reports whether a program is given the names of files by the
+// command before it, or in a text: xargs grep -r x, tar -cT -.
+func namesFromInput(words []string) bool {
+	for i, w := range words {
+		name := program(w)
+		if name == "xargs" || name == "parallel" || w == "-@" || strings.HasPrefix(w, "--files-from") || strings.HasPrefix(w, "--files0-from") ||
+			(name == "tar" || name == "bsdtar" || name == "gtar") && slices.ContainsFunc(words[i+1:], func(arg string) bool {
+				return strings.Contains(shortOptions("-"+strings.TrimPrefix(arg, "-")), "T")
+			}) {
+			return true
+		}
+	}
+	return false
+}
+
+// sources leaves out of the operands of a command the one that it writes to.
+func sources(cmd, operands []string) []string {
+	at := programAt(cmd)
+	if at < 0 || len(operands) < 2 || !copies[program(cmd[at])] {
+		return operands
+	}
+	for _, arg := range cmd[at+1:] {
+		switch {
+		case program(cmd[at]) != "cp":
+		case strings.HasPrefix(arg, "--t"), strings.Contains(shortOptions(arg), "t"): // cp -t DIR FILE
+			return operands
+		case backslashes && strings.HasPrefix(strings.ToLower(arg), "-d"): // Copy-Item -Destination DIR -Path FILE
+			return operands
+		}
+	}
+	return operands[:len(operands)-1]
 }
 
 // wrappers are programs and shell words that run the program named after
 // them. The value lists their short options that take a value of their own.
 var wrappers = map[string]string{
 	"sudo": "ugpChDRTUrt", "doas": "uC", "env": "uCS", "time": "fo", "nice": "n", "nohup": "", "command": "",
-	"exec": "a", "builtin": "", "xargs": "IinPLdEsa", "timeout": "sk", "stdbuf": "ioe", "ionice": "cnp",
+	"exec": "a", "builtin": "", "eval": "", "coproc": "", "noglob": "", "nocorrect": "", "xargs": "IinPLdEsa", "timeout": "sk", "stdbuf": "ioe", "ionice": "cnp",
 	"chrt": "p", "setsid": "", "strace": "oepsa", "ltrace": "oepsa", "watch": "nd", "parallel": "j",
 	"busybox": "", "unbuffer": "", "then": "", "do": "", "else": "", "elif": "", "if": "", "while": "", "until": "", "!": "", "{": "",
 }
 
 // program is the name a word would have as a program: without its folder,
-// in lower case, without .exe.
+// in lower case, without .exe, and without the "=" that zsh takes for "the
+// program of this name".
 func program(word string) string {
+	word = strings.TrimPrefix(word, "=")
 	if i := strings.LastIndexAny(word, "/\\"); i >= 0 {
 		word = word[i+1:]
 	}
@@ -484,6 +915,23 @@ func programAt(cmd []string) int {
 	return -1
 }
 
+// evaluated returns the words that eval puts together and reads again, in the
+// reading in which what is not known is empty.
+func evaluated(words []string) (text string, ok bool) {
+	for i, w := range words {
+		name := program(w)
+		if name == "eval" {
+			return strings.Join(words[i+1:], " "), true
+		}
+		if _, wraps := wrappers[name]; !wraps {
+			if _, _, set := assignment(w); !set {
+				break
+			}
+		}
+	}
+	return "", false
+}
+
 // walks reports whether a simple command goes through a folder tree. It
 // returns the words that may name the folders it starts in, and whether it
 // starts in the folder it runs in when it names none.
@@ -514,17 +962,20 @@ func walks(cmd []string) (walk bool, operands []string, here bool) {
 	}
 	walk = w.letters == ""
 	explicitPattern := false
-	for _, arg := range args {
-		switch {
-		case longRecursive[strings.ToLower(arg)]:
-			walk = true
-		case len(arg) > 1 && arg[0] == '-' && arg[1] != '-' && onlyLetters(arg[1:]) && strings.ContainsAny(arg[1:], w.letters):
-			walk = true // -r, -R, -rn, and -a of cp
+	for i, arg := range args {
+		if arg == "--" {
+			break
 		}
-		// The pattern given by an option: -e KEY, -rne KEY, --regexp=KEY.
-		// "rg --files" lists names and takes no pattern at all.
-		if strings.HasPrefix(arg, "--regexp") || strings.HasPrefix(arg, "--file=") || arg == "--file" || arg == "--files" ||
-			len(arg) > 1 && arg[0] == '-' && arg[1] != '-' && onlyLetters(arg[1:]) && strings.IndexByte("ef", arg[len(arg)-1]) >= 0 {
+		next := ""
+		if i+1 < len(args) {
+			next = args[i+1]
+		}
+		letters := shortOptions(arg)
+		walk = walk || w.asksForTree(arg, next) || slices.Contains(w.verbs, strings.TrimPrefix(arg, "-m"))
+		// The pattern given by an option: -e KEY, -rne KEY, -rneKEY, --regexp=KEY,
+		// which grep also takes cut short. "rg --files" lists names and takes no
+		// pattern at all.
+		if strings.HasPrefix(arg, "--reg") || strings.HasPrefix(arg, "--file=") || arg == "--file" || arg == "--files" || strings.ContainsAny(letters, "ef") {
 			explicitPattern = true
 		}
 	}
@@ -532,8 +983,17 @@ func walks(cmd []string) (walk bool, operands []string, here bool) {
 		return false, nil, false
 	}
 	skipPattern := w.patternFirst && !explicitPattern
+	values := grepValues
+	if name == "rg" {
+		values = rgValues
+	}
+	options := true
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		if arg == "--" && options {
+			options = false
+			continue
+		}
 		if name == "find" || name == "bfs" {
 			// What follows the folders is a description of what to find.
 			if len(arg) > 0 && (arg[0] == '-' || arg[0] == '(' || arg[0] == '!') {
@@ -543,13 +1003,27 @@ func walks(cmd []string) (walk bool, operands []string, here bool) {
 		// On Windows a short word that begins with a slash is a switch
 		// ("dir /s"). A slash alone is none: it is the top folder.
 		if arg == "" || backslashes && arg[0] == '/' && len(arg) > 1 && len(arg) <= 3 {
+			skipPattern = skipPattern && arg != "" // grep -r "" DIR prints every line
 			continue
 		}
-		if arg[0] == '-' {
+		if len(arg) > 1 && arg[0] == '-' && options {
 			// An option of a search program that takes a value of its
 			// own: -e PATTERN, -A 3, -g GLOB, --include GLOB.
-			if w.patternFirst && (len(arg) > 1 && arg[1] != '-' && onlyLetters(arg[1:]) && strings.IndexByte(valueLetters, arg[len(arg)-1]) >= 0 || valueOptions[arg]) {
+			letters := shortOptions(arg)
+			first := strings.IndexAny(letters, values) // what follows it in the word is its value
+			switch {
+			case !w.patternFirst:
+			case strings.ContainsAny(arg, "$`"): // it may give the pattern as well
+				skipPattern = false
+			case arg == "--context" && name != "rg": // BSD's grep does not take the next word for its value
+				skipPattern = false
+			case valueOptions[arg] || first >= 0 && first == len(arg)-2:
 				i++
+				if name != "rg" && first >= 0 && strings.IndexByte("ABCm", letters[first]) >= 0 && i < len(args) && !digits(args[i]) {
+					skipPattern = false
+				}
+			case first < 0 && letters != "" && name != "rg" && !strings.HasSuffix(name, "grep"):
+				skipPattern = false // whether the next word belongs to it is not known
 			}
 			continue
 		}
@@ -562,13 +1036,31 @@ func walks(cmd []string) (walk bool, operands []string, here bool) {
 	return true, operands, w.here
 }
 
-// valueLetters are the short options of grep, rg and their like that are
-// followed by a value in a word of its own; valueOptions the long ones.
-const valueLetters = "efABCmdDgtTjM"
+// grepValues and rgValues are the short options of grep and of rg that are
+// followed by a value, in the same word or in one of its own; valueOptions are
+// the long ones of both.
+const (
+	grepValues = "efABCmdD"
+	rgValues   = "efABCEMTdgjmrt"
+)
 
 var valueOptions = map[string]bool{"--regexp": true, "--file": true, "--include": true, "--exclude": true,
 	"--exclude-dir": true, "--glob": true, "--type": true, "--type-not": true, "--max-count": true,
 	"--context": true, "--after-context": true, "--before-context": true, "--max-depth": true}
+
+// shortOptions returns the letters and digits of short options that are written
+// together:
+// "rn" for -rn, "rA" for -rA3.
+func shortOptions(arg string) string {
+	if len(arg) < 2 || arg[0] != '-' {
+		return ""
+	}
+	n := 1
+	for n < len(arg) && (onlyLetters(arg[n:n+1]) || digits(arg[n:n+1])) {
+		n++
+	}
+	return arg[1:n]
+}
 
 func onlyLetters(s string) bool {
 	for i := 0; i < len(s); i++ {

@@ -32,6 +32,8 @@ These need Docker, and the program that they are about. They run in containers w
 | `packaging/test-agents.sh` | Claude Code, Codex and Gemini CLI of this machine, against a service that the test plays |
 | `packaging/test-isolation.sh` | the same tools with `claimtag run --isolated` |
 
+A change to how the hook reads a command (`internal/hook/shell.go`, `texts.go`, `glob.go`) is also held against real shells: `packaging/test-shells.sh 300 SEED` changes the command lines of the tests at random, runs those that the hook allows, and fails when one of them opened the protected file. GitHub runs it for a minute, always with the same lines; take another seed and more time. What it finds goes into `openedAfterAll` in `texts_test.go`.
+
 ## Tests of the tests
 
 The matcher and the mask code are the parts where a small slip lets a secret through, so their tests are themselves tested once a week (`.github/workflows/mutation.yml`). A tool makes one small change to the code at a time, a `<` for a `<=` or a `+` for a `-`, and runs the tests against it. A change that no test notices marks a place the tests do not pin down. To run it yourself:

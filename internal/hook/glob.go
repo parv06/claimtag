@@ -302,8 +302,8 @@ type reading struct {
 // elsewhere reports whether a text shows that it is about another folder than
 // the one it runs in: the home folder, a variable, the output of a command, a
 // folder given as an option.
-func elsewhere(text string) bool {
-	if strings.ContainsAny(text, "~$`%") {
+func (p Policy) elsewhere(text string) bool {
+	if strings.ContainsAny(text, "~$`%") || p.Home != "" && strings.Contains(text, p.Home) {
 		return true
 	}
 	lower := strings.ToLower(text)
