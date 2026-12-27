@@ -666,6 +666,33 @@ func TestWhatIsLeftForTheOwner(t *testing.T) {
 	}
 }
 
+// A hook in which somebody starts their own program with claimtag stays, and
+// the owner is told: a removal took their part with it.
+func TestTheirCommandWithOurs(t *testing.T) {
+	_, home := places(t)
+	for _, name := range []string{"gemini-cli", "claude-code", "grok-build", "kiro"} {
+		files := setupFiles(name, "/opt/claimtag", home)
+		os.MkdirAll(filepath.Dir(files[0].path), 0o755)
+		theirs := `{"hooks": {"PreToolUse": [{"hooks": [{"command": "./fmt.sh; claimtag hook --agent x"}]}], "Stop": [{"command": "./fmt.sh; claimtag hook --agent x"}]}}`
+		if name == "kiro" {
+			theirs = `{"version": "v1", "hooks": [{"trigger": "Stop", "action": {"command": "./fmt.sh; claimtag hook --agent x"}}]}`
+		}
+		os.WriteFile(files[0].path, []byte(theirs), 0o600)
+		out, err := quiet(t, func() error { return applyChanges(changesFor(files, home), true) })
+		if err != nil || !strings.Contains(out, "starts claimtag together with something else") {
+			t.Errorf("%s: %v\n%s", name, err, out)
+		}
+		if again := changesFor(files, home); len(again) != 0 {
+			t.Errorf("%s: a second run would change %v", name, again[0].summary)
+		}
+		out, err = quiet(t, func() error { return applyChanges(removalsFor(files, home), true) })
+		now, _ := os.ReadFile(files[0].path)
+		if !errors.Is(err, errNotWritten) || !strings.Contains(out, "it was left alone. Take claimtag out of it by hand") || strings.Count(string(now), "./fmt.sh; claimtag") != strings.Count(theirs, "./fmt.sh") || strings.Contains(string(now), "/opt/") {
+			t.Errorf("%s: %v\n%s\nleaves\n%s", name, err, out, now)
+		}
+	}
+}
+
 // A variable can put the settings of a tool into another folder. Hooks in the
 // usual one would never run then.
 func TestSettingsInAnotherFolder(t *testing.T) {

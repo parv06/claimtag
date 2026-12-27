@@ -548,6 +548,9 @@ func (f hookFile) claude(doc *object, hooks bool) (summary, more []string, err e
 	if len(renewed) > 0 {
 		summary = append(summary, "bring claimtag's own hook up to date for: "+strings.Join(renewed, ", "))
 	}
+	if with := f.sharedIn(doc); len(with) > 0 && len(summary) > 0 {
+		summary = append(summary, "Note: a hook for "+listed(with)+" starts claimtag together with something else. It stays as it is, so claimtag looks at such an event twice. Take it out of that hook by hand.")
+	}
 	return summary, nil, nil
 }
 

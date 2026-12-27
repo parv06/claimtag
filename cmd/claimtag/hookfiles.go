@@ -909,6 +909,21 @@ func (f hookFile) outOf(doc *object) (gone []string, empty bool) {
 	return gone, empty
 }
 
+// sharedIn names the events with a hook that starts claimtag together with
+// something else: see shared.
+func (f hookFile) sharedIn(doc *object) (events []string) {
+	target := doc
+	if inner, ok := doc.get(f.key).(*object); ok {
+		target = inner
+	}
+	for _, k := range target.keys {
+		if shared(target.get(k)) {
+			events = append(events, k)
+		}
+	}
+	return events
+}
+
 // open reads a file that claimtag is to change. A file that is not there is
 // an empty object.
 func (f hookFile) open() (doc *object, raw []byte, err error) {
@@ -1009,6 +1024,9 @@ func changesFor(files []hookFile, at scope) []change {
 			if len(renewed) > 0 {
 				c.summary = append(c.summary, "bring claimtag's own hook up to date for: "+strings.Join(renewed, ", "))
 			}
+			if with := f.sharedIn(doc); len(with) > 0 {
+				c.summary = append(c.summary, "Note: a hook for "+listed(with)+" starts claimtag together with something else. It stays as it is, so claimtag looks at such an event twice. Take it out of that hook by hand.")
+			}
 			c.summary = append(c.summary, "everything else in the file stays as it is")
 		}
 		out = append(out, c)
@@ -1053,6 +1071,9 @@ func removalsFor(files []hookFile, at scope) []change {
 			continue
 		}
 		gone, empty := f.outOf(doc)
+		if with := f.sharedIn(doc); len(with) > 0 {
+			out = append(out, change{path: f.path, refused: fmt.Errorf("%s: a hook for %s starts claimtag together with something else, and it was left alone. Take claimtag out of it by hand", f.path, listed(with))})
+		}
 		if len(gone) == 0 {
 			continue
 		}
@@ -1129,6 +1150,9 @@ func (f hookFile) startedBy() (program string, found bool) {
 
 // programOf returns what one of claimtag's own hooks starts.
 func programOf(h *object) (string, bool) {
+	if shared(h) {
+		return "", false
+	}
 	_, exec := h.get("args").([]any)
 	for _, k := range []string{"command", "exec", "bash"} {
 		text, ok := h.get(k).(string)

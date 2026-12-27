@@ -290,45 +290,79 @@ var startsUs = regexp.MustCompile(`(?i)claimtag[^/\\;&|\n]* hook --agent `)
 // Only what is started counts: a hook of somebody else may name claimtag in a
 // note or in what it shows.
 func ours(hook any) bool {
+	return starts(hook, func(line string, _ bool) bool { return startsUs.MatchString(line) })
+}
+
+// starts looks at every command line in a hook, or in the hooks of a group.
+// inShell is set where a shell reads the line.
+func starts(hook any, look func(line string, inShell bool) bool) bool {
 	list, isList := hook.([]any)
 	if isList {
-		return slices.ContainsFunc(list, ours)
+		return slices.ContainsFunc(list, func(v any) bool { return starts(v, look) })
 	}
 	o, ok := hook.(*object)
 	if !ok {
 		return false
 	}
+	args, hasArgs := o.get("args").([]any)
 	// The program before its arguments, in whatever order the file has them.
-	for _, parts := range [][]string{{"command", "exec", "args"}, {"bash"}, {"powershell"}} {
-		var words []string
-		for _, k := range parts {
-			switch t := o.get(k).(type) {
-			case string:
-				words = append(words, t)
-			case []any:
-				for _, item := range t {
-					if s, ok := item.(string); ok {
-						words = append(words, s)
-					}
+	for _, k := range []string{"command", "exec", "bash", "powershell"} {
+		line, ok := o.get(k).(string)
+		if !ok {
+			continue
+		}
+		inShell := !hasArgs || k != "command" && k != "exec"
+		if !inShell {
+			inShell = !strings.Contains(strings.ToLower(line[strings.LastIndexAny(line, `/\\`)+1:]), "claimtag") // sh -c "..."
+			for _, a := range args {
+				if word, ok := a.(string); ok {
+					line += " " + word
 				}
 			}
 		}
-		if startsUs.MatchString(strings.Join(words, " ")) {
+		if look(line, inShell) {
 			return true
 		}
 	}
 	// What stands in a group, or in the action of a hook.
-	return slices.ContainsFunc(o.keys, func(k string) bool { return ours(o.values[k]) })
+	return slices.ContainsFunc(o.keys, func(k string) bool { return starts(o.values[k], look) })
+}
+
+var (
+	quotedPart = regexp.MustCompile(`'(?:[^']|'\\'')*(?:'|$)|"[^"]*(?:"|$)`)
+	twoOfThem  = regexp.MustCompile(`[;|\n]|&&|& *[^& ]`)
+	ourOptions = regexp.MustCompile(`^[\w-]+(?: --event \w+)?(?: --strict)?`)
+	// What claimtag itself writes after its command, for a tool that carries
+	// on when a hook fails.
+	ourEnding = regexp.MustCompile(`^\s*\|\| (?:\{ echo "claimtag [^"]*" >&2; exit 2; \}|exit 2|printf '%s' '\{[^']*'|echo \{[^;&|\n]*)\s*$`)
+)
+
+// shared says whether a hook starts something else together with claimtag.
+// Somebody has made one command of two then, and the other one is theirs.
+func shared(hook any) bool {
+	return starts(hook, func(line string, inShell bool) bool {
+		at := startsUs.FindStringIndex(line)
+		if at == nil || !inShell {
+			return false
+		}
+		after := line[at[1]:]
+		if after = after[len(ourOptions.FindString(after)):]; ourEnding.MatchString(after) {
+			after = ""
+		}
+		after = strings.ReplaceAll(after, ">&", ">") // a place for the output, no command
+		return twoOfThem.MatchString(quotedPart.ReplaceAllString(line[:at[0]], "")) || twoOfThem.MatchString(quotedPart.ReplaceAllString(after, ""))
+	})
 }
 
 // without takes claimtag's hooks out of one entry of a list. rest is nil when
-// nothing of the entry is left.
+// nothing of the entry is left. A hook that starts something else as well
+// stays: see shared.
 func without(entry any) (rest any, had bool) {
 	if group, ok := entry.(*object); ok {
 		if handlers, ok := group.get("hooks").([]any); ok {
 			var others []any
 			for _, h := range handlers {
-				if !ours(h) {
+				if !ours(h) || shared(h) {
 					others = append(others, h)
 				}
 			}
@@ -346,7 +380,7 @@ func without(entry any) (rest any, had bool) {
 			return left, true
 		}
 	}
-	if ours(entry) {
+	if ours(entry) && !shared(entry) {
 		return nil, true
 	}
 	return entry, false
