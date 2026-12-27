@@ -1,6 +1,6 @@
 # <picture><source media="(prefers-color-scheme: dark)" srcset="../docs/media/logo-dark.svg"><img src="../docs/media/logo.svg" alt="claimtag" width="360"></picture>
 
-Languages: [English](../README.md) / [Русский](README.ru.md) / [Беларуская](README.be.md) / [Қазақша](README.kk.md) / [Українська](README.uk.md) / [Deutsch](README.de.md) / [Română](README.ro.md) / [Eesti](README.et.md) / [Latviešu](README.lv.md) / **ქართული** / [Հայերեն](README.hy.md) / [Azərbaycanca](README.az.md) / [Кыргызча](README.ky.md) / [Тоҷикӣ](README.tg.md) / [日本語](README.ja.md) / [Türkçe](README.tr.md)
+Languages: [English](../README.md) / [Русский](README.ru.md) / [Беларуская](README.be.md) / [Қазақша](README.kk.md) / [Українська](README.uk.md) / [Deutsch](README.de.md) / [Română](README.ro.md) / [Eesti](README.et.md) / [Latviešu](README.lv.md) / [Lietuvių](README.lt.md) / **ქართული** / [Հայերեն](README.hy.md) / [Azərbaycanca](README.az.md) / [Кыргызча](README.ky.md) / [Тоҷикӣ](README.tg.md) / [日本語](README.ja.md) / [Türkçe](README.tr.md)
 
 > ეს ინგლისური README-ს თარგმანია. სადაც ეს ორი ერთმანეთს არ ემთხვევა, სწორია ინგლისური ტექსტი. თარგმანი მანქანურია და ჯერ არ წაუკითხავს ადამიანს, რომლის მშობლიური ენაც ქართულია: შესწორებები მისასალმებელია.
 

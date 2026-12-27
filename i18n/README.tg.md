@@ -1,6 +1,6 @@
 # <picture><source media="(prefers-color-scheme: dark)" srcset="../docs/media/logo-dark.svg"><img src="../docs/media/logo.svg" alt="claimtag" width="360"></picture>
 
-Languages: [English](../README.md) / [Русский](README.ru.md) / [Беларуская](README.be.md) / [Қазақша](README.kk.md) / [Українська](README.uk.md) / [Deutsch](README.de.md) / [Română](README.ro.md) / [Eesti](README.et.md) / [Latviešu](README.lv.md) / [ქართული](README.ka.md) / [Հայերեն](README.hy.md) / [Azərbaycanca](README.az.md) / [Кыргызча](README.ky.md) / **Тоҷикӣ** / [日本語](README.ja.md) / [Türkçe](README.tr.md)
+Languages: [English](../README.md) / [Русский](README.ru.md) / [Беларуская](README.be.md) / [Қазақша](README.kk.md) / [Українська](README.uk.md) / [Deutsch](README.de.md) / [Română](README.ro.md) / [Eesti](README.et.md) / [Latviešu](README.lv.md) / [Lietuvių](README.lt.md) / [ქართული](README.ka.md) / [Հայերեն](README.hy.md) / [Azərbaycanca](README.az.md) / [Кыргызча](README.ky.md) / **Тоҷикӣ** / [日本語](README.ja.md) / [Türkçe](README.tr.md)
 
 > Ин тарҷумаи README-и англисӣ аст. Дар ҷойҳое, ки ду матн аз ҳам фарқ мекунанд, матни англисӣ дуруст аст. Тарҷумаро мошин кардааст ва ҳанӯз ягон соҳибзабон онро нахондааст: ислоҳҳо бо хушнудӣ қабул карда мешаванд.
 
