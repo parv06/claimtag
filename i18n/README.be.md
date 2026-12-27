@@ -1,6 +1,6 @@
 # <picture><source media="(prefers-color-scheme: dark)" srcset="../docs/media/logo-dark.svg"><img src="../docs/media/logo.svg" alt="claimtag" width="360"></picture>
 
-Languages: [English](../README.md) / **Беларуская**
+Languages: [English](../README.md) / **Беларуская** / [日本語](README.ja.md)
 
 > Гэта пераклад англійскага README. Калі два тэксты разыходзяцца, правільны — англійскі. Пераклад зроблены машынай, і носьбіт мовы яго яшчэ не чытаў: выпраўленні вітаюцца.
 
