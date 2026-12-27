@@ -74,6 +74,9 @@ func (s *search) name(from, to int) {
 	if l > 0 {
 		before = s.text[l-1]
 	}
+	if before == '/' && bytes.HasSuffix(s.text[:l], []byte("checksum/")) {
+		return // checksum/secret: a hash that Helm charts put on what they start
+	}
 	// In a sentence a name has spaces: "API key", "mot de passe".
 	at := l
 	for n := 0; c == notSecret && n < 3 && before == ' ' && (s.kind != kindCode || s.comment(l)); n++ {
@@ -147,7 +150,7 @@ type span struct {
 // value judges what stands under a name.
 func (s *search) value(v span, under string, c class, doubt bool) {
 	text := string(s.text[v.from:v.to])
-	if s.kind == kindEnv && strings.EqualFold(text, under) || s.kind != kindEnv && sameName(text, under) {
+	if s.kind == kindEnv && strings.EqualFold(text, under) || s.kind != kindEnv && sameName(text, under) || namedOther(under, text) {
 		return
 	}
 	if v.from > 0 && s.text[v.from-1] == '`' && s.kind != kindCode && strings.Contains(text, " ") {

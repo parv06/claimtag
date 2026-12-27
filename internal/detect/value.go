@@ -3,6 +3,7 @@ package detect
 import (
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -47,7 +48,7 @@ func judge(v string, c class, plain bool) Sure {
 		case strings.ContainsAny(v, " \t"):
 			// A sentence in a form or a translation. A password of several
 			// words looks the same, so it is not told apart.
-			if plain && !wordy(v) && strings.Count(v, " ") <= 4 {
+			if plain && !wordy(v) && !advice.MatchString(v) && strings.Count(v, " ") <= 4 {
 				return Possible
 			}
 			return 0
@@ -168,7 +169,7 @@ func Unset(v string) bool {
 var common = set("password", "postgres", "root", "admin", "secret", "test", "guest", "mysql", "redis", "mongo", "user", "pass", "docker",
 	"none", "null", "nil", "undefined", "false", "true")
 
-var unsetParts = []string{"changeme", "change-me", "change_me", "change me", "changeit", "change-this", "change_this", "change this",
+var unsetParts = []string{"openssl rand", "openssl-rand", "changeme", "change-me", "change_me", "change me", "changeit", "change-this", "change_this", "change this",
 	"example", "placeholder", "your-", "your_", "your ", "yourkey", "yourpassword", "yoursecret", "yourtoken", "dummy", "todo", "replace", "insert-",
 	"insert_", "insert ", "secret-here", "goes-here", "goes_here", "goes here", "redacted", "removed by claimtag"}
 
@@ -285,8 +286,17 @@ var (
 	verbLike     = regexp.MustCompile(`%[-+#0]?\d*[sdvqxT]|\{\d*\}|%@`)
 	publicKey    = regexp.MustCompile(`^(?:ssh-(?:rsa|ed25519|dss)|ecdsa-sha2-|sk-(?:ssh|ecdsa)-|-----BEGIN (?:PUBLIC|CERTIFICATE|RSA PUBLIC))`)
 	prefixLike   = regexp.MustCompile(`^[A-Za-z_ .-]+[=:]$`)
-	digestLike   = regexp.MustCompile(`^(?:sha(?:1|256|384|512)|md5)[-:=]`)
+	digestLike   = regexp.MustCompile(`^(?i:sha(?:1|256|384|512)|md5)[-:=]`)
 	digestName   = regexp.MustCompile(`(?i)^(?:hmac-?)?(?:sha-?\d{1,3}|md5|aes-?\d{3}|rsa-?\w{0,8}|ed25519|hs\d{3}|rs\d{3}|es\d{3}|p-?\d{3})(?:-[a-z0-9-]{2,20})?$`)
+	// The beginning of a picture in base64: PNG, JPEG, GIF, WebP, SVG, ICO.
+	pictureLike = regexp.MustCompile(`^(?:iVBORw0KGgo|/9j/|R0lGOD[dl]h|UklGR|PHN2Z|AAABAA)`)
+	// What Java prints for an object that says nothing of itself:
+	// com.acme.Token@6d06d69c.
+	objectLike = regexp.MustCompile(`^(?:[a-z][a-z0-9_]*\.)+[A-Z][\w$]*@[0-9a-f]{1,8}$`)
+	// A value of a SealedSecret of Kubernetes, which is encrypted and made to
+	// be kept with the program: two bytes that give the length of a key, and
+	// the key of 512 bytes.
+	sealed = regexp.MustCompile(`^Ag[A-D][A-Za-z0-9+/]{680}`)
 )
 
 // otherThing says whether v is plainly something that is not a secret: a
@@ -297,13 +307,13 @@ func otherThing(v string) bool {
 		return true
 	}
 	if len(v) > maxShape {
-		return schemeLike.MatchString(v) || publicKey.MatchString(v)
+		return schemeLike.MatchString(v) || publicKey.MatchString(v) || sealed.MatchString(v)
 	}
 	if _, err := strconv.ParseFloat(v, 64); err == nil {
 		return true
 	}
 	for _, re := range []*regexp.Regexp{versionLike, dateLike, unitLike, schemeLike, emailLike, hostLike, selectorLike, patternLike,
-		ruleLike, verbLike, publicKey, prefixLike, digestLike, digestName} {
+		ruleLike, verbLike, publicKey, prefixLike, digestLike, digestName, pictureLike, objectLike} {
 		if re.MatchString(v) {
 			return true
 		}
@@ -320,6 +330,40 @@ func setElsewhere(v string) bool {
 	}
 	return schemeLike.MatchString(v) || publicKey.MatchString(v) || pathLike.MatchString(v) && strings.Count(v, "/") >= 2 && lowerPath.MatchString(v)
 }
+
+// namedOther says whether v is what has to stand under a name although the name
+// speaks of a secret: the folder that a shell is in, the id of a key of GnuPG,
+// the key of a row in a database, the label of a field that has to be filled in
+// ("Kennwort*").
+func namedOther(name, v string) bool {
+	switch name {
+	case "PWD":
+		return pathLike.MatchString(v)
+	case "ClientToken": // with it AWS knows a request that was sent twice
+		return uuidLike.MatchString(v)
+	}
+	if label := strings.TrimRight(v, " *:?"); label != v && !strings.ContainsAny(label, "0123456789") && SecretName(label) {
+		return true
+	}
+	w := words(name)
+	last, prev := len(w)-1, len(w)-2
+	switch {
+	case last < 0:
+	case w[last] == "signingkey", w[last] == "key" && (slices.Contains(w, "gpg") || slices.Contains(w, "pgp")):
+		return pgpID.MatchString(v)
+	case w[last] == "key" && prev >= 0 && (w[prev] == "primary" || w[prev] == "secondary"):
+		return uuidLike.MatchString(v)
+	}
+	return false
+}
+
+var (
+	pgpID    = regexp.MustCompile(`^(?:0x)?(?:[0-9A-F]{8}|[0-9A-F]{16}|[0-9A-F]{40})!?$`)
+	uuidLike = regexp.MustCompile(`^(?i:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`)
+	// advice is what stands in the place of a password and speaks of it: "min. 8
+	// characters", "see 1Password".
+	advice = regexp.MustCompile(`(?i)\b(?:min|max|chars?|characters?|letters?|digits?|signs?|symbols?|see|ask|same|1password|bitwarden|keepass|vault)\b`)
+)
 
 func digitsOnly(v string) bool {
 	return strings.Trim(v, "0123456789") == ""

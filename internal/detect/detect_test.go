@@ -129,6 +129,11 @@ var found = []struct {
 	{"exported, in quotation marks", "x.csv", "\"name\",\"password\",\"note\"\n\"Shop\",\"" + human + "\",\"a, b\"\n", human, "table-column", Likely},
 	{"a word in an exported table", "x.csv", "user;password\nanna;harbor77nutmeg\n", "harbor77nutmeg", "table-column", Likely},
 	{"Markdown", "a.md", "| user | password |\n|---|---|\n| anna | `" + human + "` |\n", human, "table-column", Likely},
+	// names that stand over something harmless as well
+	{"a password that begins like a path", "a.config", `connectionString="Server=db;Uid=app;Pwd=/` + human + `;"`, "/" + human, "secret-name", Likely},
+	{"a primary key of Azure", "a.json", `{"primaryKey": "` + made32 + `"}`, made32, "secret-name", Likely},
+	{"a key for checksums", ".env", "PAY_CHECKSUM_KEY=" + made32 + "\n", made32, "secret-name", Likely},
+	{"a signing key", "a.yaml", "signingKey: " + hex40 + "\n", hex40, "secret-name", Likely},
 
 	// ---- keys with a form ------------------------------------------------------
 	{"private key, all of it", "", "x\n" + pem + "\ny", pem, "format/private-key", Certain},
@@ -180,6 +185,9 @@ var quiet = []struct{ file, text string }{
 	// labels and texts
 	{"de.json", `{"password": "Passwort", "forgotPassword": "Passwort vergessen?", "token": "Token", "passwordHint": "Mindestens 12 Zeichen"}`},
 	{"es.json", `{"password": "Contraseña", "newPassword": "Nueva contraseña", "secretKey": "Clave secreta"}`},
+	{".env", "JWT_SECRET=generate-with-openssl-rand-hex-32\nAUTH_SECRET=openssl rand -base64 32\n"},
+	{"es.json", `{"password": "Contraseña*", "secretKey": "Clave secreta *"}`},
+	{"de.json", `{"password": "Kennwort*", "newPassword": "Neues Kennwort*", "apiKey": "API-Schlüssel:"}`},
 	{"ru.json", `{"password": "Пароль", "enterPassword": "Введите пароль"}`},
 	{"a.html", `<label for="password">Password</label><input type="password" name="password" placeholder="Enter your password" autocomplete="current-password">`},
 	{"a.css", ".password-field { color: #a1b2c3 } .token.keyword { color: red }"},
@@ -188,12 +196,24 @@ var quiet = []struct{ file, text string }{
 	{"", "He said the password was changed yesterday and the key is under the mat."},
 	{"a.md", "| Option | Type | Default |\n|---|---|---|\n| `password` | string | none |\n| `token` | string | |\n"},
 	{"a.md", "| Key | Action |\n|---|---|\n| Ctrl+K | search |\n| Shift+F10 | menu |\n"},
+	{"a.md", "| User | Password |\n|---|---|\n| anna | see 1Password |\n| ben | min. 8 characters |\n"},
 	// names that only look like one
 	{"a.json", `{"tokenizer": "cl100k_base", "keyboard": "us-intl-2024", "monkey": "george12345", "passive": "true12345678", "author": "anna12345678"}`},
 	{"a.yaml", "primaryKey: user_id_2024\nkeyPrefix: cache_v2_2024\npublicKey: MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE\nkeyId: 2024-key-01\nsortKey: created_at_2\n"},
 	{"a.json", `{"token_endpoint": "https://login.shop.test/token", "token_type": "Bearer", "expires_in": 3600, "token_count": 81920}`},
 	{"a.toml", "[tokens]\nmax = 200000\nmodel = \"claude-opus-5-6\"\n"},
+	{"a.json", `{"primary_key": "550e8400-e29b-41d4-a716-446655440000", "sort_key": "2026-12-27#0001", "secondaryKey": "550E8400-E29B-41D4-A716-446655440001"}`},
 	// digests, ids and the like
+	{"a.yaml", "annotations:\n  checksum/secret: " + strings.Repeat("971766d645aa73e9", 4) + "\n  checksum/config: " + strings.Repeat("0b1766d645aa73e9", 4) + "\n"},
+	{"a.txt", `ssh_key_fingerprint = "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU"` + "\nhost_key: SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU\n"},
+	{"a.txt", "key_thumbprint=" + strings.Repeat("8e5fA6305a", 4) + "\nGPG_KEY=" + strings.Repeat("7169605F62", 4) + "\nPYTHON_VERSION=3.12.4\n"},
+	{".gitconfig", "[user]\n\tname = Anna\n\tsigningkey = 3AA5C34371567BD2\n[commit]\n\tgpgsign = true\n"},
+	{"a.yaml", "kind: SealedSecret\nspec:\n  encryptedData:\n    password: AgB" + strings.Repeat("y3i4OJSWK+PiTySYZZA9rO43cGDEqZp2", 24) + "\n"},
+	{"", "PWD=/Users/anna/Projects/shop\nHOME=/Users/anna\n"},
+	{"", "HOME=/home/anna\nPWD=/workspace\nSHLVL=1\n"},
+	{"a.json", `{"InstanceId": "i-0a1b2c3d4e5f67890", "ClientToken": "6f1d7a84-e1b2-43d4-9a6f-7b8c0d1e2f3a"}`},
+	{"a.log", "INFO [main] Auth - token=com.acme.Token@6d06d69c user=anna\n"},
+	{"", "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="},
 	{"package-lock.json", `{"integrity": "sha512-` + b64(strings.Repeat("fake digest ", 5)) + `", "token": "` + made40 + `"}`},
 	{"a.sum", "claimtag.test/x v1.2.3 h1:" + b64("fake digest fake digest fake dig") + "\n"},
 	{"", "commit fa4e09c1d27b36e8a45f90bb12c7d3e8f6a10b57\nAuthor: Anna <anna@shop.test>"},

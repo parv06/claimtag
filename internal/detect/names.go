@@ -63,6 +63,7 @@ var (
 	// A name that holds one of these is about something public or derived,
 	// or about a form or a setting.
 	neverWords = set("public", "publishable", "pub", "hashed", "hash", "encrypted", "bcrypt", "digest", "salt",
+		"checksum", "fingerprint", "thumbprint",
 		"csrf", "xsrf", "authenticity", "antiforgery", "nonce", "page", "next", "continuation", "continue", "pagination",
 		"cursor", "cancellation", "cancel", "max", "min", "num", "count", "total", "is", "has", "use", "uses", "enable",
 		"enabled", "disable", "disabled", "require", "required", "show", "hide", "forgot", "forgotten", "confirm",
@@ -218,6 +219,10 @@ func never(w []string) bool {
 			// The token for one form is no secret for long. The key that
 			// all of them are made with is one.
 			if last == "key" || last == "secret" || last == "salt" {
+				continue
+			}
+		case "checksum":
+			if last == "key" { // what checksums are signed with
 				continue
 			}
 		case "salt":

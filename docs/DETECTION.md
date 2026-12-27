@@ -65,7 +65,7 @@ One archive may cost at most 256 MiB unpacked and 20,000 files, because a small 
 
 ## How a value is judged
 
-- **Passed over:** a variable or a way to one (`$DB_PASS`, `process.env.X`, `config.password`), a reference into a secret manager, a mask, a stand-in (`changeme`, `<your key>`, `xxxx`, `1234567890`, a key of a known format that ends in a row of x), and what is plainly something else: a number, a date, a version, a host, a path, an address without a login.
+- **Passed over:** a variable or a way to one (`$DB_PASS`, `process.env.X`, `config.password`), a reference into a secret manager, a mask, a stand-in (`changeme`, `<your key>`, `xxxx`, `1234567890`, a key of a known format that ends in a row of x), and what is plainly something else: a number, a date, a version, a host, a path, an address without a login, a fingerprint, a picture in base64, the label of a field.
 - **Made by a program:** the mix of letters and digits, and for letters alone the order of the letters: `qzxkjvbp` follows no language. This is measured letter pair by letter pair, not by entropy alone, which takes long words for keys.
 - **Made by a person:** words with capitals, digits or signs in them, such as `Word84!`.
 - **In a real `.env` file, and in others made for logins** (`.npmrc`, `.netrc`, `credentials`, `terraform.tfvars` …) nearly any value under a secret name is likely. A bad password opens the door as well as a good one, so `supersecret` and `password123` are reported there. Only what was plainly never filled in is passed over. An example (`.env.example`) is judged like any other file. The login files of about 40 programs are known by their names, some only together with their folder (`gh/hosts.yml`, `.docker/config.json`).
