@@ -363,6 +363,7 @@ var aiToolHomeFiles = map[string]string{
 	".aws/amazonq/mcp.json":                 "Amazon Q",
 	"Library/Application Support/Claude/claude_desktop_config.json": "Claude Desktop",
 	".config/Claude/claude_desktop_config.json":                     "Claude Desktop",
+	".cline/data/settings/cline_mcp_settings.json":                  "Cline",
 }
 
 // skippedDirs are never walked: they hold other people's code or build

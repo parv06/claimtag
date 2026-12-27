@@ -52,6 +52,7 @@ func defaultLogins(goos string) []string {
 		// The AI tools' own logins.
 		".claude/.credentials.json", ".codex/auth.json", ".gemini/oauth_creds.json", ".qwen/oauth_creds.json", ".config/github-copilot",
 		".local/share/opencode/auth.json", ".local/share/amp/secrets.json", ".augment/session.json",
+		".cline/data/settings/providers.json",
 		// What was typed into a shell or a console.
 		".bash_history", ".zsh_history", ".local/share/fish/fish_history", ".python_history", ".node_repl_history", ".psql_history", ".mysql_history", ".rediscli_history",
 	}

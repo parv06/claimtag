@@ -161,7 +161,7 @@ Git, npm, the command-line programs of the clouds, browsers and the AI tools the
 | Clouds and hosting | `.azure`, `.oci`, `.aliyun`, and the login files of Terraform, Vault, `s3cmd`, `gsutil`, `rclone`, `doctl`, Fly.io, Wrangler, Netlify, Vercel, Supabase, ngrok and Stripe |
 | Data | `.pgpass` (`pgpass.conf` on Windows), `.mylogin.cnf`, Databricks, Snowflake, Kaggle, Hugging Face |
 | Keys and password managers | GnuPG's private keys, `.password-store`, 1Password's and Bitwarden's command-line programs, SOPS, wallets of Bitcoin, Ethereum, Foundry, Solana and Electrum, the system's keyring or keychain |
-| AI tools | The logins of Claude Code, Codex, Gemini CLI, Qwen Code, GitHub Copilot, OpenCode and Auggie |
+| AI tools | The logins of Claude Code, Codex, Gemini CLI, Qwen Code, GitHub Copilot, Cline, OpenCode and Auggie |
 | What was typed | The histories of bash, zsh, fish and PowerShell, and of the consoles of Python, Node.js, `psql`, `mysql` and `redis-cli` |
 | Browsers | The default profile of Chrome, Chromium, Edge and Brave, and the profiles of Firefox |
 
