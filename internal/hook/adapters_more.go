@@ -335,6 +335,7 @@ func init() {
 				// what they returned. A request that is written back would
 				// lose those, so it can be stopped and not masked.
 				ev.Kind, ev.Session = Request, geminiSession(g.Transcript)
+				ev.Calls = geminiWaiting(g.Transcript)
 				for _, m := range g.Request.Messages {
 					text, ok := m.Content.(string)
 					switch {
@@ -360,7 +361,15 @@ func init() {
 				}
 			case Request:
 				if d.Deny {
-					return jsonAnswer(map[string]any{"decision": "deny", "reason": d.Reason})
+					answer := map[string]any{"decision": "deny", "reason": d.Reason}
+					if d.Unheard {
+						// Gemini CLI does not hand the reason on to an editor. It
+						// does so with this, as if the model had said it, and does
+						// not keep it in the session. Seen with version 0.65.0.
+						answer["hookSpecificOutput"] = map[string]any{"hookEventName": "BeforeModel", "llm_response": map[string]any{
+							"candidates": []any{map[string]any{"content": map[string]any{"role": "model", "parts": []any{d.Reason}}, "finishReason": "STOP"}}}}
+					}
+					return jsonAnswer(answer)
 				}
 			case Prompt, PreTool:
 				if d.Deny {

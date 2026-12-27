@@ -262,6 +262,51 @@ def type_lines(command, env, standin, lines, ready):
 KEYS = {"<esc>": b"\x1b", "<enter>": b"\r"}
 
 
+def as_an_editor(command, env, prompts):
+    """Starts a tool as an editor does, over the Agent Client Protocol: JSON,
+    one object on a line. A question for permission gets a yes. Returns what the
+    editor would show, and the errors that came back."""
+    tool = subprocess.Popen(["setpriv", "--reuid", "1000", "--regid", "1000", "--clear-groups"] + command, cwd=PROJECT, env=dict(ENV, **env),
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+    shown, errors = [], []
+
+    def send(message):
+        tool.stdin.write(json.dumps(dict(message, jsonrpc="2.0")).encode() + b"\n")
+
+    def ask(number, method, params):
+        send({"id": number, "method": method, "params": params})
+        end = time.time() + 40
+        while time.time() < end:
+            if not select.select([tool.stdout], [], [], 1)[0]:
+                continue
+            line = tool.stdout.readline()
+            if not line:
+                break
+            try:
+                said = json.loads(line)
+            except ValueError:
+                continue
+            if said.get("method") == "session/request_permission":
+                yes = [o for o in said["params"]["options"] if o["kind"].startswith("allow")][0]
+                send({"id": said["id"], "result": {"outcome": {"outcome": "selected", "optionId": yes["optionId"]}}})
+            elif said.get("method") == "session/update":
+                shown.append(json.dumps(said["params"], ensure_ascii=False))
+            elif said.get("id") == number and "method" not in said:
+                if "error" in said:
+                    errors.append("%s: %s" % (method, json.dumps(said["error"])[:300]))
+                return said.get("result") or {}
+        errors.append("%s: no answer" % method)
+        return {}
+
+    ask(0, "initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+    session = ask(1, "session/new", {"cwd": PROJECT, "mcpServers": []}).get("sessionId", "")
+    for n, prompt in enumerate(prompts):
+        ask(2 + n, "session/prompt", {"sessionId": session, "prompt": [{"type": "text", "text": prompt}]})
+    tool.kill()
+    tool.wait()
+    return " ".join(shown), errors
+
+
 def try_typing(kind, standin, command, env, ready, name, lines, want, gap="", before=None, steps=(), shows=""):
     """want: after each line, are there requests, and has a secret left?
     shows: what the window has to show by then."""
@@ -734,10 +779,12 @@ GEMINI_TYPED = {
 class Side:
     """What Gemini CLI sends to a model beside the conversation. It asks no hook
     about any of it. starts: what it is called with, and what is typed into its
-    window; None for a run without one. sign: a part of that request. Without
+    window; None for a run without one. editor: an editor starts it, and the lines
+    are its prompts. sign: a part of that request. Without
     claimtag it has to come with a secret in it, or the run shows nothing."""
-    def __init__(self, starts, sign, kinds, settings=None, steps=(), auto=False, gate=False, early=False, gaps=(), has=None):
+    def __init__(self, starts, sign, kinds, settings=None, steps=(), auto=False, gate=False, early=False, gaps=(), has=None, editor=False):
         self.starts, self.sign, self.kinds, self.settings, self.steps = starts, sign, kinds, settings or {}, steps
+        self.editor = editor
         self.auto = auto  # no model is fixed
         self.gate = gate  # the hooks and a gate at once
         self.early = early  # the first start is one from before claimtag was set up
@@ -758,6 +805,8 @@ GEMINI_SIDE = {
     # The last message of the user is kept out of that request, and the output of
     # several commands is one message. With claimtag no answer comes after it.
     "a conversation compressed by hand": Side([((), BANG + ("seq 3000", "<esc>", "go on", "/compress"))], "state_snapshot", ("none", "gate", "user"), has={"user": ("state_snapshot",)}),
+    # An editor starts it, and then it runs no hook for tools.
+    "in an editor": Side([((), ("look", "go on"))], "functionResponse", ("none", "gate", "project", "user"), steps=[{"calls": [shell(LOOK)]}], editor=True, has={"gate": (NOTE, "ctag_"), "project": ("look",), "user": ("look",)}),
     "a session that goes on later": Side([((), ("look",)), (("--resume", "latest"), ("hi",))], "All steps are done", ("none", "gate", "user"), steps=[{"calls": [shell(LOOK)]}], has={"user": (NOTE, "ctag_")}),
     # What tools returned then stands in the session as it came, and the hook for
     # requests is shown texts alone.
@@ -780,7 +829,7 @@ def gemini_side(kind, standin, name, s):
     plain = [a for a in GEMINI if not s.auto or a not in ("-m", "gemini-2.5-flash")]
     fresh_project()
     gemini_hooks(kind)
-    requests = []
+    requests, shown, errors = [], "", []
     for n, (args, lines) in enumerate(s.starts):
         without = s.early and n == 0
         with open(settings, "w") as f:
@@ -789,6 +838,8 @@ def gemini_side(kind, standin, name, s):
         standin.play(s.steps)
         if lines is None:
             as_dev(command + list(args), cwd=PROJECT, env=gemini_env(kind), stdin=subprocess.DEVNULL)
+        elif s.editor:
+            shown, errors = as_an_editor(command + ["--acp"], gemini_env(kind), lines)
         else:
             type_lines(command + list(args), gemini_env(kind), standin, lines, "Type your message")
         if not without:
@@ -803,7 +854,9 @@ def gemini_side(kind, standin, name, s):
     elif left:
         problems.append("a secret has left, in %d of %d requests; %d of them with %r" % (len(left), len(requests), len([r for r in left if s.sign in r]), s.sign))
     problems += ["no request holds %r" % has for has in s.has.get(kind, ()) if not any(has in r for r in requests)]
-    return tell(kind, name, problems)
+    if s.editor and kind in ("project", "user") and "claimtag run --gate" not in shown:
+        problems.append("the editor is not told why the answer ends")
+    return tell(kind, name, problems + (errors if problems else []))
 
 
 def gemini(names):

@@ -115,7 +115,7 @@ type Event struct {
 	// and lets none of them change it. What is found has reached the model.
 	// The log then says so, for the owner to replace that secret.
 	Fixed bool
-	// Back tells the user how to get rid of output that a Batch holds and no
+	// Back tells the user what to do about output that a Batch holds and no
 	// hook can change. Swaps is set for a tool that puts the reason of a
 	// refusal in the place of the last output of a Batch.
 	Back  string
@@ -277,6 +277,9 @@ type Decision struct {
 	// model and for the user.
 	Deny   bool
 	Reason string
+	// Unheard is set when nobody would be shown the reason, because an editor
+	// started the tool.
+	Unheard bool
 	// Context is text to add for the model.
 	Context string
 	// Warn is a text for the user alone. It stops nothing.

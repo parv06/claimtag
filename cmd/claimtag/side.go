@@ -11,7 +11,11 @@ import (
 	"claimtag/internal/hook"
 )
 
-const marksSessions = "Gemini CLI sends an old session to a model for a summary and asks no hook. One that holds a secret gets a summary from claimtag: a line at the end of its file in ~/.gemini/tmp."
+// What the set-up says about Gemini CLI.
+const (
+	marksSessions = "Gemini CLI sends an old session to a model for a summary and asks no hook. One that holds a secret gets a summary from claimtag: a line at the end of its file in ~/.gemini/tmp."
+	inAnEditor    = "where an editor starts Gemini CLI (gemini --acp), it runs no hook for tools: a request with a secret in it is stopped there, and nothing is masked. With a gate it is masked: have the editor start claimtag run --gate -- gemini --acp."
+)
 
 // sideSetting is a setting with which an AI tool sends something to a model
 // before any hook has seen it. The hook refuses the calls that it is about: see

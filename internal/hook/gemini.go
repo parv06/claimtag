@@ -2,6 +2,7 @@ package hook
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,9 +35,16 @@ import (
 //     one begins, for a session that ended without a hook.
 //   - Two settings send a file, or what a command printed, before the hook for
 //     output is asked: see aside.
+//
+// And where an editor starts it, with --acp, Gemini CLI runs the hooks for
+// prompts and requests and none for tools. The hook for requests is shown texts
+// alone. So what tools returned is looked at in the file of the session, too,
+// as long as no answer of the model follows: see waiting.
 
 const (
-	geminiBack = "Go back to a point before it with /rewind, or start again with /clear. If it was no secret, leave Gemini CLI and go on with CLAIMTAG_HIDE_UNKNOWN=off gemini --resume latest."
+	geminiBack = "Go back to a point before it with /rewind, or start again with /clear; in an editor, start a new conversation. If it was no secret, leave Gemini CLI and go on with CLAIMTAG_HIDE_UNKNOWN=off gemini --resume latest."
+
+	noToolHook = "It is what a tool returned. Where an editor starts Gemini CLI, no hook is asked about that, so claimtag can stop the request and not mask the output. A gate masks it: have the editor start claimtag run --gate -- gemini --acp."
 
 	// Whose text it was, where it is not the output of a command.
 	aMessage = "an earlier message"
@@ -51,7 +59,7 @@ func geminiSession(name string) Session {
 	read := sync.OnceValue(func() *geminiRecord { return readGemini(name) })
 	return Session{
 		Unmasked: func() []Event {
-			all := read().events()
+			all := append(read().events(), read().waiting()...)
 			return all[max(0, len(all)-maxUnmasked):]
 		},
 		Back: geminiBack,
@@ -133,6 +141,9 @@ type geminiLine struct {
 	Type    any `json:"type"`
 	Content any `json:"content"`
 
+	// The calls that a message of the model asks for, and what came back.
+	Calls json.RawMessage `json:"toolCalls"`
+
 	Rewind any         `json:"$rewindTo"`
 	Set    *geminiLine `json:"$set"`
 	Patch  *struct {
@@ -154,6 +165,7 @@ type geminiRecord struct {
 	path string
 	said []geminiSaid
 	at   map[string]int // the places in said, by the number of a message
+	last int            // the place of the last message of the model, or -1
 
 	begun bool // the file says what session it is
 	whole bool // all of it was read
@@ -166,6 +178,11 @@ type geminiRecord struct {
 type geminiSaid struct {
 	id, text    string
 	user, model bool
+	calls       json.RawMessage // of the last message of the model alone
+}
+
+func newRecord(path string) *geminiRecord {
+	return &geminiRecord{path: path, at: map[string]int{}, last: -1}
 }
 
 // geminiText is the text of a message: a string, or a list of parts.
@@ -234,12 +251,18 @@ func is(v any) bool {
 
 func (r *geminiRecord) put(l *geminiLine) {
 	one := geminiSaid{id: l.ID.(string), text: geminiText(l.Content), user: l.Type == "user", model: l.Type == "gemini"}
-	if at, ok := r.at[one.id]; ok {
-		r.said[at] = one
-		return
+	at, ok := r.at[one.id]
+	if !ok {
+		at = len(r.said)
+		r.at[one.id], r.said = at, append(r.said, geminiSaid{})
 	}
-	r.at[one.id] = len(r.said)
-	r.said = append(r.said, one)
+	if one.model && at >= r.last {
+		if r.last >= 0 {
+			r.said[r.last].calls = nil // this is the answer to what they returned
+		}
+		r.last, one.calls = at, l.Calls
+	}
+	r.said[at] = one
 }
 
 func (r *geminiRecord) about(l *geminiLine) {
@@ -269,8 +292,12 @@ func (r *geminiRecord) keep(those func(i int) bool) {
 
 func (r *geminiRecord) index() {
 	clear(r.at)
+	r.last = -1
 	for i := range r.said {
 		r.at[r.said[i].id] = i
+		if r.said[i].model {
+			r.last = i
+		}
 	}
 }
 
@@ -296,7 +323,7 @@ const maxOldRecord = 64 << 20
 
 // readGemini reads the file of a session. What it returns is never nil.
 func readGemini(name string) *geminiRecord {
-	r := &geminiRecord{path: name, at: map[string]int{}}
+	r := newRecord(name)
 	info, err := os.Stat(name)
 	if err != nil || !info.Mode().IsRegular() {
 		return r
@@ -324,6 +351,68 @@ func (r *geminiRecord) events() (out []Event) {
 		}
 	}
 	return out
+}
+
+// waiting is what tools returned to the last calls of the model, as long as it
+// has not answered: that goes out with the next request. A hook has masked it
+// already, unless an editor started Gemini CLI.
+func (r *geminiRecord) waiting() (out []Event) {
+	if r.last < 0 {
+		return nil
+	}
+	var calls []struct {
+		Name   string         `json:"name"`
+		Args   map[string]any `json:"args"`
+		Result any            `json:"result"`
+	}
+	var other *json.UnmarshalTypeError
+	if err := json.Unmarshal(r.said[r.last].calls, &calls); err != nil && !errors.As(err, &other) {
+		return nil
+	}
+	for _, c := range calls {
+		if c.Result == nil {
+			continue
+		}
+		ev := Event{}
+		guessToolEvent(&ev, c.Name, c.Args)
+		ev.goesBy("run_shell_command", "dir_path")
+		ev.Kind, ev.Output, ev.Back = PostTool, geminiReturned(c.Result), noToolHook
+		out = append(out, ev)
+	}
+	return out
+}
+
+// geminiReturned takes what a tool returned out of the parts of a message: the
+// names and numbers around it are not part of it.
+func geminiReturned(result any) any {
+	parts, ok := result.([]any)
+	if !ok {
+		return result
+	}
+	var out []any
+	for _, part := range parts {
+		p, _ := part.(map[string]any)
+		if f, ok := p["functionResponse"].(map[string]any); ok {
+			out = append(out, f["response"], f["parts"])
+		} else {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+// geminiWaiting is the same for a hook that is asked with each request. It
+// reads the end of the file alone.
+func geminiWaiting(name string) []Event {
+	if name == "" {
+		return nil
+	}
+	r := newRecord(name)
+	raw, _ := lastBytes(name, maxGuess)
+	for line := range bytes.Lines(raw) {
+		r.line(line)
+	}
+	return r.waiting()
 }
 
 // ---- Keeping a session from being summed up
@@ -421,10 +510,11 @@ func quietEarlier(name string, v Vault, p Policy) {
 			return
 		}
 		// Most have a summary, and it is the last thing in the file.
-		r := &geminiRecord{path: f.path, whole: true, at: map[string]int{}}
+		r := newRecord(f.path)
+		r.whole = true
 		raw, more := lastBytes(f.path, lastLines)
-		for line := range strings.Lines(string(raw)) {
-			r.line([]byte(line))
+		for line := range bytes.Lines(raw) {
+			r.line(line)
 		}
 		if r.summary || r.notes {
 			continue

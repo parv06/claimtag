@@ -188,8 +188,126 @@ func TestPromptsOfGeminiCLI(t *testing.T) {
 	v := &fakeVault{}
 	out, _ := ask(t, "gemini-cli", v, policy, obj{"hook_event_name": "BeforeModel", "cwd": project, "transcript_path": name,
 		"llm_request": obj{"messages": []obj{{"role": "user", "content": "hello"}, {"role": "user", "content": "I ran the following shell command:\n```sh\ncat .env\n```\n\nThis produced the following result:\n```\nDB_PASSWORD=supersecret\n```go on"}}}})
-	if raw, _ := os.ReadFile(name); !strings.Contains(out, `"deny"`) || !strings.Contains(out, "gemini --resume latest") || !strings.HasSuffix(string(raw), "\n"+`{"$set":{"summary":"hello"}}`+"\n") {
+	if raw, _ := os.ReadFile(name); !strings.Contains(out, `"deny"`) || !strings.Contains(out, "gemini --resume latest") || strings.Contains(out, "llm_response") || !strings.HasSuffix(string(raw), "\n"+`{"$set":{"summary":"hello"}}`+"\n") {
 		t.Errorf("a request: %s\n%s\n%q", out, raw, v.notes)
+	}
+}
+
+// called is a message of the model with a call in it, and what came back.
+func called(id, tool string, input obj, response any) string {
+	return string(marshal(obj{"id": id, "timestamp": "2026-12-27T08:58:38.241Z", "type": "gemini", "content": "", "toolCalls": []obj{{
+		"id": tool + "_1", "name": tool, "args": input, "status": "success", "resultDisplay": "a.txt",
+		"result": []obj{{"functionResponse": obj{"id": tool + "_1", "name": tool, "response": response}}}}}}))
+}
+
+// geminiAsks are the two hooks that Gemini CLI runs before a request, wherever
+// it was started.
+func geminiAsks(project, name string) []obj {
+	prompt := promptOf("gemini-cli", project, "go on")
+	prompt["transcript_path"] = name
+	return []obj{prompt, {"hook_event_name": "BeforeModel", "cwd": project, "transcript_path": name, "llm_request": obj{"messages": []obj{{"role": "user", "content": "hello"}}}}}
+}
+
+// Where an editor starts Gemini CLI, it runs no hook for tools. What a tool
+// returned stands in the file of the session before it is sent.
+func TestGeminiCLIInAnEditor(t *testing.T) {
+	home, project, policy := testHome(t)
+	name := geminiChat(home, "app")
+	shell := func(command, printed string) string {
+		return called("2", "run_shell_command", obj{"command": command}, obj{"output": printed})
+	}
+	held := shell("cat config.yaml", "db:\n  password: "+unknownWord)
+	two := strings.Replace(shell("ls", "a.txt"), `"toolCalls":[`, `"toolCalls":[{"id":"x","name":"read_file","args":{"file_path":"config.yaml"},"result":[{"functionResponse":{"response":{"output":"password: `+unknownWord+`"}}}]},`, 1)
+	for _, c := range []struct {
+		what string
+		file string
+		has  string // "" for a request that goes on
+	}{
+		{"no call", lines(geminiHead, hello, answer), ""},
+		{"a clean output", lines(geminiHead, hello, shell("ls", "a.txt")), ""},
+		{"a command printed a secret", lines(geminiHead, hello, held), "a value"},
+		{"a known one", lines(geminiHead, hello, shell("env", "KEY="+secret)), "STRIPE_KEY"},
+		{"a weak password in a .env", lines(geminiHead, hello, called("2", "read_file", obj{"file_path": ".env"}, obj{"output": "DB_PASSWORD=supersecret"})), "a value"},
+		{"a tool of a server", lines(geminiHead, hello, called("2", "mcp_cloud_env", obj{}, obj{"output": `{"password": "` + unknownWord + `"}`})), "a value"},
+		{"it stands in an error", lines(geminiHead, hello, called("2", "run_shell_command", obj{"command": "x"}, obj{"error": "no login with password=" + unknownWord})), "a value"},
+		{"in the first of two calls", lines(geminiHead, hello, two), "a value"},
+		{"the message is written once more", lines(geminiHead, hello, said("2", "gemini", ""), held), "a value"},
+		{"it stands in parts beside the answer", lines(geminiHead, hello, strings.Replace(shell("ls", "a"), `"response":{`, `"parts":[{"text":"password: `+unknownWord+`"}],"response":{`, 1)), "a value"},
+		{"a typed command came after it", lines(geminiHead, hello, held, typed("3", "ls", "a.txt")), "a value"},
+		{"the model has answered", lines(geminiHead, hello, held, said("3", "gemini", "It is a file."), goOn), ""},
+		{"a step back before it", lines(geminiHead, hello, held, `{"$rewindTo":"2"}`), ""},
+		{"a step back to it", lines(geminiHead, hello, held, goOn, `{"$rewindTo":"4"}`), "a value"},
+		{"the call has not come back", lines(geminiHead, hello, `{"id":"2","type":"gemini","content":"","toolCalls":[{"id":"x","name":"ls","args":{},"result":null}]}`), ""},
+		{"a picture", lines(geminiHead, hello, strings.Replace(shell("ls", "a"), `"response":{`, `"parts":[{"inlineData":{"mimeType":"image/png","data":"`+unknownKey+`"}}],"response":{`, 1)), ""},
+		{"calls of another form", lines(geminiHead, hello, `{"id":"2","type":"gemini","content":"","toolCalls":{"a":1}}`, `{"id":"3","type":"gemini","content":"","toolCalls":[7,{"name":7,"args":"x","result":"y"}]}`), ""},
+		{"it stands behind much else", lines(geminiHead, hello) + strings.Repeat(lines(shell("ls", strings.Repeat("a line of text\n", 1000)), goOn), 600) + lines(held), "a value"},
+	} {
+		put(t, name, c.file)
+		for _, event := range geminiAsks(project, name) {
+			v := &fakeVault{}
+			out, m := ask(t, "gemini-cli", v, policy, event)
+			if (out == "") != (c.has == "") || !strings.Contains(out, c.has) || out != "" && m["decision"] != "deny" {
+				t.Errorf("%s (%s): %s", c.what, event["hook_event_name"], out)
+			}
+			// An editor shows the reason only when it comes as an answer.
+			if out != "" && event["hook_event_name"] == "BeforeModel" && strings.Count(out, "claimtag run --gate -- gemini --acp") != 2 {
+				t.Errorf("%s: the answer does not name the gate, or not to an editor: %s", c.what, out)
+			}
+			if all := out + strings.Join(v.notes, ""); strings.Contains(all, secret) || strings.Contains(all, unknownWord) || strings.Contains(all, "supersecret") {
+				t.Errorf("%s: a secret stands in the answer or the log: %s %q", c.what, out, v.notes)
+			}
+		}
+	}
+}
+
+// In its window and with -p, Gemini CLI has asked the hook for tools before.
+// What that one has masked does not stop the request.
+func TestMaskedOutputGoesOn(t *testing.T) {
+	home, project, policy := testHome(t)
+	name := geminiChat(home, "app")
+	shell := func(command string) (string, obj) { return "run_shell_command", obj{"command": command} }
+	file := func(tool, path string) (string, obj) { return tool, obj{"file_path": path} }
+	type output struct {
+		tool  string
+		input obj
+		text  string
+	}
+	of := func(tool string, input obj) func(text string) output {
+		return func(text string) output { return output{tool, input, text} }
+	}
+	for _, c := range []output{
+		of(shell("env"))("PATH=/bin\nKEY=" + secret + "\nAPI_KEY=" + unknownKey + "\n"),
+		of(shell("cat config.yaml notes.txt"))("db:\n  password: " + unknownWord + "\nkey " + secret + "\n"),
+		of(shell("cat .env"))("DB_PASSWORD=supersecret\nPORT=80\n"),
+		of(shell("cat ~/.netrc"))("machine a.example\n  login me\n  password supersecret\n"),
+		of(shell("cat ~/.aws/credentials"))("[default]\naws_access_key_id = " + "AKIA" + "FAKEFAKEFAKEFAKE" + "\naws_secret_access_key = " + unknownKey + "\n"),
+		of(shell("grep -rn . ~/.cargo"))("/home/me/.cargo/credentials.toml:2:token = \"" + unknownKey + "\"\n"),
+		of(shell("gh auth token"))(unknownKey + "\n"),
+		of(shell("kubectl config view --raw"))("users:\n- user:\n    token: " + unknownKey + "\n"),
+		of(file("read_file", ".env"))("DB_PASSWORD=supersecret\n"),
+		of(file("read_file", "id_rsa"))("-----BEGIN " + "RSA PRIVATE KEY-----\n" + strings.Repeat("FAKEq7Zp2Kx9Vb4Nw8Rt6Ym3Lc5Hd1SgMIIEow+/IBAAKCAQEAx8Vb4Nw8Rt6Y\n", 4) + "-----END " + "RSA PRIVATE KEY-----\n"),
+		of("search_file_content", obj{"pattern": "PASS"})("config/.env:2:DB_PASSWORD=supersecret\nsrc/a.go:3:var pass string\n"),
+		of("mcp_cloud_env", obj{})(`{"password": "` + unknownWord + `", "url": "postgres://app:` + unknownKey + `@db.shop.test/shop"}`),
+	} {
+		_, m := ask(t, "gemini-cli", &fakeVault{}, policy, obj{"hook_event_name": "AfterTool", "cwd": project, "tool_name": c.tool, "tool_input": c.input, "tool_response": obj{"llmContent": c.text}})
+		reason, _ := m["reason"].(string)
+		if m["decision"] != "deny" || reason == "" {
+			t.Errorf("%s %v: the output was not masked: %v", c.tool, c.input, m)
+			continue
+		}
+		put(t, name, lines(geminiHead, hello, called("2", c.tool, c.input, obj{"output": reason})))
+		for _, event := range geminiAsks(project, name) {
+			if out, _ := ask(t, "gemini-cli", &fakeVault{}, policy, event); out != "" {
+				t.Errorf("%s %v: %s stops at what was masked already: %s\n%s", c.tool, c.input, event["hook_event_name"], out, reason)
+			}
+		}
+		// The same output, not masked, does stop it: the rows above mean something.
+		put(t, name, lines(geminiHead, hello, called("2", c.tool, c.input, obj{"output": c.text})))
+		for _, event := range geminiAsks(project, name) {
+			if out, _ := ask(t, "gemini-cli", &fakeVault{}, policy, event); out == "" {
+				t.Errorf("%s %v: %s lets the output go on as it came", c.tool, c.input, event["hook_event_name"])
+			}
+		}
 	}
 }
 

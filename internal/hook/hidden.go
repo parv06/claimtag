@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -358,8 +359,14 @@ func request(ev Event, v Vault, p Policy) Decision {
 	if len(parts) == 0 && len(d.Found) == 0 {
 		return Decision{}
 	}
+	from := "It can be the output of a command that you typed with \"!\", or a file that was put in as it is."
+	for _, call := range ev.Calls {
+		if call.Back != "" && slices.Contains(parts, call.Tool) {
+			from, d.Unheard = call.Back, true
+		}
+	}
 	d.Deny = true
-	d.Reason = fmt.Sprintf("claimtag stopped this request before it went to the model: the conversation holds %s. Every further request would carry it. It can be the output of a command that you typed with \"!\", or a file that was put in as it is. %s", d.what(),
+	d.Reason = fmt.Sprintf("claimtag stopped this request before it went to the model: the conversation holds %s. Every further request would carry it. %s %s", d.what(), from,
 		cmp.Or(ev.Session.Back, "Go back to a point before it with /rewind, or start again with /clear. If it was no secret, leave the tool and start it with CLAIMTAG_HIDE_UNKNOWN=off."))
 	v.Note("stop-request", "refused", "the conversation held "+batchLog(d))
 	quiet(ev, d, v, p)
