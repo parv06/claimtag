@@ -148,6 +148,9 @@ func (l *lexer) commands(text string, depth int) []simple {
 		// goesOn says of each group that is open whether it stands in a command,
 		// as "$(...)" does: that one goes on behind it.
 		goesOn []bool
+		// dollar is where the last "$" of the word stands that is a character and
+		// begins no variable: '$', "\$", "$" before a blank. For eval it does.
+		dollar = -1
 	)
 	esc := escapeByte()
 	breaks := func(from, to int) {
@@ -164,15 +167,22 @@ func (l *lexer) commands(text string, depth int) []simple {
 			cmd.words = append(cmd.words, word{text: read.String(), written: target, given: source, typed: source && typed, quoted: quoted && !bare, varies: varies, runs: runs})
 			read.Reset()
 			open, target, source, typed, quoted, bare, varies, runs = false, false, false, false, false, false, false, false
-			idle = false
+			idle, dollar = false, -1
 		}
 	}
 	inQuotes := func(s string) {
 		read.WriteString(s)
 		quoted = quoted || hasMeta(s)
 	}
+	// asIs is for a text in which even a "$" is a character.
+	asIs := func(s string) {
+		if at := strings.LastIndexByte(s, '$'); at >= 0 {
+			dollar = read.Len() + at
+		}
+		inQuotes(s)
+	}
 	// atQuote keeps a name apart from what follows it when the quote at i is
-	// taken off: "$X"grep is ${X}grep, and not $Xgrep.
+	// taken off: "$X"grep is ${X}grep, and not $Xgrep. But '$X'grep is $Xgrep.
 	atQuote := func(i int) {
 		rest := text[i:]
 		next := strings.TrimLeft(rest[:min(len(rest), 64)], `"'`)
@@ -181,7 +191,7 @@ func (l *lexer) commands(text string, depth int) []simple {
 		}
 		s := read.String()
 		from := max(0, len(s)-64)
-		if at := strings.LastIndexByte(s[from:], '$'); at >= 0 {
+		if at := strings.LastIndexByte(s[from:], '$'); at >= 0 && from+at != dollar {
 			// zsh has "$=X" and the like, also without a name.
 			if name := s[from+at+1:]; isName(name) || name != "" && strings.TrimLeft(name, "=^~+") == "" {
 				read.Reset()
@@ -189,15 +199,15 @@ func (l *lexer) commands(text string, depth int) []simple {
 			}
 		}
 	}
-	// behindDollar is how long a variable at i is, when a "$" out of quotes
-	// stands before it. Read again, "$"$@"X" is $X if there is nothing in $@, and
-	// otherwise some variable with another name.
+	// behindDollar is how long a variable at i is, when it stands in a name that
+	// begins with such a "$". Read again, "$"$@"X" and '$'"$1"X are $X if there is
+	// nothing in $@ and $1, and otherwise some variable with another name.
 	behindDollar := func(i int) int {
-		if text[i] != '$' || i == 0 || !strings.HasSuffix(read.String(), "$") {
+		if text[i] != '$' || dollar < 0 || dollar >= read.Len() {
 			return 0
 		}
-		if before := text[:i-1]; text[i-1] == '$' && (len(before)-len(strings.TrimRight(before, `\`)))%2 == 0 {
-			return 0 // "$$", the number of the shell
+		if name := read.String()[dollar+1:]; len(name) > 64 || name != "" && !isName("a"+strings.TrimPrefix(name, "{")) {
+			return 0
 		}
 		return len(variable.FindString(text[i:min(len(text), i+64)]))
 	}
@@ -277,7 +287,7 @@ func (l *lexer) commands(text string, depth int) []simple {
 		case c == esc && i+1 < len(text):
 			i++
 			if text[i] != '\n' { // an escaped line break joins two lines
-				inQuotes(text[i : i+1])
+				asIs(text[i : i+1])
 				open = true
 			}
 		case c == esc && !backslashes: // the last character: zsh drops it
@@ -289,12 +299,12 @@ func (l *lexer) commands(text string, depth int) []simple {
 			if end < 0 {
 				l.unclosed, l.openAt = true, i
 				breaks(i, len(text))
-				inQuotes(text[i+1:])
+				asIs(text[i+1:])
 				i = len(text)
 				break
 			}
 			breaks(i, i+1+end)
-			inQuotes(text[i+1 : i+1+end])
+			asIs(text[i+1 : i+1+end])
 			i += end + 1
 			l.unsure = l.unsure || backslashes || text[i-1] == '\\' // cmd.exe has no such quotes, and in fish \' does not end them
 		case c == '$' && open && behindDollar(i) > 0:
@@ -303,7 +313,7 @@ func (l *lexer) commands(text string, depth int) []simple {
 		case c == '$' && i+1 < len(text) && text[i+1] == '"': // $"..." is "..." in bash
 			l.unsure, l.loose = true, true
 			if l.zsh {
-				read.WriteByte(c)
+				asIs("$")
 				open = true
 			}
 		case c == '$' && i+1 < len(text) && text[i+1] == '\'' && !backslashes:
@@ -322,7 +332,7 @@ func (l *lexer) commands(text string, depth int) []simple {
 			}
 			l.unsure = l.unsure || strings.Contains(raw, `\'`) // the first of them ends the quotes in dash
 			breaks(i, end)
-			inQuotes(ansiC(raw))
+			asIs(ansiC(raw))
 			i = end
 		case c == '"':
 			open = true
@@ -334,7 +344,7 @@ func (l *lexer) commands(text string, depth int) []simple {
 				}
 				if text[i] == esc && i+1 < len(text) && strings.IndexByte("\"\\$`\n", text[i+1]) >= 0 {
 					if i++; text[i] != '\n' {
-						inQuotes(text[i : i+1])
+						asIs(text[i : i+1])
 					}
 					continue
 				}
@@ -352,6 +362,9 @@ func (l *lexer) commands(text string, depth int) []simple {
 					inQuotes(text[i:end])
 					i = end - 1
 					continue
+				}
+				if bareDollar(text[i:]) {
+					dollar = read.Len()
 				}
 				inQuotes(text[i : i+1])
 			}
@@ -530,6 +543,9 @@ func (l *lexer) commands(text string, depth int) []simple {
 			open = true
 			endWord()
 		default:
+			if bareDollar(text[i:]) {
+				dollar = read.Len()
+			}
 			read.WriteByte(c)
 			open = true
 			bare = bare || c == '*' || c == '?' || c == '['
@@ -571,6 +587,12 @@ func expands(s string) bool {
 func doubtful(s string) bool {
 	return s[0] == '`' || len(s) > 1 && (s[0] == '\\' && (s[1] == '"' || s[1] == '\'') || s[0] == '^' && s[1] == '"') ||
 		len(s) > 2 && s[:2] == "\xe2\x80" && s[2] >= 0x98 && s[2] <= 0x9f
+}
+
+// bareDollar reports whether s begins with a "$" that no shell takes for the
+// beginning of something.
+func bareDollar(s string) bool {
+	return s[0] == '$' && (len(s) == 1 || strings.IndexByte(" \t\r\n\"'\\/.,:;|&<>)]}%`", s[1]) >= 0)
 }
 
 // variable is one that can be empty, at the beginning of a text.
@@ -1050,6 +1072,7 @@ var wrappers = map[string]string{
 	"coproc": "", "noglob": "", "nocorrect": "", "xargs": "IinPLdEsa", "timeout": "sk", "stdbuf": "ioe", "ionice": "cnp",
 	"chrt": "p", "setsid": "", "strace": "oepsa", "ltrace": "oepsa", "watch": "nd", "parallel": "j",
 	"busybox": "", "unbuffer": "", "then": "", "do": "", "else": "", "elif": "", "if": "", "while": "", "until": "", "!": "", "{": "",
+	"-": "", // zsh
 }
 
 // program is the name a word would have as a program: without its folder,
