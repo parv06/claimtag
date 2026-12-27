@@ -332,6 +332,7 @@ func (d *doctor) agents() {
 		}
 		if !system { // the hooks for the whole machine cannot be switched off this way
 			d.switches("claude-code")
+			d.managedOnly("claude-code")
 		}
 		have := map[string]bool{}
 		if perms, ok := settings["permissions"].(map[string]any); ok {
@@ -382,6 +383,9 @@ func (d *doctor) agents() {
 		if !hooks && !system {
 			d.add("info", "Codex: no claimtag hook found in your settings (an installed plugin cannot be seen from here)",
 				"Run 'claimtag agents install codex --user', or without --user for the steps to the plugin.")
+		}
+		if !system {
+			d.managedOnly("codex")
 		}
 		d.codexPins(system)
 		d.switches("codex")
@@ -555,6 +559,15 @@ func (d *doctor) replaced(name string) {
 					"Look at what is in the file. Give it another name, or take it away.")
 			}
 		}
+	}
+}
+
+// managedOnly reports a setting of the machine that lets no hooks of a user, a
+// project or a plugin run.
+func (d *doctor) managedOnly(name string) {
+	if set, path := managedOnly(name); set != "" {
+		d.add("warn", installers[name].title+": the setting "+set+" in "+path+" keeps claimtag's hooks in your settings, in a project and in a plugin from running",
+			"Set the hooks up for every user of this machine: sudo claimtag agents install "+name+" --system")
 	}
 }
 

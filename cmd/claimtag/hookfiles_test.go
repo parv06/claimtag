@@ -725,6 +725,36 @@ func TestHooksOfAProjectWithoutTheProgram(t *testing.T) {
 	}
 }
 
+// The administrator of the machine may allow only hooks for every user. Those
+// of a user are read then and never run.
+func TestWhereOnlyHooksOfTheMachineRun(t *testing.T) {
+	home := atHome(t)
+	machine := filepath.Join(home, "etc")
+	at(t, "claude-code", filepath.Join(machine, "claude-code", "managed-settings.d", "50-claimtag.json"))
+	at(t, "codex", filepath.Join(machine, "codex", "hooks.json"))
+	const says = "hooks for the whole machine run"
+	for _, c := range []struct{ tool, file, content string }{
+		{"claude-code", "claude-code/managed-settings.json", `{"allowManagedHooksOnly": true}`},
+		{"claude-code", "claude-code/managed-settings.d/10-company.json", `{"allowManagedHooksOnly": true}`},
+		{"codex", "codex/requirements.toml", "allow_managed_hooks_only = true\n[features]\nhooks = true\n"},
+	} {
+		path := filepath.Join(machine, filepath.FromSlash(c.file))
+		os.MkdirAll(filepath.Dir(path), 0o755)
+		for content, want := range map[string]int{c.content: 1, strings.Replace(c.content, "true", "false", 1): 0} {
+			os.WriteFile(path, []byte(content), 0o644)
+			out, err := quiet(t, func() error { return cmdAgents([]string{"install", c.tool, "--user", "--yes"}) })
+			if err != nil || strings.Count(out, says) != want {
+				t.Errorf("%s with %s: %v\n%s", c.tool, content, err, out)
+			}
+			d := &doctor{home: home, project: t.TempDir()}
+			if d.managedOnly(c.tool); len(d.checks) != want {
+				t.Errorf("doctor on %s with %s: %+v", c.tool, content, d.checks)
+			}
+		}
+		os.Remove(path)
+	}
+}
+
 // Hooks that a setting switches off guard nothing, however well they were set
 // up. The command that writes them says so, not only doctor.
 func TestAnInstallWhereHooksAreSwitchedOff(t *testing.T) {

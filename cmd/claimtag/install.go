@@ -76,6 +76,9 @@ func switchedOffAt(name string, at scope) (notes []string) {
 			}
 		}
 	}
+	if set, path := managedOnly(name); set != "" {
+		notes = append(notes, "the setting "+set+" in "+path+" lets only hooks for the whole machine run, and these are none. Set them up there: sudo claimtag agents install "+name+" --system")
+	}
 	return notes
 }
 

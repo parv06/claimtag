@@ -144,6 +144,31 @@ func within(v, all any) bool {
 	return sameJSON(v, all)
 }
 
+// managedOnly names a setting of this machine with which a tool runs no hooks
+// but those of the machine, and the file that holds it.
+func managedOnly(name string) (set, path string) {
+	switch name {
+	case "claude-code":
+		dir := filepath.Dir(systemSetups[name].file())
+		files, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+		managed := hookSetup{off: []string{"allowManagedHooksOnly=true"}}
+		for _, path := range append(files, filepath.Join(filepath.Dir(dir), "managed-settings.json")) {
+			if raw, err := readSettings(path); err == nil {
+				if set := managed.switchedOff(path, raw); set != "" {
+					return set, path
+				}
+			}
+		}
+	case "codex":
+		path := systemSetups[name].pins()
+		raw, _ := readSettings(path)
+		if off, is := readToml(raw).off["allow_managed_hooks_only"]; is && !off {
+			return "allow_managed_hooks_only=true", path
+		}
+	}
+	return "", ""
+}
+
 func claudeSystemSettings(r runner) *object {
 	return obj(
 		"env", obj(hook.NoFileMentions, "1"),
