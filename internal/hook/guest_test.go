@@ -91,7 +91,7 @@ func TestWhatWasNotLookedAtIsSaid(t *testing.T) {
 		}
 		// A fault inside claimtag.
 		out := Run(agent, []byte(`{"hook_event_name":"PreToolUse","hookEventName":"PreToolUse","tool_name":"Bash","toolName":"bash","tool_input":{"command":"ls"},"toolArgs":{"command":"ls"}}`),
-			Hint{Event: "PreToolUse", Getenv: func(string) string { panic("a fault") }}, nil, policy)
+			Hint{Event: "PreToolUse", Getenv: func(string) string { panic("a fault") }}, &brokenVault{}, policy)
 		if out.Failed != "" && !strings.Contains(out.Failed, "a fault in claimtag") {
 			t.Errorf("%s: %q", agent, out.Failed)
 		}
@@ -99,7 +99,18 @@ func TestWhatWasNotLookedAtIsSaid(t *testing.T) {
 	if out := Run("someone-else", []byte("{}"), Hint{}, &fakeVault{}, policy); !strings.Contains(out.Failed, "does not know this tool") {
 		t.Errorf("a tool nobody knows: %+v", out)
 	}
-	if out := Run("claude-code", []byte(`{"hook_event_name":"UserPromptSubmit","prompt":"x"}`), Hint{}, nil, policy); !strings.Contains(out.Failed, "a fault in claimtag") {
+	if out := Run("claude-code", []byte(`{"hook_event_name":"UserPromptSubmit","prompt":"x"}`), Hint{}, &brokenVault{}, policy); !strings.Contains(out.Failed, "a fault in claimtag") {
 		t.Errorf("a fault: %+v", out)
 	}
 }
+
+// brokenVault fails as a mistake in the code does. No vault at all (nil) would
+// not do: that raises an exception of the processor, and on some machines with
+// Windows the stack of a goroutine is too small for one, which ends the whole
+// program.
+type brokenVault struct{ fakeVault }
+
+func (*brokenVault) Mask(string) (string, []Found, error) { panic("a fault") }
+func (*brokenVault) Summary() (int, string, error)        { panic("a fault") }
+func (*brokenVault) IsMask(string) bool                   { panic("a fault") }
+func (*brokenVault) Note(string, string, string)          { panic("a fault") }
