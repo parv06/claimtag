@@ -52,5 +52,5 @@ show "echo \"key: <the original>, encoded: <its base64>\" | claimtag filter"
 printf 'key: FAKE-payment-key-of-the-demo-shop, encoded: %s\n' "$(printf 'FAKE-payment-key-of-the-demo-shop' | base64)" | claimtag filter
 
 say "Every request is in the log, with the program that asked"
-show "claimtag log --last 4"; claimtag log --last 4 2>/dev/null || claimtag log | tail -4
+show "claimtag log -n 4"; claimtag log -n 4
 echo
