@@ -221,6 +221,52 @@ func (d Decision) what() string {
 	return strings.Join(parts, ", and ")
 }
 
+// wentOut is the line of the log about what no hook could hold back. It gives
+// the names of the secrets, because the owner has to replace them now.
+func wentOut(what string, d Decision) string {
+	var parts, known []string
+	seen := map[string]bool{}
+	for _, f := range d.Found {
+		if !seen[f.Name] {
+			seen[f.Name] = true
+			known = append(known, f.Name)
+		}
+	}
+	if more := len(known) - 3; more > 0 {
+		known = append(known[:3], fmt.Sprintf("%d more", more))
+	}
+	if len(known) > 0 {
+		parts = append(parts, "the original of "+strings.Join(known, ", "))
+	}
+	if len(d.Hidden) > 0 {
+		parts = append(parts, "what looks like a secret: "+kinds(d.Hidden))
+	}
+	return "went to the model, because this AI tool lets no hook change it: " + what + " held " + strings.Join(parts, " and ")
+}
+
+// passing looks at a prompt that a hook cannot stop. Where the tool takes a
+// changed prompt, the masks are put in. Where it does not, the log says that a
+// secret went out: the owner can then replace it where it was made.
+func passing(ev Event, v Vault, p Policy) Decision {
+	m := newMasking(ev, v, p)
+	m.is = detect.Message
+	masked, _ := m.all(ev.Prompt).(string)
+	if m.unchecked > 0 || m.unguessed > 0 {
+		v.Note("check-prompt", "error", fmt.Sprintf("a prompt of more than %d MiB was not checked in full", maxGuess>>20))
+	}
+	d := Decision{Found: m.found, Hidden: m.hider.Hidden}
+	if len(d.Found) == 0 && m.hider.Places == 0 {
+		return Decision{}
+	}
+	if ev.Fixed {
+		v.Note("see-prompt", "error", wentOut("the prompt", d))
+		return Decision{}
+	}
+	v.Note("mask-prompt", "ok", "the prompt held "+batchLog(d))
+	d.Replaced, d.Output, d.OutputText = true, masked, masked
+	return d
+}
+
 // promptGuess stops a prompt that holds what looks like a secret the vault
 // does not know.
 func promptGuess(prompt string, v Vault, p Policy) Decision {
@@ -281,7 +327,14 @@ func batch(ev Event, v Vault, p Policy) Decision {
 		return Decision{}
 	}
 	d.Deny = true
-	d.Reason = fmt.Sprintf("claimtag stopped here, before the next request to the model. The output of a call that failed (%s) holds %s. A plugin cannot mask such output, and it has not been sent. %s To have such output masked instead of this, set up the hooks for the whole machine: claimtag agents install claude-code --system.", strings.Join(tools, ", "), d.what(), claudeBack)
+	if ev.Swaps {
+		if d.OutputText, d.Last = lastOf(ev, v, p); d.Last {
+			d.Context = replacedNote(d)
+			v.Note("mask-output", "ok", tools[len(tools)-1]+" output held "+batchLog(d))
+			return d
+		}
+	}
+	d.Reason = fmt.Sprintf("claimtag stopped here, before the next request to the model. The output of a call that failed (%s) holds %s. %s", strings.Join(tools, ", "), d.what(), ev.Back)
 	v.Note("stop-batch", "refused", "the output of a failed call held "+batchLog(d))
 	return d
 }
@@ -304,6 +357,33 @@ func request(ev Event, v Vault, p Policy) Decision {
 	d.Reason = fmt.Sprintf("claimtag stopped this request before it went to the model: the conversation holds %s. Every further request would carry it. It can be the output of a command that you typed with \"!\", or a file that was put in as it is. Go back to a point before it with /rewind, or start again with /clear. If it was no secret, leave the tool and start it with CLAIMTAG_HIDE_UNKNOWN=off.", d.what())
 	v.Note("stop-request", "refused", "the conversation held "+batchLog(d))
 	return d
+}
+
+// lastOf says whether no other output of a group holds a secret than that of
+// the last call, and gives this output with masks.
+func lastOf(ev Event, v Vault, p Policy) (masked string, only bool) {
+	last := len(ev.Calls) - 1
+	if ev.Calls[last].Output == nil {
+		return "", false
+	}
+	if tools, _ := leftover(Event{Cwd: ev.Cwd, Calls: ev.Calls[:last]}, v, p); len(tools) > 0 {
+		return "", false
+	}
+	call := ev.Calls[last]
+	call.Cwd = ev.Cwd
+	return flatten(newMasking(call, v, p).all(call.Output)), true
+}
+
+// replacedNote tells the model what was done to an output.
+func replacedNote(d Decision) string {
+	var parts []string
+	if len(d.Found) > 0 {
+		parts = append(parts, "claimtag replaced "+names(d.Found)+" in this tool output. The original is not available; work with the mask.")
+	}
+	if len(d.Hidden) > 0 {
+		parts = append(parts, hiddenNote(d.Hidden))
+	}
+	return strings.Join(parts, " ")
 }
 
 // leftover returns the tools whose output holds a secret.

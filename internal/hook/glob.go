@@ -1,6 +1,7 @@
 package hook
 
 import (
+	"net/url"
 	"os"
 	"os/user"
 	"path"
@@ -112,7 +113,7 @@ var selfCwd = []string{"/proc/self/cwd", "/proc/thread-self/cwd"}
 // absolute writes a path as given in a tool call in full, from the top of
 // the file system, without changing any of its parts.
 func (p Policy) absolute(pathAsWritten, cwd string) string {
-	s := pathAsWritten
+	s := fileAddress(pathAsWritten)
 	sep := string(filepath.Separator)
 	if strings.HasPrefix(s, "~") {
 		name, rest := s[1:], ""
@@ -140,6 +141,35 @@ func (p Policy) absolute(pathAsWritten, cwd string) string {
 		s = cwd + sep + s
 	}
 	return s
+}
+
+// fileAddress returns the path that an address such as file:///etc/hosts stands
+// for, with its %-escapes undone, and any other text as it is.
+func fileAddress(s string) string {
+	if len(s) < 6 || !strings.EqualFold(s[:5], "file:") {
+		return s
+	}
+	path := s[5:]
+	if rest, ok := strings.CutPrefix(path, "//"); ok {
+		// The name of a machine may stand before the third slash. A program that
+		// only cuts off "file://" takes what stands there for the first folder.
+		path = rest
+		if i := strings.IndexByte(rest, '/'); i > 0 && strings.EqualFold(rest[:i], "localhost") {
+			path = rest[i:]
+		}
+	} else if !strings.HasPrefix(path, "/") {
+		return s
+	}
+	if i := strings.IndexAny(path, "?#"); i >= 0 {
+		path = path[:i]
+	}
+	if plain, err := url.PathUnescape(path); err == nil {
+		path = plain
+	}
+	if backslashes && len(path) > 2 && path[0] == '/' && path[2] == ':' {
+		path = path[1:] // file:///C:/Users
+	}
+	return path
 }
 
 // homeOf returns the folder that "~name" stands for in a shell: "~" is the

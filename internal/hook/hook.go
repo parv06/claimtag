@@ -80,6 +80,20 @@ type Event struct {
 	// Session gives what stands in the session as it came, for a tool that
 	// lets some output past its hooks.
 	Session Session
+	// Rewrite is set for a Prompt that the tool lets a hook change and not
+	// stop: the masks are put in, and the prompt goes on.
+	Rewrite bool
+	// Fixed is set where the tool shows a prompt or an output to its hooks
+	// and lets none of them change it. What is found has reached the model.
+	// The log then says so, for the owner to replace that secret.
+	Fixed bool
+	// Back tells the user how to get rid of output that a Batch holds and no
+	// hook can change. Swaps is set for a tool that puts the reason of a
+	// refusal in the place of the last output of a Batch.
+	Back  string
+	Swaps bool
+	// Form tells the forms of a tool's events apart, for its adapter.
+	Form string
 }
 
 // Found names a secret that was seen in a text. It never holds a value.
@@ -212,6 +226,9 @@ type Decision struct {
 	Replaced   bool
 	Output     any
 	OutputText string
+	// Last is set for a Batch in which the last call alone holds a secret:
+	// OutputText is then the output of that call, masked.
+	Last bool
 	// Found lists the secrets that were seen.
 	Found []Found
 	// Hidden lists what looked like a secret and is not in the vault.
@@ -655,6 +672,9 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 		return Decision{Context: note}
 
 	case Prompt:
+		if ev.Fixed || ev.Rewrite {
+			return passing(ev, v, p)
+		}
 		// This check needs no vault, so it also holds while the vault is down.
 		if prot := p.mentionTouches(ev.Prompt, ev.Cwd); prot != "" {
 			v.Note("block-prompt", "refused", "the prompt named "+p.show(prot)+" with @")
@@ -778,18 +798,18 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 		if len(m.found) == 0 && m.hider.Places == 0 {
 			return Decision{}
 		}
-		var context string
+		if ev.Fixed {
+			d := Decision{Replaced: true, Found: m.found, Hidden: m.hider.Hidden}
+			v.Note("see-output", "error", wentOut(ev.Tool+" output", d))
+			return d
+		}
 		if len(m.found) > 0 {
 			v.Note("mask-output", "ok", ev.Tool+" output held an original")
-			context = "claimtag replaced " + names(m.found) + " in this tool output. The original is not available; work with the mask."
 		}
 		if m.hider.Places > 0 {
 			v.Note("mask-output", "ok", ev.Tool+" output held what looks like a secret and is not in the vault: "+kinds(m.hider.Hidden))
-			if context != "" {
-				context += " "
-			}
-			context += hiddenNote(m.hider.Hidden)
 		}
+		context := replacedNote(Decision{Found: m.found, Hidden: m.hider.Hidden})
 		if m.unchecked > 0 {
 			context += fmt.Sprintf(" %d part(s) of this output were too large to check and are as the tool gave them.", m.unchecked)
 		}
@@ -1054,6 +1074,10 @@ func Oversize(agent string, head []byte, hint Hint, v Vault) (out Answer) {
 	case PreTool:
 	case Prompt:
 		what, tool = "this prompt", "a prompt"
+		if ev.Fixed || ev.Rewrite {
+			v.Note("check-prompt", "error", fmt.Sprintf("a prompt of more than %d MiB was not checked", MaxEvent>>20))
+			return Answer{}
+		}
 	case PostTool:
 		v.Note("mask-output", "error", fmt.Sprintf("%s output of more than %d MiB was not checked", tool, MaxEvent>>20))
 		return Answer{}

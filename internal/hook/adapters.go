@@ -1,6 +1,7 @@
 package hook
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"sort"
@@ -45,9 +46,10 @@ func jsonAnswer(v any) Answer { return Answer{Stdout: marshal(v)} }
 var (
 	pathKeys = map[string]bool{"file_path": true, "filePath": true, "path": true, "absolute_path": true, "notebook_path": true,
 		"target_file": true, "dir_path": true, "directory": true, "paths": true, "dir": true, "folder": true, "root": true,
-		"target_directory": true, "search_path": true, "file": true, "files": true, "filename": true}
-	commandKeys = map[string]bool{"command": true, "cmd": true, "script": true, "commandLine": true,
-		"command_line": true, "shell_command": true, "bash": true, "sh": true}
+		"target_directory": true, "search_path": true, "file": true, "files": true, "filename": true, "directory_path": true,
+		"Path": true, "ImagePaths": true, "Uri": true, "source": true, "filePaths": true, "file_paths": true}
+	commandKeys = map[string]bool{"command": true, "cmd": true, "script": true, "commandLine": true, "CommandLine": true,
+		"command_line": true, "shell_command": true, "bash": true, "sh": true, "commands": true}
 	// scriptKeys name code in another language than the shell's.
 	scriptKeys = map[string]bool{"code": true, "source_code": true, "snippet": true, "expression": true, "program": true}
 )
@@ -87,6 +89,7 @@ func guessToolEvent(ev *Event, tool string, in map[string]any) {
 				}
 			}
 			ev.Texts = append(ev.Texts, t)
+			ev.Paths = append(ev.Paths, patchPaths(t)...)
 		case []any:
 			if commandKeys[key] {
 				// A command as a list of words: ["sh", "-c", "..."].
@@ -171,7 +174,7 @@ func object(v any) map[string]any {
 		return t
 	case string:
 		var m map[string]any
-		if json.Unmarshal([]byte(t), &m) == nil {
+		if decode([]byte(t), &m) == nil && m != nil {
 			return m
 		}
 		return map[string]any{"text": t}
@@ -195,6 +198,15 @@ func AdapterNames() []string {
 // ErrNotForUs marks an event the hook has nothing to say about.
 var ErrNotForUs = errors.New("event not handled")
 
+// decode reads JSON with every number in the form it was written in. A number
+// of more than 15 digits would otherwise come back rounded to the tool, when
+// something else in the same output was masked.
+func decode(raw []byte, into any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	return dec.Decode(into)
+}
+
 func marshal(v any) []byte {
 	out, err := json.Marshal(v)
 	if err != nil {
@@ -210,11 +222,34 @@ func str(m map[string]any, key string) string {
 
 // patchPaths returns the files an apply_patch body names.
 func patchPaths(patch string) []string {
+	own, unified := strings.Contains(patch, "*** "), strings.Contains(patch, "+++ ") && strings.Contains(patch, "@@")
+	if !own && !unified {
+		return nil
+	}
 	var out []string
-	for _, line := range strings.Split(patch, "\n") {
+	for line := range strings.SplitSeq(patch, "\n") {
 		for _, head := range []string{"*** Update File: ", "*** Add File: ", "*** Delete File: ", "*** Move to: "} {
 			if rest, ok := strings.CutPrefix(line, head); ok {
 				out = append(out, strings.TrimSpace(rest))
+			}
+		}
+		if !unified {
+			continue
+		}
+		for _, head := range []string{"--- ", "+++ "} {
+			rest, ok := strings.CutPrefix(line, head)
+			if !ok {
+				continue
+			}
+			name, _, _ := strings.Cut(rest, "\t") // a date may follow
+			name = strings.TrimSpace(name)
+			if inner, ok := strings.CutPrefix(name, "a/"); ok && head == "--- " {
+				name = inner
+			} else if inner, ok := strings.CutPrefix(name, "b/"); ok && head == "+++ " {
+				name = inner
+			}
+			if name != "" && name != "/dev/null" {
+				out = append(out, name)
 			}
 		}
 	}
@@ -298,7 +333,7 @@ func init() {
 		Name: "claude-code",
 		Parse: func(raw []byte, hint Hint) (Event, error) {
 			var c claudeEvent
-			if err := json.Unmarshal(raw, &c); err != nil {
+			if err := decode(raw, &c); err != nil {
 				return Event{}, err
 			}
 			ev := Event{Cwd: c.Cwd}
@@ -329,7 +364,8 @@ func init() {
 				toolEvent(&ev, c.Tool, c.Input) // which file it read, which command it ran
 				ev.Kind, ev.Output = PostTool, c.Response
 			case "PostToolBatch":
-				ev.Kind = Batch
+				ev.Kind, ev.Back = Batch, "A plugin cannot mask such output, and it has not been sent. "+claudeBack+
+					" To have such output masked instead of this, set up the hooks for the whole machine: claimtag agents install claude-code --system."
 				for _, call := range c.Calls {
 					one := Event{Kind: PostTool, Output: call.Response}
 					toolEvent(&one, call.Tool, call.Input)
@@ -402,7 +438,7 @@ func init() {
 		Name: "codex",
 		Parse: func(raw []byte, hint Hint) (Event, error) {
 			var c claudeEvent // the same field names
-			if err := json.Unmarshal(raw, &c); err != nil {
+			if err := decode(raw, &c); err != nil {
 				return Event{}, err
 			}
 			ev := Event{Cwd: c.Cwd}

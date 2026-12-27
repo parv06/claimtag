@@ -149,6 +149,18 @@ func TestOversizeEvents(t *testing.T) {
 		{"kiro", "", `{"hook_event_name":"PreToolUse","cwd":"/p","tool_name":"write"` + cut, "larger than 32 MiB", 2, "deny-oversize:refused:"},
 		{"claude-code", "", `{"hook_event_name":"UserPromptSubmit","cwd":"/p","prompt":"aaaaaaa`, `"decision":"block"`, 0, "deny-oversize:refused:a prompt of more than 32 MiB"},
 		{"claude-code", "", `{"hook_event_name":"PostToolUse","cwd":"/p","tool_name":"Bash","tool_input":{},"tool_response":{"stdout":"aaaaaa`, "", 0, "mask-output:error:Bash output of more than 32 MiB was not checked"},
+		{"antigravity", "PreToolUse", `{"toolCall":{"name":"write_file","args":{"Path":"/p/big","Content":"aaaa`, `"decision":"deny"`, 0, "deny-oversize:refused:"},
+		{"qwen-code", "", `{"hook_event_name":"PreToolUse","cwd":"/p","tool_name":"write_file"` + cut, `"permissionDecision":"deny"`, 0, "deny-oversize:refused:"},
+		{"qwen-code", "", `{"hook_event_name":"UserPromptSubmit","cwd":"/p","prompt":"aaaaaaa`, `"decision":"block"`, 0, "deny-oversize:refused:a prompt of more than 32 MiB"},
+		{"droid", "", `{"hook_event_name":"PreToolUse","cwd":"/p","tool_name":"Create"` + cut, `"permissionDecision":"deny"`, 0, "deny-oversize:refused:"},
+		{"crush", "", `{"event":"PreToolUse","cwd":"/p","tool_name":"write"` + cut, `"decision":"deny"`, 0, "deny-oversize:refused:"},
+		{"goose", "PreToolUse", `{"session_id":"s","tool_input":{"content":"aaaa`, `"decision":"block"`, 0, "deny-oversize:refused:"},
+		{"auggie", "", `{"hook_event_name":"PreToolUse","tool_name":"write"` + cut, `"permissionDecision":"deny"`, 0, "deny-oversize:refused:"},
+		{"trae", "", `{"cwd":"/p","hook_event_name":"PreToolUse","tool_name":"Write"` + cut, `"permissionDecision":"deny"`, 0, "deny-oversize:refused:"},
+		{"grok-build", "", `{"hookEventName":"PreToolUse","cwd":"/p","toolName":"Write","toolInput":{"content":"aaaa`, `"decision":"deny"`, 0, "deny-oversize:refused:"},
+		// A prompt that no hook can stop: only the log can say that nobody looked.
+		{"goose", "UserPromptSubmit", `{"session_id":"s","message":"aaaa`, "", 0, "check-prompt:error:a prompt of more than 32 MiB was not checked"},
+		{"copilot", "userPromptTransformed", `{"cwd":"/p","transformedPrompt":"aaaa`, "", 0, "check-prompt:error:a prompt of more than 32 MiB was not checked"},
 		// What kind of event it is cannot be told: nothing is done, as before.
 		{"claude-code", "", `{"tool_input":{"content":"aaaa`, "", 0, ""},
 		{"claude-code", "", `not JSON at all`, "", 0, ""},

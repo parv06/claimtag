@@ -19,6 +19,34 @@ func put(t *testing.T, name, content string) string {
 	return name
 }
 
+// goesOn says whether an answer lets the event go on. Grok Build is told so in
+// words: a hook that is to block when it fails counts as failed there when it
+// gives no answer. Antigravity logs a failure for an answer that is no JSON.
+func goesOn(agent, out string) bool {
+	switch agent {
+	case "grok-build":
+		return out == "" || out == `{"continue":true}` || out == `{"permission":"allow"}`
+	case "antigravity":
+		return out == "{}"
+	}
+	return out == ""
+}
+
+// promptOf writes the event of a prompt the way a tool does.
+func promptOf(agent, cwd, text string) obj {
+	switch agent {
+	case "gemini-cli":
+		return obj{"hook_event_name": "BeforeAgent", "cwd": cwd, "prompt": text}
+	case "grok-build":
+		return obj{"hook_event_name": "beforeSubmitPrompt", "cwd": cwd, "prompt": text}
+	case "grok-terminal":
+		return obj{"hookEventName": "UserPromptSubmit", "sessionId": "s", "cwd": cwd, "workspaceRoot": cwd, "prompt": text}
+	case "antigravity":
+		return obj{"hookEventName": "PreInvocation", "invocationNum": 0, "cwd": cwd, "workspacePaths": []string{cwd}, "lastUserInput": text}
+	}
+	return obj{"hook_event_name": "UserPromptSubmit", "cwd": cwd, "prompt": text}
+}
+
 // A file that a prompt names with "@" goes into the conversation with no
 // tool call, so the prompt is stopped when the file holds a secret.
 func TestFilesNamedInAPrompt(t *testing.T) {
@@ -55,26 +83,20 @@ func TestFilesNamedInAPrompt(t *testing.T) {
 		{many + "what are these", []string{"more files", "fewer files"}, false},
 		{"@clean.txt @allowed.yaml @aside.yaml @src @missing.txt someone@config.yaml @ @@", nil, false},
 	}
-	for _, agent := range []string{"claude-code", "gemini-cli", "grok-build", "kiro"} {
+	for _, agent := range []string{"claude-code", "gemini-cli", "grok-build", "grok-terminal", "kiro", "qwen-code", "droid"} {
+		name := strings.Replace(agent, "grok-terminal", "grok-build", 1)
 		for _, down := range []bool{false, true} {
 			for _, c := range prompts {
 				if c.posix && (backslashes || agent == "grok-build" || agent == "kiro") {
 					continue
 				}
-				event := obj{"hook_event_name": "UserPromptSubmit", "cwd": project, "prompt": c.text}
-				switch agent {
-				case "gemini-cli":
-					event["hook_event_name"] = "BeforeAgent"
-				case "grok-build":
-					event["hook_event_name"] = "beforeSubmitPrompt"
-				}
 				v := &fakeVault{down: down}
-				out, _ := ask(t, agent, v, policy, event)
+				out, _ := ask(t, name, v, policy, promptOf(agent, project, c.text))
 				if strings.Contains(out, unknownWord) || strings.Contains(out, unknownKey) || strings.Contains(out, secret) {
 					t.Fatalf("%s, %q: the answer holds the secret: %s", agent, c.text, out)
 				}
 				if c.has == nil {
-					if out != "" {
+					if !goesOn(agent, out) {
 						t.Errorf("%s, vault down %v, %q was stopped: %s", agent, down, c.text, out)
 					}
 					continue
@@ -105,9 +127,11 @@ func TestFilesNamedInAPrompt(t *testing.T) {
 		}
 	}
 
-	// Codex puts in the path alone.
-	if out, _ := ask(t, "codex", &fakeVault{}, policy, obj{"hook_event_name": "UserPromptSubmit", "cwd": project, "prompt": "see @config.yaml"}); out != "" {
-		t.Errorf("codex: %s", out)
+	// Codex and Antigravity put in the path alone.
+	for _, agent := range []string{"codex", "antigravity"} {
+		if out, _ := ask(t, agent, &fakeVault{}, policy, promptOf(agent, project, "see @config.yaml")); !goesOn(agent, out) {
+			t.Errorf("%s: %s", agent, out)
+		}
 	}
 	// Grok Build says itself which files go along.
 	out, _ := ask(t, "grok-build", &fakeVault{}, policy, obj{"hook_event_name": "beforeSubmitPrompt", "workspace_roots": []string{project}, "prompt": "look",
@@ -174,6 +198,28 @@ func TestInstructionFiles(t *testing.T) {
 		{"kiro", ".kiro/steering/tech.md", "", true},
 		{"kiro", "~/.kiro/steering/tech.md", "", true},
 		{"kiro", "AGENTS.md", "", true},
+		{"antigravity", "AGENTS.md", "src", true},
+		{"antigravity", "GEMINI.md", "", true},
+		{"antigravity", ".agents/rules/db.md", "", true},
+		{"antigravity", "~/.gemini/GEMINI.md", "", true},
+		{"antigravity", "docs/linked.md", "", true},    // put in by AGENTS.md with @[...](...)
+		{"antigravity", "docs/referred.md", "", false}, // named by AGENTS.md with a plain @
+		{"antigravity", "../AGENTS.md", "", false},
+		{"qwen-code", "QWEN.md", "", true},
+		{"qwen-code", "AGENTS.md", "", true},
+		{"qwen-code", ".qwen/QWEN.local.md", "", true},
+		{"qwen-code", "~/.qwen/QWEN.md", "", true},
+		{"droid", "AGENTS.md", "src", true},
+		{"droid", ".factory/AGENTS.md", "", true},
+		{"droid", "DESIGN.md", "", true},
+		{"droid", "~/.factory/AGENTS.md", "", true},
+		{"trae", "AGENTS.md", "", true},
+		{"trae", ".trae/rules/back/db.md", "", true},
+		{"trae", "~/.trae/user_rules/mine.md", "", true},
+		{"grok-terminal", "AGENTS.md", "src", true},
+		{"grok-terminal", ".grok/rules/db.md", "", true},
+		{"grok-terminal", ".cursor/rules/db.mdc", "", true},
+		{"grok-terminal", "~/.grok/AGENTS.md", "", true},
 	} {
 		home, project, policy := testHome(t)
 		os.MkdirAll(filepath.Join(project, ".git"), 0o700)
@@ -182,29 +228,27 @@ func TestInstructionFiles(t *testing.T) {
 			put(t, filepath.Join(project, "CLAUDE.md"), "See @docs/one.md and `@docs/quoted.md`\n```\n@docs/fenced.md\n```\n")
 			put(t, filepath.Join(project, "docs", "one.md"), "and @import.md\n")
 		}
+		if c.file == "docs/linked.md" || c.file == "docs/referred.md" {
+			put(t, filepath.Join(project, "AGENTS.md"), "Follow these:\n@[The rules](docs/linked.md)\nand check @docs/referred.md first.\n")
+		}
 		name := filepath.Join(project, filepath.FromSlash(c.file))
 		if rest, ok := strings.CutPrefix(c.file, "~/"); ok {
 			name = filepath.Join(home, filepath.FromSlash(rest))
 		}
 		put(t, name, bad)
-		event := obj{"hook_event_name": "UserPromptSubmit", "cwd": filepath.Join(project, c.cwd), "prompt": "hello"}
-		switch c.agent {
-		case "gemini-cli":
-			event["hook_event_name"] = "BeforeAgent"
-		case "grok-build":
-			event["hook_event_name"] = "beforeSubmitPrompt"
-		}
+		event := promptOf(c.agent, filepath.Join(project, c.cwd), "hello")
+		agent := strings.Replace(c.agent, "grok-terminal", "grok-build", 1)
 		v := &fakeVault{}
-		out, _ := ask(t, c.agent, v, policy, event)
+		out, _ := ask(t, agent, v, policy, event)
 		if strings.Contains(out, unknownWord) {
 			t.Fatalf("%s: the answer holds the secret", c.agent)
 		}
-		if sent := strings.Contains(out, "instruction file") && strings.Contains(out, filepath.Base(c.file)) && strings.Contains(out, "in line 3"); sent != c.sent || !c.sent && out != "" {
+		if sent := strings.Contains(out, "instruction file") && strings.Contains(out, filepath.Base(c.file)) && strings.Contains(out, "in line 3"); sent != c.sent || !c.sent && !goesOn(c.agent, out) {
 			t.Errorf("%s with a secret in %s, started in %q: %q", c.agent, c.file, c.cwd, out)
 		}
 		// Taken out, the prompt goes through.
 		put(t, name, "# Rules\n\nThe test database: password: "+mask+"\n")
-		if out, _ := ask(t, c.agent, v, policy, event); out != "" {
+		if out, _ := ask(t, agent, v, policy, event); !goesOn(c.agent, out) {
 			t.Errorf("%s with a mask in %s: %q", c.agent, c.file, out)
 		}
 	}
@@ -282,13 +326,25 @@ func TestCallsThatBringInAFile(t *testing.T) {
 		{"grok build reads", "grok-build", file("beforeReadFile", "", "config.yaml"), "cannot be masked"},
 		{"grok build completes", "grok-build", file("beforeTabFileRead", "", "config.yaml"), "cannot be masked"},
 		{"grok build reads a clean file", "grok-build", file("beforeReadFile", "", "web/x.js"), ""},
+		{"grok build cats through the event for every tool", "grok-build", shell("preToolUse", "Shell", "cat config.yaml"), "cannot be masked"},
+		{"grok build writes", "grok-build", file("preToolUse", "Write", "config.yaml"), ""},
+		{"droid reads", "droid", file("PreToolUse", "Read", "config.yaml"), "cannot be masked"},
+		{"droid cats", "droid", shell("PreToolUse", "Execute", "cat known.txt"), "STRIPE_KEY"},
+		{"droid creates", "droid", file("PreToolUse", "Create", "config.yaml"), ""},
+		{"droid works beside a CLAUDE.md with a secret", "droid", file("PreToolUse", "Create", "api/new.go"), "CLAUDE.md"},
+		{"trae reads", "trae", file("PreToolUse", "Read", "config.yaml"), "cannot be masked"},
+		{"trae works beside a CLAUDE.md with a secret", "trae", file("PreToolUse", "Edit", "api/handler.go"), "CLAUDE.md"},
+		{"goose cats", "goose", shell("PreToolUse", "shell", "cat config.yaml"), "cannot be masked"},
+		{"auggie views", "auggie", file("PreToolUse", "read", "config.yaml"), "cannot be masked"},
+		{"qwen reads: its output is masked", "qwen-code", file("PreToolUse", "read_file", "config.yaml"), ""},
+		{"crush reads: its output is masked", "crush", file("PreToolUse", "view", "config.yaml"), ""},
 	} {
 		v := &fakeVault{}
 		out, _ := ask(t, c.agent, v, policy, c.event)
 		if strings.Contains(out, unknownWord) || strings.Contains(out, secret) {
 			t.Fatalf("%s: the answer holds the secret: %s", c.what, out)
 		}
-		if c.has == "" && out != "" || c.has != "" && !strings.Contains(out, c.has) {
+		if c.has == "" && !goesOn(c.agent, out) || c.has != "" && !strings.Contains(out, c.has) {
 			t.Errorf("%s: %q", c.what, out)
 		}
 		if c.has != "" && len(v.notes) == 0 {

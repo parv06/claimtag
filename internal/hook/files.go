@@ -44,6 +44,9 @@ type Files struct {
 	Exact []string
 	// Hops is how far a file that such a file names with "@" is followed.
 	Hops int
+	// Linked is set for a tool that puts in a file named as @[label](path) in
+	// such a file, and takes a plain @path for a reference.
+	Linked bool
 	// Commands are the folders with the texts behind "/name", relative to
 	// the folders of Above or with their full path.
 	Commands []string
@@ -422,7 +425,11 @@ func (r *fileCheck) imports(file, dir string, hops int) []string {
 		return nil
 	}
 	var out []string
-	for i, name := range mentions(inCode.ReplaceAllString(string(readFile(file, maxOwnSize)), " ")) {
+	named := mentions
+	if r.ev.Files.Linked {
+		named = linksIn
+	}
+	for i, name := range named(inCode.ReplaceAllString(string(readFile(file, maxOwnSize)), " ")) {
 		if i == maxInserted {
 			break
 		}
@@ -639,6 +646,17 @@ func geminiFiles(home string) Files {
 // Grok Build lists the files and rules of a prompt in the event itself.
 func grokFiles(attached []string) Files {
 	return Files{Unmasked: true, Mentions: true, Attached: attached, Top: []string{"AGENTS.md"}}
+}
+
+// grokTerminalFiles are those of Grok Build's Terminal UI. It has no page that
+// says what becomes of a file named with "@".
+func grokTerminalFiles(home string) Files {
+	names := []string{"AGENTS.md", "Agents.md", "AGENT.md", "CLAUDE.md", "Claude.md", "CLAUDE.local.md"}
+	f := Files{Unmasked: true, Mentions: true, Rooted: true, Above: append(names, ".grok/rules/**.md", ".claude/rules/**.md", ".cursor/rules/**.md", ".cursor/rules/**.mdc")}
+	for _, name := range names {
+		f.Exact = append(f.Exact, ownFiles(home, ".grok/"+name)...)
+	}
+	return f
 }
 
 func windsurfFiles(home string) Files {

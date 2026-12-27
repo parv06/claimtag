@@ -1,9 +1,6 @@
 package hook
 
-import (
-	"encoding/json"
-	"strings"
-)
+import "strings"
 
 // Adapters for GitHub Copilot, Grok Build, Gemini CLI, Windsurf and Kiro.
 // Each follows the tool's official hooks page as read on 25 December 2026.
@@ -17,11 +14,15 @@ const outputWarning = " A hook cannot change this tool's output here, so the ori
 // Source: https://docs.github.com/en/copilot/reference/hooks-reference
 //
 // The event's name is not in the event, so the hook file passes it with --event.
+//
+// Nothing listens to what a command answers to userPromptSubmitted. The event
+// after it, userPromptTransformed, shows the prompt as the model will get it,
+// and takes a changed text: the masks are put in there.
 
 func init() {
 	type copilotEvent struct {
 		Cwd      string `json:"cwd"`
-		Prompt   string `json:"prompt"`
+		Prompt   string `json:"transformedPrompt"`
 		ToolName string `json:"toolName"`
 		ToolArgs any    `json:"toolArgs"`
 		Result   any    `json:"toolResult"`
@@ -34,7 +35,7 @@ func init() {
 		Name: "copilot",
 		Parse: func(raw []byte, hint Hint) (Event, error) {
 			var c copilotEvent
-			if err := json.Unmarshal(raw, &c); err != nil {
+			if err := decode(raw, &c); err != nil {
 				return Event{}, err
 			}
 			if c.ToolName == "" {
@@ -44,8 +45,8 @@ func init() {
 			switch strings.ToLower(hint.Event) {
 			case "sessionstart":
 				ev.Kind = SessionStart
-			case "userpromptsubmitted", "userpromptsubmit":
-				ev.Kind, ev.Prompt = Prompt, c.Prompt
+			case "userprompttransformed":
+				ev.Kind, ev.Prompt, ev.Rewrite = Prompt, c.Prompt, true
 			case "pretooluse":
 				ev.Kind = PreTool
 				guessToolEvent(&ev, c.ToolName, object(c.ToolArgs))
@@ -72,6 +73,10 @@ func init() {
 				if d.Context != "" {
 					return jsonAnswer(map[string]any{"additionalContext": d.Context})
 				}
+			case Prompt:
+				if d.Replaced {
+					return jsonAnswer(map[string]any{"modifiedTransformedPrompt": d.OutputText})
+				}
 			case PreTool:
 				if d.Deny {
 					return jsonAnswer(map[string]any{"permissionDecision": "deny", "permissionDecisionReason": d.Reason})
@@ -83,7 +88,6 @@ func init() {
 						"additionalContext": d.Context})
 				}
 			}
-			// A command hook cannot stop or change a prompt in Copilot.
 			return Answer{}
 		},
 	}
@@ -91,7 +95,50 @@ func init() {
 
 // ---- Grok Build (formerly Cursor) ------------------------------------------
 //
-// Source: https://docs.grok.com/build/agents-window/hooks
+// Sources: https://docs.grok.com/build/agents-window/hooks for the Agents
+// Window, https://docs.grok.com/build/features/hooks for the Terminal UI.
+//
+// The two write their events differently, and the Terminal UI reads the hook
+// file of the Agents Window as well. The field with the event's name tells
+// which one is asking.
+
+// grokTerminal are the events of the Terminal UI, by their names in small
+// letters: it takes the names of three hook files.
+var grokTerminal = dialect{
+	name: "grok-build",
+	events: map[string]Kind{"sessionstart": SessionStart, "userpromptsubmit": Prompt, "beforesubmitprompt": Prompt,
+		"pretooluse": PreTool, "beforeshellexecution": PreTool, "beforemcpexecution": PreTool, "beforereadfile": PreTool,
+		"posttooluse": PostTool},
+	files: grokTerminalFiles,
+	deny:  decision("deny"),
+	stop:  decision("block"),
+}
+
+// aboutEvent are the fields of an event of the Terminal UI that say something
+// about it. Its page does not name the field of the prompt: when none of the
+// usual ones is there, every other text is taken for it.
+var aboutEvent = map[string]bool{"hookEventName": true, "sessionId": true, "cwd": true, "workspaceRoot": true, "transcriptPath": true, "timestamp": true, "model": true}
+
+func parseGrokTerminal(raw []byte, hint Hint) (Event, error) {
+	var m map[string]any
+	if err := decode(raw, &m); err != nil {
+		return Event{}, err
+	}
+	name := strings.ToLower(strings.ReplaceAll(str(m, "hookEventName"), "_", ""))
+	m["hookEventName"] = name
+	if grokTerminal.events[name] == Prompt && textField(m, promptFields) == "" {
+		var rest []string
+		for _, key := range sortedKeys(m) {
+			if !aboutEvent[key] {
+				rest = append(rest, stringsIn(m[key], 0)...)
+			}
+		}
+		m["prompt"] = strings.Join(rest, "\n")
+	}
+	ev, err := grokTerminal.parseMap(m, hint)
+	ev.Form = "terminal"
+	return ev, err
+}
 
 func init() {
 	type grokEvent struct {
@@ -113,10 +160,13 @@ func init() {
 		Name: "grok-build",
 		Parse: func(raw []byte, hint Hint) (Event, error) {
 			var g grokEvent
-			if err := json.Unmarshal(raw, &g); err != nil {
+			if err := decode(raw, &g); err != nil {
 				return Event{}, err
 			}
-			ev := Event{Cwd: g.Cwd, Tool: g.Event}
+			if g.Event == "" {
+				return parseGrokTerminal(raw, hint)
+			}
+			ev := Event{Cwd: g.Cwd, Tool: g.Event, Form: g.Event}
 			if ev.Cwd == "" && len(g.Roots) > 0 {
 				ev.Cwd = g.Roots[0]
 			}
@@ -149,7 +199,6 @@ func init() {
 				// is checked for an original, and as a path.
 				ev.Kind = PreTool
 				guessToolEvent(&ev, g.ToolName, object(g.Input))
-				ev.Tool = g.Event
 			case "preToolUse":
 				ev.Kind = PreTool
 				in := object(g.Input)
@@ -157,14 +206,15 @@ func init() {
 				if wd, _ := in["working_directory"].(string); wd != "" {
 					ev.Cwd = wd
 				}
-				ev.Tool = "preToolUse"
+				ev.Files = Files{Unmasked: true}
 			case "postToolUse":
 				guessToolEvent(&ev, g.ToolName, object(g.Input))
 				ev.Kind = PostTool
-				ev.Tool = "postToolUse:" + g.ToolName
+				// Only the output of MCP tools can be replaced.
+				ev.Fixed = !strings.HasPrefix(g.ToolName, "MCP:")
 				if s, ok := g.Output.(string); ok {
 					var decoded any
-					if json.Unmarshal([]byte(s), &decoded) == nil {
+					if decode([]byte(s), &decoded) == nil {
 						ev.Output = decoded
 					} else {
 						ev.Output = s
@@ -178,6 +228,9 @@ func init() {
 			return ev, nil
 		},
 		Render: func(ev Event, d Decision) Answer {
+			if ev.Form == "terminal" {
+				return grokTerminal.render(ev, d)
+			}
 			switch ev.Kind {
 			case SessionStart:
 				if d.Context != "" {
@@ -187,19 +240,27 @@ func init() {
 				if d.Deny {
 					return jsonAnswer(map[string]any{"continue": false, "user_message": d.Reason})
 				}
+				return jsonAnswer(map[string]any{"continue": true})
 			case PreTool:
 				if d.Deny {
 					return jsonAnswer(map[string]any{"permission": "deny", "user_message": d.Reason, "agent_message": d.Reason})
 				}
-			case PostTool:
-				if !d.Replaced {
-					break
+				// A hook that is told to block when it fails counts as failed
+				// without an answer. "allow" lets these events go on. For a
+				// command and a call of an MCP server the page leaves open
+				// whether it would skip the question to the user as well, so
+				// there is no answer to those.
+				if ev.Form != "beforeShellExecution" && ev.Form != "beforeMCPExecution" {
+					return jsonAnswer(map[string]any{"permission": "allow"})
 				}
-				if strings.HasPrefix(ev.Tool, "postToolUse:MCP:") {
+			case PostTool:
+				switch {
+				case !d.Replaced:
+				case ev.Fixed:
+					return jsonAnswer(map[string]any{"additional_context": "claimtag: this tool output holds " + d.what() + "." + outputWarning})
+				default:
 					return jsonAnswer(map[string]any{"updated_mcp_tool_output": d.Output, "additional_context": d.Context})
 				}
-				// Only the output of MCP tools can be replaced.
-				return jsonAnswer(map[string]any{"additional_context": "claimtag: this tool output holds " + d.what() + "." + outputWarning})
 			}
 			return Answer{}
 		},
@@ -229,7 +290,7 @@ func init() {
 		Name: "gemini-cli",
 		Parse: func(raw []byte, hint Hint) (Event, error) {
 			var g geminiEvent
-			if err := json.Unmarshal(raw, &g); err != nil {
+			if err := decode(raw, &g); err != nil {
 				return Event{}, err
 			}
 			ev := Event{Cwd: g.Cwd}
@@ -315,7 +376,7 @@ func init() {
 		Name: "windsurf",
 		Parse: func(raw []byte, hint Hint) (Event, error) {
 			var w devinEvent
-			if err := json.Unmarshal(raw, &w); err != nil {
+			if err := decode(raw, &w); err != nil {
 				return Event{}, err
 			}
 			ev := Event{Cwd: w.Cwd}
@@ -334,7 +395,7 @@ func init() {
 				ev.Files = Files{Unmasked: true}
 			case "PostToolUse":
 				guessToolEvent(&ev, w.ToolName, w.Input)
-				ev.Kind = PostTool
+				ev.Kind, ev.Fixed = PostTool, true
 				ev.Output = w.Response
 				if ev.Output == nil {
 					ev.Output = w.Output
@@ -387,7 +448,7 @@ func init() {
 		Name: "kiro",
 		Parse: func(raw []byte, hint Hint) (Event, error) {
 			var k kiroEvent
-			json.Unmarshal(raw, &k) // a prompt event may come without any JSON
+			decode(raw, &k) // a prompt event may come without any JSON
 			name := k.Event
 			if name == "" {
 				name = hint.Event
@@ -408,7 +469,7 @@ func init() {
 				ev.Files = Files{Unmasked: true}
 			case "PostToolUse":
 				guessToolEvent(&ev, k.ToolName, k.Input)
-				ev.Kind = PostTool
+				ev.Kind, ev.Fixed = PostTool, true
 				ev.Output = k.Response
 				if ev.Output == nil {
 					ev.Output = k.Output
