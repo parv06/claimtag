@@ -23,8 +23,13 @@ type systemSetup struct {
 	file func() string
 	// whole is the content of a file that is claimtag's alone. Without it the
 	// file may hold the hooks of others too, and hooks are claimtag's.
-	whole func(r runner) *object
+	// It names the file itself where something lies beside it.
+	whole func(r runner, file string) *object
 	hooks func(r runner) *object
+	// more are files that go with it and are claimtag's alone. apart takes what
+	// names them out of a file that others have added to.
+	more  func(r runner, file string) []hookFile
+	apart func(doc *object) bool
 	// pinned is set where switches of the tool have to be fixed as well: see
 	// pins.go.
 	pinned bool
@@ -37,9 +42,12 @@ var systemSetups = map[string]systemSetup{
 			return filepath.Join(hook.ClaudeManagedDir(), "managed-settings.d", "50-claimtag.json")
 		},
 		whole: claudeSystemSettings,
+		more:  moduleOfSystem,
+		apart: withoutModule,
 		notes: []string{
 			"these settings hold for every user of this machine, and a user's own settings cannot switch them off.",
 			"with them the output of a command that failed is masked too. The plugin alone can only end the turn before such output is sent. The plugin may stay; it brings the MCP server.",
+			"beside such settings Claude Code asks no module of a user about its own requests, such as those of /rename and /btw. So a module of claimtag's for every user goes with them, in a folder beside the settings.",
 			"the output of a command that you type with ! waits for your next prompt, so that claimtag can look at it first. Claude Code no longer answers to it at once.",
 			"the hooks stop the prompt or the tool call when the claimtag command is missing or fails. Take the file away before you remove claimtag.",
 			"when an organisation sends its settings from Anthropic's server or through device management, Claude Code reads those and passes over this file. /status shows which settings are in force.",
@@ -71,7 +79,7 @@ var systemSetups = map[string]systemSetup{
 // ownPart is what a file that claimtag has made for itself holds, as it is read
 // from one, and as text.
 func (s systemSetup) ownPart(r runner) (own *object, text string, err error) {
-	raw, err := writeObject(s.whole(r), nil)
+	raw, err := writeObject(s.whole(r, s.file()), nil)
 	if err != nil {
 		return nil, "", err
 	}
@@ -87,12 +95,26 @@ func (s systemSetup) wholeOut(name string) []change {
 		return []change{{path: s.file(), refused: err}}
 	}
 	f := hookFile{path: s.file(), key: "hooks", hooks: own.get("hooks")}
-	if doc, old, err := f.open(); err == nil && old != nil {
+	doc, old, err := f.open()
+	if err == nil && old != nil {
 		if f.outOf(doc); within(doc, own) {
 			return []change{{path: f.path, gone: true, was: &old, summary: []string{"delete this file: it holds the hooks for every user of this machine, and nothing else"}}}
 		}
 	}
-	return removalsFor([]hookFile{f}, scope{user: true})
+	changes := removalsFor([]hookFile{f}, scope{user: true})
+	if s.apart == nil || err != nil || old == nil || !s.apart(doc) {
+		return changes
+	}
+	// The hooks are out of doc already, and now what names the module is, too.
+	c := change{path: f.path, was: &old, mode: 0o644, summary: []string{"take claimtag's module out", "everything else in the file stays as it is"}}
+	if len(changes) > 0 && changes[0].refused == nil && !changes[0].gone {
+		c.summary = append([]string{changes[0].summary[0]}, c.summary...)
+		changes = changes[1:]
+	}
+	if c.content, err = writeObject(doc, old); err != nil {
+		c.refused = err
+	}
+	return append([]change{c}, changes...)
 }
 
 // fill puts everything but the hooks from own into doc. What else is in doc
@@ -170,8 +192,8 @@ func managedOnly(name string) (set, path string) {
 	return "", ""
 }
 
-func claudeSystemSettings(r runner) *object {
-	return obj(
+func claudeSystemSettings(r runner, file string) *object {
+	settings := obj(
 		"env", obj(hook.NoFileMentions, "1"),
 		hook.NoShellReply, false,
 		// The rules for the folders in every user's home. What one user
@@ -179,6 +201,11 @@ func claudeSystemSettings(r runner) *object {
 		"permissions", obj("deny", claudeHomeRules()),
 		"hooks", claudeHooks(r, false),
 	)
+	module := moduleSettings(file)
+	for _, k := range module.keys {
+		settings.set(k, module.get(k))
+	}
+	return settings
 }
 
 // claudeHomeRules are the deny rules for the folders that are protected for
@@ -242,7 +269,10 @@ func systemChanges(name, program string) ([]change, error) {
 		r.shell = hookSetups[name].windows
 	}
 	f := hookFile{path: s.file(), key: "hooks"}
-	var changes []change
+	var changes, more []change
+	if s.more != nil { // before the settings that name them
+		more = changesFor(s.more(r, s.file()), scope{user: true})
+	}
 	if s.whole == nil {
 		f.hooks = s.hooks(r)
 		changes = changesFor([]hookFile{f}, scope{user: true})
@@ -268,16 +298,17 @@ func systemChanges(name, program string) ([]change, error) {
 			c.refused = byHand(f.path, err, part)
 		case old == nil:
 			c.summary = []string{"new file: hooks for every user of this machine"}
-		case bytes.Equal(old, c.content):
-			return nil, nil
 		}
 		changes = []change{c}
+		if err == nil && bytes.Equal(old, c.content) {
+			changes = nil
+		}
 	}
 	for i := range changes {
 		changes[i].summary = append(changes[i].summary, below(strings.Split(strings.TrimRight(string(changes[i].content), "\n"), "\n"))...)
 	}
 	pins, _ := s.pinChanges()
-	changes = append(changes, pins...)
+	changes = slices.Concat(more, changes, pins)
 	for i := range changes {
 		changes[i].public, changes[i].mode = true, 0o644
 		if info, err := os.Stat(changes[i].path); err == nil && runtime.GOOS != "windows" && info.Mode().Perm()&0o004 == 0 {
@@ -361,6 +392,9 @@ func systemRemovals(names []string) (changes []change) {
 			changes = append(changes, removalsFor([]hookFile{f}, scope{user: true})...)
 		} else {
 			changes = append(changes, s.wholeOut(name)...)
+		}
+		if s.more != nil {
+			changes = append(changes, removalsFor(s.more(runner{agent: name, program: "claimtag"}, s.file()), scope{user: true})...)
 		}
 		changes = append(changes, s.unpinChanges()...)
 	}

@@ -11,6 +11,7 @@ hooks=/etc/claude-code/managed-settings.d/50-claimtag.json
 if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
     if [ -f "$hooks" ] && grep -q '"/usr/bin/claimtag"' "$hooks"; then
         rm -f "$hooks"
+        rm -rf /etc/claude-code/claimtag # the module that it names
         echo "claimtag: removed $hooks (the hooks of Claude Code for every user)"
     fi
     if [ -f /etc/codex/hooks.json ] && grep -q '/usr/bin/claimtag hook' /etc/codex/hooks.json; then

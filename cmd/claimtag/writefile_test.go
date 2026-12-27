@@ -296,7 +296,7 @@ func TestAFileThatCannotBeWrittenStopsNoOther(t *testing.T) {
 func TestAFileThatChangedAfterItWasReadIsLeftAlone(t *testing.T) {
 	home := scope{user: true, dir: atHome(t)}
 	dir := t.TempDir()
-	at(t, "claude-code", filepath.Join(dir, "50-claimtag.json"))
+	at(t, "claude-code", filepath.Join(dir, "claude-code", "managed-settings.d", "50-claimtag.json"))
 	at(t, "codex", filepath.Join(dir, "hooks.json"))
 	user := installOpts{user: true}
 	system := func(name string) ([]change, error) { return systemChanges(name, "/opt/claimtag") }

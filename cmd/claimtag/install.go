@@ -34,8 +34,10 @@ type change struct {
 	within string
 	// public is set for a file that every user of the machine has to read.
 	public bool
-	// gone is set for a file that is deleted.
-	gone bool
+	// gone is set for a file that is deleted. folder is one that claimtag has
+	// made for it, and that goes, too, when nothing is left in it.
+	gone   bool
+	folder string
 	// was is what the file held when the change was worked out: nothing when
 	// it was not there. The change is made only if the file still holds that.
 	was *[]byte
@@ -288,6 +290,9 @@ func toolChanges(name string, opts installOpts) (changes []change, more []string
 	more = switchedOffAt(name, at)
 	if name == "claude-code" {
 		changes, left, err := claudeChanges(opts, program, at)
+		if err == nil && opts.user && opts.settings == "" && !pluginSwitchedOn(at) {
+			changes = append(changes, changesFor(moduleOfUser(runnerFor(name, program, at), at), at)...)
+		}
 		return changes, append(more, left...), err
 	}
 	if !opts.user && hookSetups[name].pluginOnly {
@@ -358,6 +363,7 @@ func removals(name string, opts installOpts) ([]change, error) {
 		}
 		files := hookPlaces(n, at)
 		if n == "claude-code" && opts.settings != "" {
+			files = files[:1] // the module is not in there
 			files[0].path = opts.settings
 		}
 		some := removalsFor(files, at)
@@ -600,6 +606,12 @@ func (f hookFile) claude(doc *object, hooks bool) (summary, more []string, err e
 	return summary, nil, nil
 }
 
+// pluginSwitchedOn says whether the plugin is, in the user's own settings.
+func pluginSwitchedOn(at scope) bool {
+	doc, _, err := setupFiles("claude-code", "claimtag", at)[0].open()
+	return err == nil && claudePlugin(doc)
+}
+
 // claudePlugin says whether the claimtag plugin is switched on in a settings
 // file of Claude Code.
 func claudePlugin(doc *object) bool {
@@ -608,9 +620,15 @@ func claudePlugin(doc *object) bool {
 		return false
 	}
 	for _, name := range plugins.keys {
-		if strings.HasPrefix(name, "claimtag@") && plugins.get(name) == true {
+		if isPlugin(name) && plugins.get(name) == true {
 			return true
 		}
 	}
 	return false
+}
+
+// isPlugin says whether a name in enabledPlugins is that of the plugin with the
+// hooks. The module that goes with hooks in the settings has the other one.
+func isPlugin(name string) bool {
+	return strings.HasPrefix(name, "claimtag@") && name != userModule
 }

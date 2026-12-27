@@ -69,7 +69,7 @@ describe('a request to a model', () => {
       const { world } = await host();
       const e = post(BODY, url);
       assert.deepEqual(await world.fetch(e), { value: { status: 200 } });
-      assert.deepEqual(world.asked.map(({ argv, stdin }) => [argv.slice(1), stdin]), [[['filter', '--request', '--agent', 'claude-code'], BODY]]);
+      assert.deepEqual(world.asked.map(({ argv, stdin }) => [argv, stdin]), [[[process.env.CLAIMTAG_PROGRAM, 'filter', '--request', '--agent', 'claude-code'], BODY]]);
       assert.equal(world.sent.length, 1);
       const [{ init, ...rest }] = world.sent;
       assert.deepEqual(rest, { url });

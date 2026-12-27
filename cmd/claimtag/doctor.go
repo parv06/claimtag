@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -317,7 +318,7 @@ func (d *doctor) agents() {
 		plugin := false
 		if plugins, ok := settings["enabledPlugins"].(map[string]any); ok {
 			for name, on := range plugins {
-				if strings.HasPrefix(name, "claimtag@") && on == true {
+				if isPlugin(name) && on == true {
 					plugin = true
 				}
 			}
@@ -338,6 +339,7 @@ func (d *doctor) agents() {
 			d.switches("claude-code")
 			d.managedOnly("claude-code")
 		}
+		d.claudeModule(settings, plugin, hooks, system)
 		have := map[string]bool{}
 		if perms, ok := settings["permissions"].(map[string]any); ok {
 			if deny, ok := perms["deny"].([]any); ok {
@@ -371,7 +373,7 @@ func (d *doctor) agents() {
 		if d.onPath("claude") {
 			v := d.run("claude", "--version")
 			if parsed, older := olderThan(v, minClaudeCode); parsed && older {
-				d.add("warn", "Claude Code "+versionRE.FindString(v)+" is older than 2.1.332: it asks no hook about the commands inside a skill, and before 2.1.295 it carries on with an action when a hook fails",
+				d.add("warn", "Claude Code "+versionRE.FindString(v)+" is older than 2.1.332: it asks no hook about the commands inside a skill, before 2.1.321 it shows its own requests to no module, and before 2.1.295 it carries on with an action when a hook fails",
 					"Update Claude Code.")
 			} else if parsed {
 				d.add("ok", "Claude Code "+versionRE.FindString(v)+" stops the action when a hook fails", "")
@@ -465,6 +467,9 @@ func (d *doctor) hooked(name string) bool {
 	for _, at := range d.scopes() {
 		here := false
 		for _, f := range hookPlaces(name, at) {
+			if f.says != "" {
+				continue // no hook: see claudeModule
+			}
 			program, ok := f.startedBy()
 			if !ok {
 				// Hooks that the owner has put in by hand, beside comments.
@@ -489,7 +494,8 @@ func (d *doctor) hooked(name string) bool {
 			}
 			if !here {
 				d.add("ok", title+": hooks are set up "+where+". "+whenGone(name, at.user), "")
-				if changes := changesFor(setupFiles(name, program, at), at); len(changes) > 0 {
+				files := slices.DeleteFunc(setupFiles(name, program, at), func(f hookFile) bool { return f.says != "" })
+				if len(changesFor(files, at)) > 0 {
 					again := "claimtag agents install " + name
 					if at.user {
 						again += " --user"

@@ -134,8 +134,12 @@ type hookFile struct {
 	// beside is what else the file needs.
 	beside *object
 	// whole makes the content of a file that is claimtag's alone: a plugin, for
-	// a tool that starts no program for a hook. Nothing above is set then.
-	whole func() ([]byte, error)
+	// a tool that starts no program for a hook, or a part of one. Nothing above
+	// is set then. says is what the person is told of the file when it is new,
+	// and folder the one that claimtag makes for all files of the plugin.
+	whole  func() ([]byte, error)
+	says   string
+	folder string
 }
 
 // hookSetup is what claimtag knows about the hooks of one AI tool.
@@ -272,7 +276,11 @@ var hookSetups = map[string]hookSetup{
 		programs: []string{"claude"}, folders: []string{".claude"}, pluginOnly: true, windows: noShell,
 		off: []string{"disableAllHooks=true"}, offIn: []string{".claude/settings.json", ".claude/settings.local.json"}, moves: [2]string{"CLAUDE_CONFIG_DIR", ".claude"},
 		files: func(r runner, at scope) []hookFile {
-			return []hookFile{{path: filepath.Join(at.movable("CLAUDE_CONFIG_DIR", ".claude"), "settings.json"), key: "hooks", hooks: claudeHooks(r, true)}}
+			settings := hookFile{path: filepath.Join(at.movable("CLAUDE_CONFIG_DIR", ".claude"), "settings.json"), key: "hooks", hooks: claudeHooks(r, true)}
+			if !at.user {
+				return []hookFile{settings}
+			}
+			return append([]hookFile{settings}, moduleOfUser(r, at)...)
 		},
 	},
 
@@ -968,7 +976,7 @@ func (f hookFile) open() (doc *object, raw []byte, err error) {
 }
 
 func (f hookFile) newChange(at scope) change {
-	c := change{path: f.path, mode: 0o600}
+	c := change{path: f.path, mode: 0o600, folder: f.folder}
 	if !at.user {
 		c.mode, c.within = 0o644, at.dir
 	}
@@ -997,7 +1005,7 @@ func (f hookFile) pluginChange(at scope) (c change, needed bool) {
 		err = nil
 	}
 	is := len(bytes.TrimSpace(raw)) > 0
-	if _, ours := pluginProgram(raw); err == nil && is && !ours {
+	if err == nil && is && !f.isOurs(raw) {
 		err = errors.New("a file of that name is there already, and it is not claimtag's. Take it away and run this command again")
 	}
 	if err == nil {
@@ -1006,6 +1014,8 @@ func (f hookFile) pluginChange(at scope) (c change, needed bool) {
 	switch {
 	case err != nil:
 		c.refused = fmt.Errorf("%s was left alone: %w", f.path, err)
+	case !is && f.says != "":
+		c.summary = []string{f.says}
 	case !is:
 		c.summary = []string{"new file: claimtag's plugin"}
 	case bytes.Equal(raw, c.content):
@@ -1078,7 +1088,7 @@ func removalsFor(files []hookFile, at scope) []change {
 		c := f.newChange(at)
 		if f.whole != nil {
 			raw, err := os.ReadFile(f.path)
-			if _, ours := pluginProgram(raw); !ours && !cannotTell(err) {
+			if !f.isOurs(raw) && !cannotTell(err) {
 				continue
 			}
 			c.was, c.gone, c.summary = &raw, true, []string{"delete this file: it is claimtag's plugin"}

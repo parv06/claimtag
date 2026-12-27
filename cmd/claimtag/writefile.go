@@ -144,7 +144,11 @@ func writeChange(c change, target string) error {
 		if err := os.Remove(target); err != nil {
 			return err
 		}
-		dropEmpty(filepath.Dir(target))
+		if c.folder != "" {
+			dropUpTo(filepath.Dir(target), c.folder)
+		} else {
+			dropEmpty(filepath.Dir(target))
+		}
 		fmt.Println("deleted " + c.path)
 		return nil
 	}
@@ -165,6 +169,14 @@ func writeChange(c change, target string) error {
 	}
 	fmt.Println("wrote " + c.path)
 	return nil
+}
+
+// dropUpTo deletes a folder and those above it as long as they are empty. top is
+// the last one: the folder that claimtag made for a plugin.
+func dropUpTo(dir, top string) {
+	for os.Remove(dir) == nil && dir != top && dir != filepath.Dir(dir) {
+		dir = filepath.Dir(dir)
+	}
 }
 
 // dropEmpty deletes the folders of a plugin that claimtag made, when they are

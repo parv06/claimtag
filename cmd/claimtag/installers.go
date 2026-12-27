@@ -48,9 +48,11 @@ var installers = map[string]installer{
 			"the rules stop reads the hook never sees: a file brought in as editor context, or a path pasted into a prompt. (A prompt that names a protected path with @ is stopped by the hook as well.)",
 			"the plugin's hooks stop the prompt or the tool call when the claimtag command is missing, crashes or runs out of time. That needs Claude Code 2.1.332 or newer. If it ever locks you out: put the claimtag command back on PATH, or run 'claude plugin disable claimtag'.",
 			"a plugin cannot mask the output of a command that failed; it ends the turn before such output is sent. Hooks for the whole machine can: 'claimtag agents install claude-code --system'.",
+			"the plugin's module takes secrets out of requests about which Claude Code asks no hook, such as those of /rename and /btw. Where an administrator has settings for this machine, or with a Team or Enterprise login, Claude Code asks only the module that --system sets up.",
 		},
 		userNotes: []string{
-			"these hooks do what the plugin does. What only the plugin brings is the MCP server, with which Claude can ask for a mask by name.",
+			"these hooks, and the module that goes with them, do what the plugin does. What only the plugin brings is the MCP server, with which Claude can ask for a mask by name.",
+			"the module takes secrets out of requests about which Claude Code asks no hook, such as those of /rename and /btw. Where an administrator has settings for this machine, or with a Team or Enterprise login, Claude Code asks only the module that --system sets up.",
 			"they cannot mask the output of a command that failed; they end the turn before such output is sent. Hooks for the whole machine can: 'claimtag agents install claude-code --system'.",
 		},
 	},

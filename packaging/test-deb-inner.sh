@@ -93,6 +93,9 @@ hooks=/etc/claude-code/managed-settings.d/50-claimtag.json
 check "every user can read them, and root alone can change them" sh -c "[ \"\$(stat -c '%U %a' $hooks /etc/codex/hooks.json /etc/codex/requirements.toml | sort -u)\" = 'root 644' ]"
 check "the switches of Codex that the hooks need are fixed" sh -c 'grep -q "^hooks = true" /etc/codex/requirements.toml && grep -q "^unified_exec = false" /etc/codex/requirements.toml && grep -q "^memories = false" /etc/codex/requirements.toml'
 check "they name the program with its full path" grep -q '"/usr/bin/claimtag"' $hooks
+module=/etc/claude-code/claimtag
+check "the module for every user is where the settings say" sh -c "grep -qF '\"path\": \"$module\"' $hooks && grep -q '^const PROGRAM = \"/usr/bin/claimtag\"' $module/requests/hooks/register.js"
+check "every user can read the module, and root alone can change it" sh -c "[ \"\$(find $module -type d -exec stat -c '%F %U %a' {} + | sort -u)\" = 'directory root 755' ] && [ \"\$(find $module ! -type d -exec stat -c '%F %U %a' {} + | sort -u)\" = 'regular file root 644' ]"
 echo '{}' > /etc/claude-code/managed-settings.d/60-other.json
 # Somebody else's hook stands in the file that Codex has for everybody.
 sed -i '0,/"PreToolUse": \[/s||"PreToolUse": [ { "matcher": "^Bash$", "hooks": [ { "type": "command", "command": "/opt/audit" } ] },|' /etc/codex/hooks.json
@@ -104,6 +107,7 @@ dpkg -r claimtag >/t/remove.log 2>&1 && ok "dpkg -r" || { bad "dpkg -r"; cat /t/
 deny  "programs are gone" sh -c 'command -v claimtag || command -v claimtagd'
 check "vault is kept" test -f /var/lib/claimtag/vault.json
 deny  "the hooks of Claude Code are gone with the program they name" test -e $hooks
+deny  "and so is the module" test -e $module
 check "a settings file of somebody else stays" test -f /etc/claude-code/managed-settings.d/60-other.json
 deny  "claimtag's hooks for Codex are gone too" grep -q claimtag /etc/codex/hooks.json
 check "a hook of somebody else for Codex stays" grep -q /opt/audit /etc/codex/hooks.json

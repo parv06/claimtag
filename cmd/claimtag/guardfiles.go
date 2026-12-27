@@ -101,6 +101,11 @@ func (g *guardFiles) build() {
 		}
 		if system, ok := systemSetups[name]; ok {
 			add(system.file(), name, false)
+			if system.more != nil {
+				for _, f := range system.more(runner{agent: name, program: "claimtag"}, system.file()) {
+					add(f.path, name, true)
+				}
+			}
 			if pins := system.pins(); pins != "" {
 				add(pins, name, false)
 			}
@@ -415,7 +420,7 @@ func ownEntries(path string, raw []byte) (found map[ownEntry]int, readable bool)
 	walk(doc, "", "")
 	if plugins, _ := doc.get("enabledPlugins").(*object); plugins != nil && claudePlugin(doc) {
 		for _, name := range plugins.keys {
-			if strings.HasPrefix(name, "claimtag@") && plugins.get(name) == true {
+			if isPlugin(name) && plugins.get(name) == true {
 				add("enabledPlugins", "", name)
 			}
 		}

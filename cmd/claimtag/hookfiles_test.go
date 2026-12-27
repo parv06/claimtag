@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -382,8 +383,8 @@ func TestHooksGoInAndOut(t *testing.T) {
 				t.Fatalf("%s: %v\n%s", name, err, out)
 			}
 			for path, text := range filesIn(t, at.dir) {
-				if files[0].whole != nil {
-					continue // JavaScript
+				if ext := filepath.Ext(path); ext == ".js" || ext == ".mjs" || ext == ".ts" {
+					continue
 				}
 				if !json.Valid([]byte(text)) || !strings.HasSuffix(text, "}\n") {
 					t.Errorf("%s: %s is no JSON:\n%s", name, path, text)
@@ -400,16 +401,26 @@ func TestHooksGoInAndOut(t *testing.T) {
 					t.Errorf("%s: after a move %s says\n%s", name, path, text)
 				}
 			}
-			if program, ok := moved[len(moved)-1].startedBy(); !ok || program != "/usr/bin/claimtag" {
-				t.Errorf("%s: the hooks are said to start %q (%v)", name, program, ok)
+			starts := map[string]int{}
+			for _, f := range moved {
+				if program, ok := f.startedBy(); ok {
+					starts[program]++
+				}
+			}
+			want := 1
+			if name == "claude-code" { // the hooks, and the module beside them
+				want = 2
+			}
+			if !maps.Equal(starts, map[string]int{"/usr/bin/claimtag": want}) {
+				t.Errorf("%s: the hooks are said to start %v", name, starts)
 			}
 			quiet(t, func() error { return applyChanges(removalsFor(moved, at), true) })
 			if left := filesIn(t, at.dir); len(left) != 0 {
 				t.Errorf("%s left behind %v", name, left)
 			}
-			if name == "goose" {
-				if _, err := os.Stat(at.in(".agents/plugins/claimtag")); err == nil {
-					t.Error("goose: the folder of the plugin is still there")
+			for _, folder := range []string{".agents/plugins/claimtag", ".claude/skills/claimtag"} {
+				if _, err := os.Stat(at.in(folder)); err == nil {
+					t.Errorf("%s: the folder of the plugin is still there: %s", name, folder)
 				}
 			}
 		}
@@ -582,7 +593,7 @@ func TestUserSettingsOfClaudeCode(t *testing.T) {
 	os.MkdirAll(filepath.Dir(path), 0o755)
 	os.WriteFile(path, []byte("{\n  \"model\": \"x\",\n  \"hooks\": {\n    \"Stop\": [\n      {\n        \"hooks\": []\n      }\n    ]\n  }\n}\n"), 0o600)
 	changes, more, err := toolChanges("claude-code", installOpts{user: true})
-	if err != nil || len(changes) != 1 || len(more) != 0 {
+	if err != nil || len(changes) != 1+3 || len(more) != 0 { // the settings, and the module in three files
 		t.Fatal(changes, more, err)
 	}
 	quiet(t, func() error { return applyChanges(changes, true) })
@@ -599,9 +610,9 @@ func TestUserSettingsOfClaudeCode(t *testing.T) {
 		t.Errorf("a second run: %v %v", c, err)
 	}
 
-	// Taking out: the hooks go, the rules stay.
+	// Taking out: the hooks and the module go, the rules stay.
 	out, err := removals("claude-code", installOpts{user: true})
-	if err != nil || len(out) != 1 || out[0].gone {
+	if err != nil || len(out) != 1+3 || out[0].gone || !out[1].gone || !out[2].gone || !out[3].gone {
 		t.Fatal(out, err)
 	}
 	quiet(t, func() error { return applyChanges(out, true) })
@@ -616,10 +627,22 @@ func TestUserSettingsOfClaudeCode(t *testing.T) {
 	if err != nil || len(changes) != 1 || len(more) != 1 || strings.Contains(string(changes[0].content), `"PreToolUse"`) {
 		t.Errorf("%v %v %v", changes, more, err)
 	}
+	// That entry is about the module alone: the hooks are needed.
+	os.WriteFile(path, []byte(`{"enabledPlugins":{"claimtag@skills-dir":true}}`), 0o600)
+	changes, more, err = toolChanges("claude-code", installOpts{user: true})
+	if err != nil || len(changes) != 1+3 || len(more) != 0 || !strings.Contains(string(changes[0].content), `"PreToolUse"`) {
+		t.Errorf("%v %v %v", changes, more, err)
+	}
 	// Another folder for its settings.
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, "elsewhere"))
-	if changes, _, _ = toolChanges("claude-code", installOpts{user: true}); len(changes) != 1 || changes[0].path != filepath.Join(home, "elsewhere", "settings.json") {
-		t.Errorf("%v", changes)
+	changes, _, _ = toolChanges("claude-code", installOpts{user: true})
+	if len(changes) != 1+3 || changes[0].path != filepath.Join(home, "elsewhere", "settings.json") {
+		t.Fatalf("%v", changes)
+	}
+	for _, c := range changes[1:] {
+		if !strings.HasPrefix(c.path, filepath.Join(home, "elsewhere", "skills", "claimtag")+string(filepath.Separator)) {
+			t.Errorf("the module goes to %s", c.path)
+		}
 	}
 }
 

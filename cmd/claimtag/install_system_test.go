@@ -40,14 +40,20 @@ func TestSystemSettingsOfClaudeCode(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "claude-code", "managed-settings.d", "50-claimtag.json")
 	at(t, "claude-code", file)
 	changes, err := systemChanges("claude-code", "/usr/bin/claimtag")
-	if err != nil || len(changes) != 1 {
+	if err != nil || len(changes) != 4+1 || changes[4].path != file { // the module first, and then what names it
 		t.Fatal(changes, err)
 	}
 	if err := applyChanges(changes, true); err != nil {
 		t.Fatal(err)
 	}
 	if runtime.GOOS != "windows" {
-		for _, p := range []string{file, filepath.Dir(file), filepath.Dir(filepath.Dir(file))} {
+		public := []string{file, filepath.Dir(file), filepath.Dir(filepath.Dir(file))}
+		for _, c := range changes[:4] {
+			for p := c.path; p != filepath.Dir(filepath.Dir(file)); p = filepath.Dir(p) {
+				public = append(public, p)
+			}
+		}
+		for _, p := range public {
 			if info, err := os.Stat(p); err != nil || info.Mode().Perm()&0o444 != 0o444 {
 				t.Errorf("%s cannot be read by every user: %v %v", p, info.Mode(), err)
 			}
@@ -83,8 +89,76 @@ func TestSystemSettingsOfClaudeCode(t *testing.T) {
 	if again, err := systemChanges("claude-code", "/usr/bin/claimtag"); err != nil || len(again) != 0 {
 		t.Errorf("a second run would write again: %v %v", again, err)
 	}
-	if moved, err := systemChanges("claude-code", "/usr/local/bin/claimtag"); err != nil || len(moved) != 1 {
+	// The settings and the module name the program.
+	if moved, err := systemChanges("claude-code", "/usr/local/bin/claimtag"); err != nil || len(moved) != 2 {
 		t.Errorf("a program in another place changes nothing: %v %v", moved, err)
+	}
+}
+
+// Claude Code takes the module for the organisation's own only when each file
+// leads to the next one: the settings to the marketplace, that to the plugin,
+// and that to the module.
+func TestModuleForEveryUser(t *testing.T) {
+	top := filepath.Join(t.TempDir(), "claude-code")
+	at(t, "claude-code", filepath.Join(top, "managed-settings.d", "50-claimtag.json"))
+	changes, err := systemChanges("claude-code", "/usr/bin/claimtag")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := quiet(t, func() error { return applyChanges(changes, true) }); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	in := func(doc map[string]any, keys ...string) any {
+		var v any = doc
+		for _, k := range keys {
+			m, ok := v.(map[string]any)
+			if !ok {
+				t.Fatalf("no %v in %v", keys, doc)
+			}
+			v = m[k]
+		}
+		return v
+	}
+	settings := readDoc(t, filepath.Join(top, "managed-settings.d", "50-claimtag.json"))
+	source, _ := in(settings, "extraKnownMarketplaces", systemMarket, "source").(map[string]any)
+	market, _ := source["path"].(string)
+	if source["source"] != "directory" || !filepath.IsAbs(market) || filepath.Dir(market) != top {
+		t.Fatalf("the marketplace is %v", source)
+	}
+	if in(settings, "enabledPlugins", systemPlugin+"@"+systemMarket) != true {
+		t.Errorf("the plugin is not switched on: %v", settings["enabledPlugins"])
+	}
+	list := readDoc(t, filepath.Join(market, ".claude-plugin", "marketplace.json"))
+	entry, _ := in(list, "plugins").([]any)[0].(map[string]any)
+	rel, _ := entry["source"].(string)
+	if list["name"] != systemMarket || entry["name"] != systemPlugin || !strings.HasPrefix(rel, "./") {
+		t.Fatalf("the list says %v", list)
+	}
+	plugin := filepath.Join(market, filepath.FromSlash(rel))
+	if doc := readDoc(t, filepath.Join(plugin, ".claude-plugin", "plugin.json")); doc["name"] != systemPlugin {
+		t.Errorf("the plugin is called %v", doc["name"])
+	}
+	modules, _ := in(readDoc(t, filepath.Join(plugin, "hooks", "hooks.json")), "modules").([]any)
+	if len(modules) != 1 {
+		t.Fatalf("modules: %v", modules)
+	}
+	raw, err := os.ReadFile(filepath.Join(plugin, "hooks", filepath.FromSlash(modules[0].(string))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(raw), "\nconst PROGRAM = \"/usr/bin/claimtag\"\n") != 1 || !strings.Contains(string(raw), "claimtag agents remove claude-code --system\n") {
+		t.Errorf("the module begins\n%.600s", raw)
+	}
+
+	// Nothing of it stays, and what others have put beside it does.
+	other := filepath.Join(top, "managed-settings.d", "60-other.json")
+	os.WriteFile(other, []byte("{}\n"), 0o644)
+	if out, err := quiet(t, func() error { return applyChanges(systemRemovals([]string{"claude-code"}), true) }); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	left := filesIn(t, top)
+	if _, err := os.Stat(market); err == nil || len(left) != 1 {
+		t.Errorf("left behind: %v (%v)", left, err)
 	}
 }
 
@@ -112,9 +186,10 @@ func TestWhatOthersPutIntoTheSystemFile(t *testing.T) {
 	set("/opt/old/claimtag")
 	raw, _ := os.ReadFile(file)
 	for old, more := range map[string]string{
-		"{\n":                 "{\n  \"companyAnnouncements\": [\"hello\"],\n",
-		"\"PreToolUse\": [\n": "\"PreToolUse\": [\n      {\"hooks\": [{\"type\": \"command\", \"command\": \"/opt/audit\"}]},\n",
-		"\"deny\": [\n":       "\"deny\": [\n      \"Read(/srv/**)\",\n",
+		"\"enabledPlugins\": {\n": "\"enabledPlugins\": {\n    \"ours@company\": true,\n",
+		"{\n":                     "{\n  \"companyAnnouncements\": [\"hello\"],\n",
+		"\"PreToolUse\": [\n":     "\"PreToolUse\": [\n      {\"hooks\": [{\"type\": \"command\", \"command\": \"/opt/audit\"}]},\n",
+		"\"deny\": [\n":           "\"deny\": [\n      \"Read(/srv/**)\",\n",
 	} {
 		if !strings.Contains(string(raw), old) {
 			t.Fatalf("no %q in %s", old, raw)
@@ -134,7 +209,7 @@ func TestWhatOthersPutIntoTheSystemFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	now, _ = os.ReadFile(file)
-	if text := string(now); strings.Contains(text, "claimtag") || strings.Count(text, "hello")+strings.Count(text, "/opt/audit")+strings.Count(text, "Read(/srv/**)") != 3 {
+	if text := string(now); strings.Contains(text, "claimtag") || strings.Count(text, "hello")+strings.Count(text, "/opt/audit")+strings.Count(text, "Read(/srv/**)")+strings.Count(text, "ours@company") != 4 {
 		t.Errorf("after the removal:\n%s", now)
 	}
 }
