@@ -1,6 +1,7 @@
 package hook
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -498,10 +499,18 @@ var openedAfterAll = []string{
 	"echo !zz <<'EOF'\nx &'\nEOF\ngrep -r 'x y' ~",
 }
 
+// foundByShells are lines that TestAgainstShells has found. They stand apart: a
+// line more above gives that test other random lines from the same number.
+var foundByShells = []string{
+	`{ echo -r x ~}|xargs grep`,
+	`{ echo -r x ~; e} | xargs grep`,
+	`{grep -r x ~}`,
+}
+
 func TestNamesThatAreOpenedAfterAll(t *testing.T) {
 	home, project, policy := testHome(t)
 	fill := fillPaths(home, project)
-	for _, command := range openedAfterAll {
+	for _, command := range slices.Concat(openedAfterAll, foundByShells) {
 		event := fill.Replace(sh(inProject, command))
 		if out := Run("claude-code", []byte(event), Hint{}, &fakeVault{}, policy).Stdout; !strings.Contains(string(out), `"deny"`) {
 			t.Errorf("not refused: %q", command)
