@@ -46,7 +46,7 @@ This is the way that is used most, since it is what the tool is for. Two layers 
 
 **A gate** stands in front of the service of the model. The tool is given its address in place of the service's, and every text it sends is searched on the way. For a gate it does not matter whether a hook was told.
 
-- **Closed, with hooks:** the ordinary ways a file, a command's output or a prompt reaches the model. In Claude Code, with the module, also a side question, a recap and a name for the session. That was seen with the real Claude Code, Codex and Gemini CLI and a stand-in for the model. For the other tools it is tested against what their pages say, and not with the program.
+- **Closed, with hooks:** the ordinary ways a file, a command's output or a prompt reaches the model. In Claude Code, with the module, also a side question, a recap and a name for the session. That was seen with the real Claude Code, Codex, Gemini CLI, OpenCode, Kilo Code and Cline, and a stand-in for the model. For the other tools it is tested against what their pages say, and not with the program.
 - **Closed, with a gate:** everything the tool sends as text to the address that the gate stands in front of. That includes a side question, a summary, a title, a question to a smaller model about which model to use, and the other requests that a tool makes by itself and tells no hook about.
 - **Open:**
   - **What no hook is told of, when there is no gate:** a side question in Claude Code where its module does not run, what a command in Codex prints before it has ended, what an editor adds to a prompt. Several tools do not let a hook change output either: claimtag refuses to have a file with a secret in it opened there, and a secret that a command prints in another way goes out.
