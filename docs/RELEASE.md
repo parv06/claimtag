@@ -20,7 +20,7 @@ No release has been made yet, so the release workflow has never run on GitHub. I
 - [ ] `packaging/test-postgres.sh` passes. It needs Docker, `psql` and `openssl`: it starts PostgreSQL in a throwaway container with a test certificate and runs queries, cancels, refusals and the password guard through the broker.
 - [ ] `packaging/test-units.sh`, `packaging/test-guard.sh`, `packaging/test-clipboard.sh`, `packaging/test-tpm.sh` and `packaging/test-vcs.sh` pass. They need Docker too.
 - [ ] `packaging/test-clipboard-gnome.sh` passes on a machine that has GNOME Shell. It starts a second GNOME Shell without a screen, with a home folder and message buses of its own, and runs the clipboard commands against the window manager's keeper of the clipboard.
-- [ ] `packaging/test-agents.sh`, `packaging/test-isolation.sh`, `packaging/test-vscode.sh` and `packaging/test-jetbrains.sh` pass. They need Docker and the programs that they are about: Claude Code, Codex and Gemini CLI, VS Code, and the IDE that Gradle fetches for the plugin's build.
+- [ ] `packaging/test-agents.sh`, `packaging/test-isolation.sh`, `packaging/test-vscode.sh` and `packaging/test-jetbrains.sh` pass. They need Docker and the programs that they are about: Claude Code, Codex, Gemini CLI, Cline, OpenCode and Kilo Code, VS Code, and the IDE that Gradle fetches for the plugin's build.
 - [ ] `packaging/test-shells.sh 300 SEED` passes with a seed that has not been used yet.
 - [ ] `scripts/repro-check.sh` says "the same".
 

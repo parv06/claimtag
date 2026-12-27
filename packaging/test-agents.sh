@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs real AI coding tools with claimtag's hooks and looks at what they send.
 #
-#   sh packaging/test-agents.sh claude|codex|gemini|cline [SET-UP:] [SCENARIO...]
+#   sh packaging/test-agents.sh claude|codex|gemini|cline|opencode|kilo [SET-UP:] [SCENARIO...]
 #
 # SCENARIO is a part of its name, and SET-UP: one way to protect the tool, such
 # as "gate:". Without them everything is played. With GATE_WEB=off the gates
@@ -54,7 +54,29 @@ cline)
     fi
     set -- -v "$(dirname "$(dirname "$bin")")":/opt/cline:ro "$image" sh /agents/inside.sh cline "$@"
     ;;
-*) echo "usage: sh packaging/test-agents.sh claude|codex|gemini|cline [SET-UP:] [SCENARIO...]" >&2; exit 2 ;;
+opencode | kilo)
+    case $tool in
+    opencode) title=OpenCode package=opencode-linux- ;;
+    kilo) title="Kilo Code" package=@kilocode/cli-linux- ;;
+    esac
+    bin=$(command -v "$tool" || true)
+    [ -n "$bin" ] || { echo "$title is not installed here: nothing was tested."; exit 0; }
+    bin=$(readlink -f "$bin")
+    # npm installs a script that starts the program out of a package beside it.
+    if [ "$(dd if="$bin" bs=1 skip=1 count=3 2>/dev/null)" != ELF ]; then
+        beside=$(dirname "$(dirname "$bin")")
+        bin=
+        for folder in "$beside/node_modules/$package"* "$beside/../$package"* "$beside/../../$package"*; do
+            [ -n "$bin" ] || [ ! -x "$folder/bin/$tool" ] || bin=$(readlink -f "$folder/bin/$tool")
+        done
+        [ -n "$bin" ] || { echo "the program of $title was not found beside its start script" >&2; exit 2; }
+    fi
+    set -- -v "$(dirname "$bin")":/opt/$tool/bin:ro "$image" sh /agents/inside.sh "$tool" "$@"
+    # Both search with ripgrep, and download it where there is none.
+    rg=$(command -v rg || true)
+    [ -z "$rg" ] || set -- -v "$(readlink -f "$rg")":/usr/local/bin/rg:ro "$@"
+    ;;
+*) echo "usage: sh packaging/test-agents.sh claude|codex|gemini|cline|opencode|kilo [SET-UP:] [SCENARIO...]" >&2; exit 2 ;;
 esac
 ct=$(mktemp -d)
 trap 'rm -r "$ct"' EXIT

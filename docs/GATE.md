@@ -84,11 +84,11 @@ One thing to know about a fixed port: while the service is not running, another 
 | Gemini CLI with a key | `GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:7777/gate/gemini` | [Configuration](https://github.com/google-gemini/gemini-cli/blob/main/docs/reference/configuration.md) | yes |
 | Gemini CLI signed in with Google | `CODE_ASSIST_ENDPOINT=http://127.0.0.1:7777/gate/codeassist` | the same page | yes |
 | Aider | `OPENAI_API_BASE=http://127.0.0.1:7777/gate/openai/v1` | [OpenAI compatible APIs](https://aider.chat/docs/llms/openai-compat.html) | no |
-| OpenCode | `baseURL` in the provider's `settings` | [Providers](https://opencode.ai/docs/providers/) | no |
+| OpenCode | `baseURL` in the `options` of a provider (version 1), in its `settings` (version 2) | [Providers](https://opencode.ai/docs/providers/) | version 1, with a key |
 | Continue | `apiBase` of a model | [config.yaml](https://docs.continue.dev/reference) | no |
 | Cline | "Use custom base URL" in the provider's settings, or for its CLI `cline auth -p openai-compatible -b http://127.0.0.1:7777/gate/openai/v1` | [Anthropic in Cline](https://docs.cline.bot/provider-config/anthropic) | the CLI, with the second way and a key |
 | Roo Code | "Use custom base URL" in the provider's settings | [Anthropic in Roo Code](https://roocodeinc.github.io/Roo-Code/providers/anthropic) | no |
-| Kilo Code | `baseURL` in the `options` of a provider, in `~/.config/kilo/kilo.json` | [OpenAI compatible providers](https://kilo.ai/docs/ai-providers/openai-compatible) | no |
+| Kilo Code | `baseURL` in the `options` of a provider, in `~/.config/kilo/kilo.json` | [OpenAI compatible providers](https://kilo.ai/docs/ai-providers/openai-compatible) | yes, with a key |
 | Qwen Code | `baseUrl` of a model in `modelProviders`, in `~/.qwen/settings.json` | [Model providers](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/model-providers) | no |
 | Crush | `provider add NAME --type completions --base-url http://127.0.0.1:7777/gate/openai/v1` in `~/.config/crush/crushrc` | [Configuration](https://crush.charm.land/configuration) | no |
 | goose | `"base_url": "http://127.0.0.1:7777/gate/openai/v1/chat/completions"` in a file in `~/.config/goose/custom_providers/` | [Custom providers](https://goose-docs.ai/docs/getting-started/providers) | no |
@@ -97,7 +97,7 @@ One thing to know about a fixed port: while the service is not running, another 
 | A program with OpenAI's Python library | `OPENAI_BASE_URL=http://127.0.0.1:7777/gate/openai/v1` | [openai-python](https://github.com/openai/openai-python) | no |
 | A program with Anthropic's Python library | `ANTHROPIC_BASE_URL=http://127.0.0.1:7777/gate/anthropic` | [anthropic-sdk-python](https://github.com/anthropics/anthropic-sdk-python) | no |
 
-"Tried" means: the real program was started with `claimtag run --gate` in a container without a network, with a stand-in for the AI service, and nothing that arrived there held a secret. `sh packaging/test-agents.sh claude gate:` plays it. With Cline the address stood in its own settings, and the service ran with a fixed port. The accounts and keys in that test are made up, so the real services have not seen a request through a gate yet. For a tool marked "no", look into `claimtag log` after its first request: a line `gate` says that it came this way.
+"Tried" means: the real program was started with `claimtag run --gate` in a container without a network, with a stand-in for the AI service, and nothing that arrived there held a secret. `sh packaging/test-agents.sh claude gate:` plays it. With Cline, OpenCode and Kilo Code the address stood in the settings of the tool; with Cline the service ran with a fixed port. The accounts and keys in that test are made up, so the real services have not seen a request through a gate yet. For a tool marked "no", look into `claimtag log` after its first request: a line `gate` says that it came this way.
 
 For goose and Crush the gate matters more than for others: goose lets no hook stop a prompt or change an output, and Crush shows no hook what you type ([INTEGRATIONS.md](INTEGRATIONS.md)).
 

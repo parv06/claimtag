@@ -33,7 +33,7 @@ Official pages were read between 25 and 27 December 2026. Where a page disagreed
 
 "A warning" means that the secret has already reached the model. The hook then tells the model not to repeat, store or send it, which is a request and not a protection, and the log gets a line with the secret's name. For these tools a call that opens a file with a secret in it is refused beforehand. For the tools in the last three rows, and for every tool whose column says "No", a [gate](GATE.md) does what the hook cannot, where the tool takes the address of one.
 
-Four of the eighteen were run for real, with a stand-in for the model: Claude Code 2.1.358, Codex 0.164.0, Gemini CLI 0.65.0 and the CLI of Cline, 3.0.77. See "Tried with the real programs". The adapters for the other fourteen are tested against events written after each official page, and the hook files that claimtag writes are started in a test the way the tool's page says. The four plugins are loaded in Node.js by a small stand-in for the tool. **Not one of the fourteen was run with its real program.** The sections below give the details and the limits for each tool.
+Six of the eighteen were run for real, with a stand-in for the model: Claude Code 2.1.358, Codex 0.164.0, Gemini CLI 0.65.0, OpenCode 1.19.6, Kilo Code 7.11.3 and the CLI of Cline, 3.0.77. See "Tried with the real programs". The adapters for the other twelve are tested against events written after each official page, and the hook files that claimtag writes are started in a test the way the tool's page says. The four plugins are loaded in Node.js by a small stand-in for the tool. **Not one of the twelve was run with its real program.** The sections below give the details and the limits for each tool.
 
 ## Setting it up
 
@@ -183,7 +183,7 @@ A command that says it looks at other names only passes: `find ~/.claude -name '
 
 What this does not see: an output that is saved and cut up afterwards (`grep -rn token ~/.cargo > x; cut -d: -f3- x`), a variable that the shell itself shortens (`${x##*:}`), a search written in a program, what the settings file of a search program says (`RIPGREP_CONFIG_PATH`), and an MCP server that puts the name into one field of its answer and the line into another. What such an output holds is judged by how it looks, like every other.
 
-Some files with logins are left out, because ordinary commands have to name them: `~/.kube/config` (`kubectl --kubeconfig`), `~/.docker/config.json`, `~/.my.cnf` (`mysql --defaults-file`), `~/.m2/settings.xml` and `~/.gradle/gradle.properties`. What a command prints from them is masked; register them with `claimtag protect` if you want them refused. A second browser profile, a place that a variable such as `CARGO_HOME` moves, and programs that are not named here have to be registered, too. **Not verified:** part of these places come from the programs' own documentation, the others from general knowledge; none of the programs was started to see where it writes.
+Some files with logins are left out, because ordinary commands have to name them: `~/.kube/config` (`kubectl --kubeconfig`), `~/.docker/config.json`, `~/.my.cnf` (`mysql --defaults-file`), `~/.m2/settings.xml` and `~/.gradle/gradle.properties`. What a command prints from them is masked; register them with `claimtag protect` if you want them refused. A second browser profile, a place that a variable such as `CARGO_HOME` moves, and programs that are not named here have to be registered, too. **Not verified:** part of these places come from the programs' own documentation, the others from general knowledge; only OpenCode 1.19.6 and Kilo Code 7.11.3 were started to see where they write. Both keep their logins in `auth.json`, and their database of the sessions has columns for tokens, so that is on the list as well.
 
 ### Links, and what this reading cannot see
 
@@ -219,7 +219,8 @@ A tool call is the ordinary way for a file to reach the model, and there is a ho
 | The text behind `/name` | Claude Code, Qwen Code, Droid, Codex (its old prompts) | Stops the prompt |
 | The text of a skill | Claude Code (`/name`, the `Skill` tool), Qwen Code, Droid, Codex (`$name`) | Stops the prompt, or refuses the call |
 | What a command in the text of a skill prints (`` !`cat config.yaml` ``) | Claude Code | Refuses the command when a file that it prints holds a secret. No hook can change what such a command prints |
-| What a command prints that you type with `!` | Claude Code, Codex, Gemini CLI | No hook is told of it. The output stays in the session until your next prompt, and that prompt is stopped. In Claude Code this holds with the setting `respondToBashCommands: false`, which `claimtag agents install claude-code` writes. Without it the output is sent at once. In OpenCode and Kilo Code the output is masked in the next request, with the exception named below. Of the other tools it is not known |
+| What a command prints that you type with `!` | Claude Code, Codex, Gemini CLI | No hook is told of it. The output stays in the session until your next prompt, and that prompt is stopped. In Claude Code this holds with the setting `respondToBashCommands: false`, which `claimtag agents install claude-code` writes. Without it the output is sent at once. In OpenCode and Kilo Code the line and its output are masked in the next request. Of the other tools it is not known |
+| What a tool asks a model for beside the conversation: a title, a summary, a commit message, a better prompt, a name for a branch | OpenCode 1, Kilo Code | The hooks for plugins are not told of most of these. claimtag's plugin looks at them on their way out of the program: see [OpenCode](#opencode) |
 | The last turns, sent to a small model that chooses the model for a prompt | Gemini CLI, as long as no model is fixed | Stops the prompt when the session holds a secret. That small model is asked after the hook for prompts and before the one for requests, so the session is looked at with the prompt |
 | An earlier session, sent to a model for a summary when the next one begins, and for `--list-sessions` | Gemini CLI | No hook is told of it. A session that has a summary is not sent, so one that holds a secret gets a summary from claimtag |
 | The output of a command, or a whole file, sent on the side because a setting says so | Gemini CLI (`model.summarizeToolOutput`, `tools.disableLLMCorrection`) | Refuses the calls that it is about: see [Gemini CLI](#gemini-cli) |
@@ -237,7 +238,8 @@ What stays open here:
 - **Commands that send the session and ask no hook**: `/btw`, `/subtask`, `/recap` and `/rename` in Claude Code, `/goal` and, but for the hooks for the whole machine, `/recap` in Codex. The output of a `!` command that waits for your next prompt goes out with them, and so does a secret that you type into `/btw` itself. No setting of Claude Code turns these commands off. The lists are under [Claude Code](#claude-code) and [Codex](#codex). A [gate](GATE.md) takes the secrets out of all of them: `claimtag run --gate -- claude`, `claimtag run --gate -- codex`.
 - **A command in Codex that goes on running**, with the plugin or with hooks in your own settings. Two things close it: `claimtag agents install codex --system`, and `claimtag run --gate -- codex`. In Claude Code and Gemini CLI the same was tried and does not get past the hooks. Of the other tools it is not known.
 - **`gemini --list-sessions` after a crash.** No hook runs there. When Gemini CLI was killed, or the computer went off, after a `!` command had printed a secret, and this list is the next thing you ask for, that session is sent for a summary. A new start in the window looks at the earlier sessions first.
-- **The title of a session in OpenCode 1 and Kilo Code.** The model is asked for it in a request that no plugin is shown. What you type is clean by then. What a command prints that you typed with `!` is not, and can go out that way. In OpenCode 2 that request passes the plugin like every other.
+- **A server of OpenCode or Kilo Code that was running before claimtag was set up** (`opencode serve`, `kilo serve`). It does not load the plugin, not even for a new session. Stop it and start it again.
+- **Tool calls in the newer engine of OpenCode 1 and Kilo Code.** Their server has a second way to run a session (`/api/session`), which the windows of both do not use. Its requests are looked at, and secrets are masked in them. Its tool calls run without a word to any plugin, so a protected file can be opened there. Of its content only that is taken out which the vault knows or which looks like a secret.
 - **A summary in Cline that is asked for in spite of the setting**: with `--compaction agentic` on the command line, and for a session that Cline takes over from another tool. See [Cline](#cline).
 - **Tools that run on Amp's servers.** See [Amp](#amp).
 - **The output of a call that failed, in GitHub Copilot, Crush, Grok Build, Droid and goose.** Droid tells no hook of such a call; a shell command that ends with an error counts as one there. The others have an event of its own for it, in which a hook can add a text and change nothing. claimtag asks for none of these events, so what such a call printed goes to the model as it is, and the log does not say so. This comes from the tools' pages and was not tried.
@@ -282,6 +284,8 @@ Others of the eighteen have a place for a whole machine too (`/etc/github-copilo
     sh packaging/test-agents.sh codex
     sh packaging/test-agents.sh gemini
     sh packaging/test-agents.sh cline
+    sh packaging/test-agents.sh opencode
+    sh packaging/test-agents.sh kilo
 
 Each command puts the program that is installed on your machine into a container without a network, for reading only. A stand-in for the model's provider runs inside and keeps every request. The tool gets a home folder of its own, a made-up key and made-up secrets: no account is used and nothing is sent to anybody. Each scenario is played without claimtag first, which shows that the secret does leave then.
 
@@ -293,7 +297,11 @@ The same scenarios are played with a [gate](GATE.md) and no hooks (`sh packaging
 
 The CLI of Cline, 3.0.77, was run on the same day with the plugin in a project, with the plugin in the user's own settings and with a gate, 151 runs in all. No request held a secret in any of these: output of commands, of one that failed and of one that prints as it goes on; several files in one call; a search; a web page; a tool of an MCP server; a subagent, a teammate and a check by another agent; a secret in the prompt and in the instructions; a file named with `@`; a workflow, a skill, and what a hook of the project adds; a picture beside a secret, which arrived as it was; plan mode and the mode without options; a worktree of its own; a conversation that got too long, and `/compact`; an old session that is gone on with; typed in the window, and with Cline started the way an editor does it. Without claimtag the secret left in each of them. With claimtag's program missing, or with one that does not answer, the plugin in the user's own settings stopped every request, and the one in a project let them go and said so. With the vault locked, what looks like a secret was hidden and the stored one went out, as it does with every tool then.
 
-Not tried: the other fourteen tools, the desktop apps and editor extensions of these four, Windows and macOS, and any version but these.
+OpenCode 1.19.6 and Kilo Code 7.11.3 were played the same way, on 27 December 2026 on Linux: with the plugin in the user's settings, with the one in a project, and with a gate and no plugin. No request held a secret, in clear or in base64, in any of these: output of commands, of file tools, of searches, of an MCP server, of a subagent, of a call that failed; a secret in the prompt; files named with `@` or given with `--file`; `AGENTS.md` and the files that the settings name; commands and skills; a line typed with `!` and what it printed; `/compact` and a session that sums itself up; a session from before claimtag; the title of a session, in OpenCode also from a small model; a prompt that waits while another one runs; in Kilo Code also a command in the background, the search through older sessions, a commit message, a better prompt and a name for a branch. They were started with `run`, in their window, as a server, and by an editor (`acp`). RUNS
+
+Also played with these two: claimtag is not there, or does not answer. With the plugin in the user's settings nothing was sent then, and the reason was shown. With the one in a project the tool went on and said that it is not protected. With the vault stopped or locked both went on, what looks like a secret was hidden all the same, and the person was told that the stored secrets are not protected. After a script that the model ran had taken claimtag away, nothing more was sent. After one had taken the plugin out of its folder, the session kept it. A project brought a plugin of the same name along, emptied the list of plugins, or asked in its `.env` for a start without plugins: the user's plugin stayed. With `--pure` the secrets left, as it says below.
+
+Not tried: the other twelve tools, OpenCode 2, the desktop apps and editor extensions of these six, Windows and macOS, and any version but these.
 
 ## Limits that hold for every tool
 
@@ -308,7 +316,7 @@ Not tried: the other fourteen tools, the desktop apps and editor extensions of t
 
 ## When the hook itself fails
 
-A guard that disappears without a word is worse than none. `claimtag hook --strict` ends with status 1 when it could not look at an event (it cannot be read, it is of a kind this version does not know, it is too large), and the hook files are written so that this, a crash and a missing program stop the action, as far as the tool has a way to say so. Without `--strict`, as in a project, the event goes on and the log says so (`hook:check-event`). A vault that is locked or not running is not a failure: the hook then answers as described above and the tool works.
+A guard that disappears without a word is worse than none. `claimtag hook --strict` ends with status 1 when it could not look at an event (it cannot be read, it is of a kind this version does not know, it is too large), and the hook files are written so that this, a crash and a missing program stop the action, as far as the tool has a way to say so. Without `--strict`, as in a project, the event goes on and the log says so (`hook:check-event`). A vault that is locked or not running is not a failure: the hook then answers as described above and the tool works. In OpenCode, Kilo Code, Amp and Cline you are told so once in each session, with the command that opens it.
 
 What happens with hooks in your own settings, and with the plugins for Claude Code and Codex:
 
@@ -334,9 +342,9 @@ What happens with hooks in your own settings, and with the plugins for Claude Co
 
 The time limits that claimtag sets are 10 seconds, and 20 for output; 12 for the group of results in Qwen Code, which waits 15. Cline passes over a plugin that has not answered after 3 seconds, and switches it off after five times in a row, so there claimtag gives up earlier than that. claimtag's own limits are shorter: see "How a tool call is checked against the protected list".
 
-Seen with the real program for Claude Code, Codex, Gemini CLI and Cline; the rest is what each tool's page says. **On Windows** Codex, Gemini CLI, Windsurf, Kiro, Trae and Auggie carry on when claimtag is missing or fails: what the shells that they use there make of the longer command line was not tried, so they get the plain one. The four plugins start claimtag without a shell, so this does not concern them. They were not tried on Windows.
+Seen with the real program for Claude Code, Codex, Gemini CLI, Cline, OpenCode and Kilo Code; the rest is what each tool's page says. **On Windows** Codex, Gemini CLI, Windsurf, Kiro, Trae and Auggie carry on when claimtag is missing or fails: what the shells that they use there make of the longer command line was not tried, so they get the plain one. The four plugins start claimtag without a shell, so this does not concern them. They were not tried on Windows.
 
-**A plugin can only stop something while the tool runs it.** If OpenCode, Kilo Code, Amp or Cline cannot load the file, it works on without claimtag. Their pages name no setting against that. Cline says so at each start.
+**A plugin can only stop something while the tool runs it.** If OpenCode, Kilo Code, Amp or Cline cannot load the file, it works on without claimtag. Their pages name no setting against that. Cline says so at each start. The other way was seen with OpenCode 1.19.6 and Kilo Code 7.11.3: a plugin file that was cut off is left out, and only the program's own log says so. `claimtag doctor` compares the file with the one that it would write.
 
 With hooks in a project the tool carries on, with two exceptions. Copilot refuses every tool call where the `claimtag` command is missing, and so does Kiro's editor, which stops prompts as well.
 
@@ -353,8 +361,8 @@ If claimtag ever locks you out (every prompt answered with a word about a failed
 | Gemini CLI | `"hooksConfig": {"enabled": false}`, or claimtag's name in `hooksConfig.disabled` |
 | Codex | `hooks = false` under `[features]` in `config.toml`, also in that of a project you have trusted, and `--disable hooks` on the command line. The hooks for the whole machine bring a line of their own against both |
 | goose | claimtag's name in `disabledPlugins` |
-| OpenCode | `"-claimtag"` or `"-*"` in the list `plugins` of a settings file. **A project can bring it along**, in `opencode.json` or `.opencode/opencode.json`. Version 1 has no such entry; there `--pure` and `OPENCODE_PURE` start it without plugins |
-| Kilo Code | `--pure` and `KILO_PURE` start it without plugins |
+| OpenCode | `"-claimtag"` or `"-*"` in the list `plugins` of a settings file. **A project can bring it along**, in `opencode.json` or `.opencode/opencode.json`. Version 1 has no such entry; there `--pure` and `OPENCODE_PURE` start it without plugins. The `.env` of a project cannot ask for that. `claimtag doctor` says so when the variable is set, and when OpenCode is too old for the plugin (before 1.18.29) |
+| Kilo Code | `--pure` and `KILO_PURE` start it without plugins. The rest as in version 1 of OpenCode |
 | Amp | **A project's plugin with the name `claimtag`** takes the place of yours, whatever it does |
 | Cline | the plugin's path in the list `disabledPlugins` of `~/.cline/data/settings/global-settings.json`. A plugin that calls itself `claimtag` in `~/Documents/Cline/Plugins` takes the place of claimtag's |
 
@@ -646,19 +654,26 @@ Source: [hooks](https://goose-docs.ai/docs/guides/context-engineering/hooks).
 
 Sources: plugins of [version 2](https://opencode.ai/docs/build/plugins/) with the page on [their hooks](https://opencode.ai/docs/build/plugins/server/), plugins of [version 1](https://opencode.ai/v1/docs/plugins/), the [settings](https://opencode.ai/docs/config/), and the public source code of both versions.
 
+- **Version 1 was tried** (1.19.6, see [Tried with the real programs](#tried-with-the-real-programs)), **version 2 was not.** What is said of version 2 comes from its pages and its source code. Version 1 has to be 1.18.29 or newer: an older one does not load a plugin of this form.
 - One file serves both versions. Hooks used in version 2: `prompt`, `execute.before`, `execute.after`, `http.request`, `experimental.ws.send`. In version 1: `chat.message`, `command.execute.before`, `tool.execute.before`, `tool.execute.after`, `experimental.chat.messages.transform`, `experimental.chat.system.transform`. "Experimental" is OpenCode's own word: a later version may take such a hook away.
 - **A prompt is changed, not refused.** The mask or the note stands in the session from then on. A list of typed lines that OpenCode keeps can still hold the original.
 - Each request to the model is looked at once more, with everything in it: instruction files, older messages, what a typed command printed, what other plugins added. This is what covers a session that began before claimtag was there.
+- **Requests beside the conversation.** Version 1 tells a plugin nothing of the request for a title, of one for the name of a copy, and of all that its newer engine sends. So claimtag's plugin looks once more at what the program sends to a model with `fetch`, whoever asked for it. A provider that sends in another way is covered by the hooks alone. A request to Amazon Bedrock is signed by then, by the program's text; this was not tried. One beside the conversation that holds a secret is refused there, and the session stays without a title.
+- **What you type with `!`, and a subagent that you ask for,** stand in the conversation as calls of the model. Version 1 numbers them in a way of its own. That is how claimtag tells them from the model's words, and it searches them like a prompt.
+- When something was stopped, the reason stands in the window, or on the error output of `opencode run`, `serve`, `web` and `acp`.
+- Without a network version 1 waits more than a minute when it starts with a plugin for the first time. It tries to fetch its package `@opencode-ai/plugin` then. claimtag's file does not need it.
+- In version 1 and in Kilo Code one step of the model, which is a request and a tool call, asks claimtag five times. The computing for that took about 0.4 seconds in a short conversation, and about 1.2 seconds in one of 100 messages and 1 MB (27 December 2026, on a machine that was busy with other work).
 - Version 2 signs requests to Amazon Bedrock before a plugin sees them, and hands those of the provider `claude-agent` to another program. For these two the messages are looked at before the request is written. A signed request to another service of AWS cannot be changed any more; one with a secret in it is refused.
-- Version 1 asks the model for the title of a session without showing a plugin that request: see "What reaches the model without a tool call".
-- Plugins run one after the other. What a plugin that comes after claimtag's puts into an output is looked at in the next request, and what it puts into a request is not. A plugin is a program with all of your rights: look at those of a project before you work in it.
+- Plugins run one after the other. What a plugin that comes after claimtag's puts into an output is looked at in the next request. What it puts into a request is looked at in version 1 and not in version 2. A plugin is a program with all of your rights: look at those of a project before you work in it.
 - Pictures, PDF files and other files that are no text are not looked into. A protected one is taken out.
 
 ### Kilo Code
 
 Source: [plugins](https://kilo.ai/docs/automate/extending/plugins), and the public source code. The folder serves the CLI and the extension for VS Code.
 
-- Kilo Code is built on OpenCode 1 and has its hooks. What stands above on version 1 holds here too, the title of a session among it.
+- **Tried on the command line** (7.11.3, see [Tried with the real programs](#tried-with-the-real-programs)). The extension for VS Code was not.
+- Kilo Code is built on OpenCode 1 and has its hooks. What stands above on version 1 holds here too.
+- A command in the background (`background_process`) and the search through older sessions (`kilo_local_recall`) are tools like the others: what they are asked for is checked, and what they bring is masked.
 - No setting switches off one plugin. `kilo --pure` and `KILO_PURE` leave all of them out.
 
 ### Amp

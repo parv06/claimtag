@@ -2,7 +2,7 @@
 # Runs as root inside the container that test-agents.sh starts.
 set -eu
 export PATH=/usr/local/bin:$PATH
-for tool in codex cline; do [ ! -d /opt/$tool ] || ln -s /opt/$tool/bin/$tool /usr/local/bin/$tool; done
+for tool in codex cline opencode kilo; do [ ! -d /opt/$tool ] || ln -s /opt/$tool/bin/$tool /usr/local/bin/$tool; done
 usermod -l dev -d /home/dev node 2>/dev/null || true
 mkdir -p /home/dev/.ssh /home/dev/.cargo /run/dev
 install -m 755 /ct/claimtag /ct/claimtagd /usr/bin/
@@ -23,5 +23,6 @@ dev claimtag init --passphrase-fd 3 3< /tmp/pass > /dev/null
 printf %s FAKE-known-Xw9Rt4Vn8Pc3Bh6 | dev claimtag add PAYMENT_KEY > /dev/null
 case $1 in
 cline) exec python3 /agents/with_cline.py "$@" ;; # a script called cline.py is Cline for the vault
+opencode | kilo) exec python3 /agents/open_and_kilo.py "$@" ;;
 *) exec python3 /agents/check.py "$@" ;;
 esac
