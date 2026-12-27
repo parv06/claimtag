@@ -83,17 +83,24 @@ func unguards(ev Event, v Vault, policy Policy) Decision {
 		return Decision{}
 	}
 	p := &watch{Policy: policy, left: maxWords}
+	folders := p.runsIn(ev)
 	g, lost := p.lossByFile(ev)
 	if g == nil && lost == "" && ev.Command != "" {
 		text := ev.Command
 		for _, name := range homeVariables() {
 			text = strings.ReplaceAll(text, name, p.Home)
 		}
-		g, lost = p.lossByCommand(text, ev.Cwd, 0)
+		for _, folder := range folders {
+			if g == nil && lost == "" {
+				g, lost = p.lossByCommand(text, folder, 0)
+			}
+		}
 	}
 	for _, script := range ev.Scripts {
-		if g == nil && lost == "" {
-			g, lost = p.lossByCode(script, ev.Cwd)
+		for _, folder := range folders {
+			if g == nil && lost == "" {
+				g, lost = p.lossByCode(script, folder)
+			}
 		}
 	}
 	const only = "It keeps secrets away from AI tools, so only the user may do that, in a terminal of their own."

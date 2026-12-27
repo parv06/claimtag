@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"claimtag/internal/detect"
@@ -115,11 +116,12 @@ func (p Policy) marks() *literal.Set {
 }
 
 // bases are the folders that a name in an output may start from: the one the
-// AI tool works in, and those that the call names.
+// AI tool works in, those its command may run in, and those that the call names.
 func (p Policy) bases(ev Event) []string {
 	out := []string{ev.Cwd}
+	start := ev.Cwd
 	add := func(path string) {
-		for _, base := range []string{ev.Cwd, out[len(out)-1]} { // cd a && cd b
+		for _, base := range []string{start, out[len(out)-1]} { // cd a && cd b
 			if abs := p.absolute(path, base); len(out) < maxBases && filepath.IsAbs(abs) {
 				if info, err := os.Stat(abs); err == nil && info.IsDir() {
 					out = append(out, abs)
@@ -133,7 +135,10 @@ func (p Policy) bases(ev Event) []string {
 			add(folder)
 		}
 	}
-	if ev.Command != "" {
+	for _, start = range p.runsIn(ev) {
+		if len(out) < maxBases && !slices.Contains(out, start) {
+			out = append(out, start)
+		}
 		for n, w := range crude(ev.Command) {
 			if n < maxLoose && w.text != "" && len(w.text) <= maxFolder && !hasMeta(w.text) {
 				add(w.text)

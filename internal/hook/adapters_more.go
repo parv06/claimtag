@@ -211,14 +211,12 @@ func init() {
 				guessToolEvent(&ev, g.ToolName, object(g.Input))
 			case "preToolUse":
 				ev.Kind = PreTool
-				in := object(g.Input)
-				guessToolEvent(&ev, g.ToolName, in)
-				if wd, _ := in["working_directory"].(string); wd != "" {
-					ev.Cwd = wd
-				}
+				guessToolEvent(&ev, g.ToolName, object(g.Input))
+				ev.goesBy("Shell", "working_directory")
 				ev.Files = Files{Unmasked: true}
 			case "postToolUse":
 				guessToolEvent(&ev, g.ToolName, object(g.Input))
+				ev.goesBy("Shell", "working_directory")
 				ev.Kind = PostTool
 				// Only the output of MCP tools can be replaced.
 				ev.Fixed = !strings.HasPrefix(g.ToolName, "MCP:")
@@ -314,9 +312,11 @@ func init() {
 			case "BeforeTool":
 				ev.Kind = PreTool
 				guessToolEvent(&ev, g.ToolName, g.Input)
+				ev.goesBy("run_shell_command", "dir_path") // seen with version 0.65.0
 				ev.Files = geminiFiles(hint.Home)
 			case "AfterTool":
 				guessToolEvent(&ev, g.ToolName, g.Input)
+				ev.goesBy("run_shell_command", "dir_path")
 				ev.Kind = PostTool
 				// llmContent is what the model reads.
 				if g.Response != nil && g.Response["llmContent"] != nil {

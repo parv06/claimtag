@@ -150,7 +150,10 @@ func opened(ev Event, v Vault, p Policy) Decision {
 			return stop(fmt.Sprintf("this would put the file %s into the conversation, and the file holds %s. Ask the user to take it out; if it is no secret, %s on its line says so.", p.show(file), what, detect.AllowWord), d)
 		}
 	}
-	files := printed(ev.Command, ev.Cwd, p)
+	var files []string
+	for _, folder := range p.runsIn(ev) {
+		files = append(files, printed(ev.Command, folder, p)...)
+	}
 	for _, name := range ev.Paths {
 		files = append(files, p.absolute(name, ev.Cwd))
 	}

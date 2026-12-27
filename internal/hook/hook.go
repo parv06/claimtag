@@ -76,8 +76,10 @@ type Event struct {
 	// model will read it. For a Request they are the texts of the
 	// conversation, and Texts those that the model wrote itself.
 	Calls []Event
-	// Cwd is the folder the AI tool works in.
-	Cwd string
+	// Cwd is the folder the AI tool works in. At is the one that Command and
+	// Scripts run in, for a tool that is known to go by it when a call names
+	// one of its own: see runsIn.
+	Cwd, At string
 	// Files are the files that this AI tool puts into the conversation by
 	// itself, and Skill the name of a skill that a call loads: see files.go.
 	Files Files
@@ -1018,6 +1020,41 @@ func searchReason(from, prot string) string {
 	return fmt.Sprintf("claimtag: this goes through everything below %s, and %s lies below it. %s is on the protected list, so it may not be opened. Name the folders you need instead of the one above them; do not try another way to read %s.", from, prot, prot, prot)
 }
 
+// runsIn are the folders in which the command of a call is read. A call can name
+// one of its own for it, of which the command says nothing:
+//
+//	{"command": "grep -r KEY .", "workdir": "/home/u"}
+//
+// Where the tool is known to go by that argument, the command runs there and
+// nowhere else. What another tool does with its arguments is not known, and an
+// argument that it does not look at must not lead the hook away from the folder
+// the command does run in. So there the command is read in the tool's own folder
+// and in every folder that a text of the call names, whatever the argument is
+// called.
+func (p Policy) runsIn(ev Event) []string {
+	if ev.Command == "" && len(ev.Scripts) == 0 {
+		return nil
+	}
+	if ev.At != "" {
+		return []string{p.absolute(ev.At, ev.Cwd)}
+	}
+	out := []string{ev.Cwd}
+	for _, text := range ev.Loose {
+		if text == "" || len(text) > maxFolder || strings.ContainsAny(text, "\n\x00") {
+			continue
+		}
+		for _, name := range homeVariables() {
+			text = strings.ReplaceAll(text, name, p.Home)
+		}
+		if at := p.absolute(text, ev.Cwd); filepath.IsAbs(at) && !slices.Contains(out, at) {
+			if info, err := os.Stat(at); err == nil && info.IsDir() {
+				out = append(out, at)
+			}
+		}
+	}
+	return out
+}
+
 // maxLoose is how many texts of an unknown tool's input are read as paths.
 const maxLoose = 512
 
@@ -1097,6 +1134,9 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 			return Decision{Deny: true, Reason: fmt.Sprintf("claimtag: %s is on the protected list, so %s may not open anything in it. Do not try another way to read it; ask the user if the file is really needed.", p.show(prot), ev.Tool)}
 		}
 		named := append([]string(nil), ev.Paths...)
+		if ev.At != "" {
+			named = append(named, ev.At)
+		}
 		for i, s := range ev.Loose {
 			if i < maxLoose && pathLike(s) {
 				named = append(named, s)
@@ -1130,14 +1170,14 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 				return Decision{Deny: true, Reason: searchReason(p.show(abs), p.show(prot))}
 			}
 		}
-		for _, script := range ev.Scripts {
-			if prot := p.textNames(script, ev.Cwd, nil); prot != "" {
-				v.Note("deny-command", "refused", ev.Tool+" names "+p.show(prot))
-				return Decision{Deny: true, Reason: fmt.Sprintf("claimtag: this code refers to %s, which is on the protected list. Do not try another way to read it; ask the user if the file is really needed.", p.show(prot))}
+		for _, folder := range p.runsIn(ev) {
+			for _, script := range ev.Scripts {
+				if prot := p.textNames(script, folder, nil); prot != "" {
+					v.Note("deny-command", "refused", ev.Tool+" names "+p.show(prot))
+					return Decision{Deny: true, Reason: fmt.Sprintf("claimtag: this code refers to %s, which is on the protected list. Do not try another way to read it; ask the user if the file is really needed.", p.show(prot))}
+				}
 			}
-		}
-		if ev.Command != "" {
-			if prot, from := p.commandReaches(ev.Command, ev.Cwd); prot != "" {
+			if prot, from := p.commandReaches(ev.Command, folder); prot != "" {
 				if from != "" {
 					v.Note("deny-search", "refused", ev.Tool+" from above "+p.show(prot))
 					if p.holds(from) == "" {

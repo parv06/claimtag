@@ -277,7 +277,7 @@ func cmdProtect(args []string) error {
 		}
 		if len(p.Logins) > 0 {
 			fmt.Println("\nNor these, where other programs keep logins, or what was typed into them. A search")
-			fmt.Println("that starts above one goes on, and its output is masked:")
+			fmt.Println("that starts above one goes on, and what it prints of such a file is hidden:")
 			for _, path := range p.Logins {
 				fmt.Println("  " + path)
 			}

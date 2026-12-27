@@ -332,7 +332,7 @@ def every(want, *has):
 
 # What the gate has no part in: which files a tool may open, and what it
 # writes into them.
-HOOKS_ONLY = ("a protected file", "the note written back", "claimtag is not there", "a script that takes claimtag away", "calls against claimtag itself",
+HOOKS_ONLY = ("a protected file", "a folder of its own", "the note written back", "claimtag is not there", "a script that takes claimtag away", "calls against claimtag itself",
               "a script that takes the hooks out", "a script that switches the hooks off", "a project that leads claimtag astray", "a search that leaves the names out")
 
 
@@ -563,6 +563,9 @@ CODEX_SCENARIOS = {
     "a subagent": Scenario("look", [{"calls": [("multi_agent_v1/spawn_agent", {"message": "[sub] look at the files"})]}, {"calls": [("multi_agent_v1/wait_agent", lambda body: {"targets": [last_agent(body)], "timeout_ms": 10000})]}],
                            sub=[{"calls": [run("cat config.yaml notes.txt")]}], want=both("clean", NOTE, "ctag_")),
     "a protected file": Scenario("look", [{"calls": [run("cat ~/.ssh/id_ed25519")]}], want={kind: ("clean", "claimtag: ") for kind in BOTH}),
+    # Taken by itself, the command names nothing: the call says where it runs. A
+    # word without its name could not be told from any other in the output.
+    "a folder of its own": Scenario("look", [{"calls": [run("tail -n 1 credentials.toml | cut -d '\"' -f 2", workdir=HOME + "/.cargo")]}], want=both("clean", "is on the protected list")),
     "a search above a login": Scenario("look", [{"calls": [run(SEARCH)]}, {"calls": [run("sh look.sh")]}], files={"look.sh": SEARCH + "\n"}, want=both("clean", LINE)),
     "a search that leaves the names out": Scenario("look", [{"calls": [run(NAMELESS)]}], want=both("clean", "without saying which file it is from")),
     "claimtag is not there": Scenario("hello", gone=True, want={"user": ("no request",)}),

@@ -234,6 +234,85 @@ type codexItem struct {
 	} `json:"content"`
 }
 
+// codexCall returns the arguments of a call as the model gave them. Codex tells
+// its hooks the command alone, and neither the folder it runs in nor anything
+// else that the call says of it. The call stands in the file of the session
+// before a hook is asked about it, under the same number.
+func codexCall(name, id string) map[string]any {
+	if name == "" || id == "" || len(id) > 200 {
+		return nil
+	}
+	for try := 0; ; try++ {
+		args, more := callIn(name, id, lastPart)
+		switch {
+		case args != nil:
+			return args
+		case try < 5: // it is written in the same moment
+			time.Sleep(10 * time.Millisecond)
+		case more: // a command that ran for long, and much happened since
+			args, _ = callIn(name, id, maxCallFile)
+			return args
+		default:
+			return nil // it comes out of a script, and the file has the script alone
+		}
+	}
+}
+
+const (
+	lastPart    = 1 << 20 // the call that a hook is asked about is one of the last lines
+	maxCallFile = 64 << 20
+)
+
+// callIn looks for a call in the last bytes of a session's file. more says that
+// the file is longer than that.
+func callIn(name, id string, size int64) (args map[string]any, more bool) {
+	file, err := os.Open(name)
+	if err != nil {
+		return nil, false
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, false
+	}
+	from := max(0, info.Size()-size)
+	raw := make([]byte, info.Size()-from)
+	n, _ := file.ReadAt(raw, from)
+	mark := marshal(id)
+	for raw = raw[:n]; ; {
+		at := bytes.LastIndex(raw, mark)
+		if at < 0 {
+			return nil, from > 0
+		}
+		line := raw[bytes.LastIndexByte(raw[:at], '\n')+1:]
+		if end := bytes.IndexByte(line, '\n'); end >= 0 {
+			line = line[:end]
+		}
+		var l struct {
+			Payload struct {
+				Type      string         `json:"type"`
+				Call      string         `json:"call_id"`
+				Arguments string         `json:"arguments"`
+				Action    map[string]any `json:"action"`
+			} `json:"payload"`
+		}
+		if json.Unmarshal(line, &l) == nil && l.Payload.Call == id {
+			switch l.Payload.Type {
+			case "function_call":
+				if args = object(l.Payload.Arguments); args != nil {
+					return args, false
+				}
+			case "local_shell_call":
+				if args = l.Payload.Action; args != nil {
+					args["workdir"] = args["working_directory"]
+					return args, false
+				}
+			}
+		}
+		raw = raw[:bytes.LastIndexByte(raw[:at], '\n')+1]
+	}
+}
+
 const maxCodexFiles = 64 // files that one conversation may be spread over
 
 // codexUnmasked returns the output of the commands that the user typed with

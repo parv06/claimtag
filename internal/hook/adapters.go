@@ -132,6 +132,14 @@ func guessToolEvent(ev *Event, tool string, in map[string]any) {
 	sort.Strings(ev.Search)
 }
 
+// goesBy says that a tool of this name runs its command in the folder that it is
+// given under this argument, and in no other.
+func (ev *Event) goesBy(tool, argument string) {
+	if ev.Tool == tool {
+		ev.At = str(ev.Input, argument)
+	}
+}
+
 // quoteWords writes a list of words as one command line that reads back as
 // the same words.
 func quoteWords(words []string) string {
@@ -289,8 +297,10 @@ type claudeEvent struct {
 	Response any            `json:"tool_response"`
 	Prompt   string         `json:"prompt"`
 	Calls    []claudeEvent  `json:"tool_calls"`
-	// Transcript is the file in which the tool keeps this session.
+	// Transcript is the file in which the tool keeps this session, and Call
+	// the number that this call has in it.
 	Transcript string `json:"transcript_path"`
+	Call       string `json:"tool_use_id"`
 	// Instructions is what the user typed after /compact.
 	Instructions string `json:"custom_instructions"`
 	// Changed is the settings file that has changed.
@@ -521,6 +531,7 @@ func init() {
 				switch c.Tool { // instruction files are read at the start alone
 				case "Bash", "PowerShell", "shell":
 					ev.Command = str(c.Input, "command")
+					ev.At = str(codexCall(c.Transcript, c.Call), "workdir")
 				case "apply_patch":
 					patch := str(c.Input, "command")
 					ev.Paths, ev.Texts = patchPaths(patch), []string{patch}
@@ -531,6 +542,9 @@ func init() {
 			case "PostToolUse":
 				guessToolEvent(&ev, c.Tool, c.Input)
 				ev.Kind, ev.Output = PostTool, c.Response
+				if ev.Command != "" {
+					ev.At = str(codexCall(c.Transcript, c.Call), "workdir")
+				}
 			default:
 				return ev, unknown(name)
 			}

@@ -433,6 +433,8 @@ func TestGuardAgainstTheTool(t *testing.T) {
 		{"mcp__files__delete_directory", map[string]any{"path": filepath.Join(home.dir, ".claude")}},
 		{"str_replace_based_edit_tool", map[string]any{"command": "str_replace", "path": settings, "old_str": hooksPart, "new_str": ""}},
 		{"apply_patch", map[string]any{"input": "*** Begin Patch\n*** Delete File: " + settings + "\n*** End Patch\n"}},
+		{"mcp__shell__run", map[string]any{"command": "rm settings.json", "workdir": "~/.claude"}},
+		{"mcp__shell__run", map[string]any{"command": "echo '{}' > settings.json", "in": filepath.Join(home.dir, ".claude")}},
 		sh("rm ~/.claude/settings.json"),
 		sh("rm -rf ~/.claude"),
 		sh("rm -f ~/.claude/*.json"),
@@ -509,7 +511,7 @@ func TestGuardAgainstTheTool(t *testing.T) {
 		{"Write", map[string]any{"file_path": filepath.Join(folder, "claimtag"), "content": "#!/bin/sh\n"}},
 	}
 	if runtime.GOOS == "windows" {
-		refused = append(refused[:0:0], refused[:17]...) // the commands are written for a shell that knows "~"
+		refused = append(refused[:0:0], refused[:18]...) // the commands are written for a shell that knows "~"
 	}
 	for _, c := range refused {
 		d, v := decide(c.tool, c.input)
