@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -24,6 +25,7 @@ type xserver struct {
 	display string
 	auth    string
 	cmd     *exec.Cmd
+	said    bytes.Buffer // what the server wrote; to be read once it has ended
 }
 
 // startX starts Xvfb, or skips the test where it is not installed. The
@@ -50,7 +52,7 @@ func startX(t *testing.T) *xserver {
 		t.Fatal(err)
 	}
 	x.cmd = exec.Command("Xvfb", "-displayfd", "3", "-auth", x.auth, "-nolisten", "tcp", "-screen", "0", "64x64x24")
-	x.cmd.ExtraFiles = []*os.File{w}
+	x.cmd.ExtraFiles, x.cmd.Stderr = []*os.File{w}, &x.said
 	if err := x.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -58,9 +60,11 @@ func startX(t *testing.T) *xserver {
 	t.Cleanup(x.stop)
 	got := make(chan string, 1)
 	go func() {
-		buf := make([]byte, 16)
-		n, _ := r.Read(buf)
-		got <- strings.TrimSpace(string(buf[:n]))
+		// The number and the line end come in two writes. The server gives up
+		// when it cannot make the second one, so the whole line is read
+		// before this end is closed.
+		line, _ := bufio.NewReader(r).ReadString('\n')
+		got <- strings.TrimSpace(line)
 	}()
 	select {
 	case number := <-got:
@@ -81,6 +85,7 @@ func (x *xserver) stop() {
 	if x.cmd.Process == nil || x.cmd.ProcessState != nil {
 		return
 	}
+	early := x.cmd.Process.Signal(syscall.Signal(0)) != nil
 	x.cmd.Process.Signal(syscall.SIGTERM)
 	done := make(chan struct{})
 	go func() { x.cmd.Wait(); close(done) }()
@@ -89,6 +94,9 @@ func (x *xserver) stop() {
 	case <-time.After(5 * time.Second):
 		x.cmd.Process.Kill()
 		<-done
+	}
+	if x.t.Failed() {
+		x.t.Logf("the X server on %s: ended before the test did: %v, %v, and wrote:\n%s", x.display, early, x.cmd.ProcessState, x.said.String())
 	}
 }
 
