@@ -17,6 +17,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"golang.org/x/term"
 
 	"claimtag/internal/daemon"
 	"claimtag/internal/detect"
@@ -880,6 +883,46 @@ func (d *doctor) system() {
 	}
 }
 
+// fold breaks a text between words where a window of this width would break it
+// within one. The text begins behind indent columns, and so does each new line.
+// A command in quotes stays in one piece, so that it can be copied.
+func fold(text string, width, indent int) string {
+	room := width - indent
+	if room < 30 { // not a window, or too narrow for columns
+		return text
+	}
+	var b strings.Builder
+	at, words := 0, strings.Split(text, " ")
+	for i := 0; i < len(words); {
+		piece, next := words[i], i+1
+		if strings.HasPrefix(piece, "'") {
+			for end := next; end <= len(words); end++ {
+				whole := strings.Join(words[i:end], " ")
+				if utf8.RuneCountInString(whole) > room {
+					break
+				}
+				if strings.Count(whole, "'") == 2 {
+					piece, next = whole, end
+					break
+				}
+			}
+		}
+		n := utf8.RuneCountInString(piece)
+		switch {
+		case i == 0:
+		case at+1+n > room:
+			b.WriteString("\n" + strings.Repeat(" ", indent))
+			at = 0
+		default:
+			b.WriteByte(' ')
+			at++
+		}
+		b.WriteString(piece)
+		at, i = at+n, next
+	}
+	return b.String()
+}
+
 func cmdDoctor(args []string) error {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	project := fs.String("project", ".", "the project to look at")
@@ -923,15 +966,18 @@ func cmdDoctor(args []string) error {
 			return err
 		}
 	} else {
-		section := ""
+		section, width := "", 0
+		if stdoutIsTerminal() {
+			width, _, _ = term.GetSize(int(os.Stdout.Fd()))
+		}
 		for _, c := range d.checks {
 			if c.Section != section {
 				section = c.Section
 				fmt.Println("\n" + section)
 			}
-			fmt.Printf("  %-5s %s\n", c.Level, c.What)
+			fmt.Printf("  %-5s %s\n", c.Level, fold(c.What, width, 8))
 			if c.Fix != "" {
-				fmt.Println("        -> " + c.Fix)
+				fmt.Println("        -> " + fold(c.Fix, width, 11))
 			}
 		}
 		fmt.Printf("\n%d failure(s), %d warning(s).\n", count["fail"], count["warn"])
