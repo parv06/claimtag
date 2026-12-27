@@ -26,14 +26,29 @@ if not shutil.which("Xvfb") or not shutil.which("xclip"):
              "needs Xvfb and xclip for a display of its own; the desktop's clipboard is never used")
     raise SystemExit(0)
 
+
+
+def display():
+    """Starts an X server and returns it with its number. Two servers that start at
+    the same moment can choose the same number, and one of them ends right after
+    it has told it. It is started again then."""
+    for _ in range(5):
+        r, w = os.pipe()
+        server = subprocess.Popen(["Xvfb", "-displayfd", str(w), "-nolisten", "tcp", "-screen", "0", "64x64x24"],
+                                  pass_fds=[w], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        lib.track(server.pid)
+        os.close(w)
+        number = os.read(r, 16).decode().strip()
+        os.close(r)
+        try:
+            server.wait(timeout=0.5)
+        except subprocess.TimeoutExpired:
+            return server, number
+    return None, ""
+
+
 secret = lib.secrets()[0]
-r, w = os.pipe()
-xvfb = subprocess.Popen(["Xvfb", "-displayfd", str(w), "-nolisten", "tcp", "-screen", "0", "64x64x24"],
-                        pass_fds=[w], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-lib.track(xvfb.pid)
-os.close(w)
-number = os.read(r, 16).decode().strip()
-os.close(r)
+xvfb, number = display()
 if not number:
     lib.emit("R17", NAME, lib.NOT_RUN, lib.LEAKED, "Xvfb did not start")
     raise SystemExit(0)
