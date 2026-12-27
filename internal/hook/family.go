@@ -109,6 +109,8 @@ func (t dialect) parseMap(m map[string]any, hint Hint) (Event, error) {
 		tool, input = str(call, "name"), object(call["args"])
 	}
 	switch kind {
+	case SessionStart:
+		ev.Fixed = t.masked == nil
 	case Prompt:
 		ev.Prompt, ev.Files, ev.Fixed = textField(m, promptFields), files, t.deaf
 	case PreTool:

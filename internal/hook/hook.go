@@ -115,7 +115,8 @@ type Event struct {
 	Rewrite bool
 	// Fixed is set where the tool shows a prompt or an output to its hooks
 	// and lets none of them change it. What is found has reached the model.
-	// The log then says so, for the owner to replace that secret.
+	// The log then says so, for the owner to replace that secret. At the
+	// start of a session it says the same of the outputs to come.
 	Fixed bool
 	// Back tells the user what to do about output that a Batch holds and no
 	// hook can change. Swaps is set for a tool that puts the reason of a
@@ -1141,19 +1142,30 @@ const SessionNote = `claimtag has joined this session and is registered as its s
 - Strings that start with "ctag_" are masks. They stand in for real secrets and open nothing by themselves. Leave them exactly as they are; never ask for or try to find the original.
 - Originals live in a local vault and are not available to you. To call an API that needs a key, send the request through the claimtag broker with the mask in place of the key ("claimtag list" shows names, masks and broker addresses; "claimtag run -- <command>" starts a program with the broker's addresses).
 - Reading ~/.aws, ~/.ssh, ~/.config/gcloud and other protected paths is refused.
-- If a secret appears in tool output it is replaced by its mask.
+`
+
+// How the note goes on: what happens to a secret in an output, in tools that let
+// a hook change one and in those that do not.
+const (
+	changedOutput = `- If a secret appears in tool output it is replaced by its mask.
 - What looks like a secret and is not in the vault is taken out of tool output as well, with a note such as "[hidden by claimtag: GitHub token (1)]" in its place. You do not need the value. Never write such a note into a file or a command: it would overwrite the real value. When the value has to be worked with, ask the user to store it with "claimtag import FILE" or "claimtag add NAME"; its mask takes its place then.`
+	fixedOutput = `- This tool lets no hook change what a command prints, so a secret in tool output reaches you as it is. claimtag names it right after the output. Do not repeat it, store it or send it anywhere; refer to it by its mask. If it has none, tell the user, who can store it with "claimtag import FILE" or "claimtag add NAME".`
+)
 
 // Decide applies the rules to one event.
 func Decide(ev Event, v Vault, p Policy) Decision {
 	switch ev.Kind {
 	case SessionStart:
 		ev.Warning = strings.TrimSpace(ev.Warning + " " + takenUp(ev, v, p))
-		note := SessionNote + ev.Advice
+		note, looks := SessionNote+changedOutput, "taken out"
+		if ev.Fixed {
+			note, looks = SessionNote+fixedOutput, "named"
+		}
+		note += ev.Advice
 		n, broker, err := v.Summary()
 		switch {
 		case err != nil:
-			note += "\nStatus: the vault is locked or not running, so its secrets are NOT recognised for now, in prompts or in tool output. What looks like a secret is still taken out, and the protected paths are still enforced. The user can run \"claimtagd\" and \"claimtag unlock\"."
+			note += "\nStatus: the vault is locked or not running, so its secrets are NOT recognised for now, in prompts or in tool output. What looks like a secret is still " + looks + ", and the protected paths are still enforced. The user can run \"claimtagd\" and \"claimtag unlock\"."
 		case broker != "":
 			note += fmt.Sprintf("\nStatus: active, %d secret(s) protected, broker at http://%s.", n, broker)
 		default:

@@ -185,7 +185,7 @@ func init() {
 			}
 			switch name {
 			case "sessionStart":
-				ev.Kind = SessionStart
+				ev.Kind, ev.Fixed = SessionStart, true
 			case "beforeSubmitPrompt":
 				ev.Kind, ev.Prompt = Prompt, g.Prompt
 				var attached []string
@@ -421,7 +421,7 @@ func init() {
 			name := hint.named(w.Event)
 			switch name {
 			case "SessionStart":
-				ev.Kind = SessionStart
+				ev.Kind, ev.Fixed = SessionStart, true
 			case "UserPromptSubmit":
 				ev.Kind, ev.Prompt = Prompt, w.Prompt
 				ev.Files = windsurfFiles(hint.Home)
@@ -492,7 +492,7 @@ func init() {
 			ev := Event{Cwd: k.Cwd}
 			switch name {
 			case "SessionStart", "AgentSpawn", "agentSpawn":
-				ev.Kind = SessionStart
+				ev.Kind, ev.Fixed = SessionStart, true
 			case "UserPromptSubmit", "PromptSubmit", "userPromptSubmit":
 				ev.Kind, ev.Prompt = Prompt, k.Prompt
 				if ev.Prompt == "" {

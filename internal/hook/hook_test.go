@@ -280,6 +280,26 @@ func TestAnswerShapes(t *testing.T) {
 	}
 }
 
+// What the model is told at the start has to fit what happens to outputs later:
+// most tools let a hook change them, and five of those with a note do not.
+func TestTheNoteFitsTheTool(t *testing.T) {
+	_, project, policy := testHome(t)
+	fixed := map[string]bool{"grok-build": true, "windsurf": true, "kiro": true, "droid": true, "trae": true}
+	for agent, name := range map[string]string{"claude-code": "SessionStart", "codex": "SessionStart", "copilot": "sessionStart", "gemini-cli": "SessionStart",
+		"antigravity": "SessionStart", "qwen-code": "SessionStart", "crush": "SessionStart",
+		"opencode": "session", "kilo": "session", "amp": "session", "cline": "session",
+		"grok-build": "sessionStart", "windsurf": "SessionStart", "kiro": "agentSpawn", "droid": "SessionStart", "trae": "SessionStart"} {
+		event := mustJSON(obj{"hook_event_name": name, "event": name, "cwd": project})
+		for _, v := range []*fakeVault{{}, {down: true}} {
+			out := string(Run(agent, event, Hint{Event: name}, v, policy).Stdout)
+			if !strings.Contains(out, "secret guard") || strings.Contains(out, "replaced by its mask") == fixed[agent] ||
+				strings.Contains(out, "lets no hook change") != fixed[agent] || strings.Contains(out, "is still taken out") != (v.down && !fixed[agent]) {
+				t.Errorf("%s, vault down: %v: %s", agent, v.down, out)
+			}
+		}
+	}
+}
+
 // With the vault locked or not running the protected list still holds, the
 // session note says that its secrets are not recognised, what looks like a
 // secret is stopped all the same, and nothing else gets in the way.

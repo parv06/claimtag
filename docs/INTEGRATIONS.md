@@ -106,7 +106,7 @@ The last four files are plugins. Such a file belongs to claimtag as a whole, and
 | After a tool call | Replaces known originals in the output with masks, and what looks like a secret and is not in the vault with a note, where the tool lets a hook do that. The rules are in [DETECTION.md](DETECTION.md) |
 | At the end of a turn | Codex only: looks once more at all that the model was given in the turn. A secret that went past the hooks is named to you and in the log, so that you can replace it |
 
-If the vault is locked or not running, the protected paths are still refused, what looks like a secret is still hidden, and the session note says that the vault's own secrets are not recognised.
+If the vault is locked or not running, the protected paths are still refused, what looks like a secret is still hidden, and the session note says that the vault's own secrets are not recognised. Where a tool lets no hook change an output, the note tells the model that too, and what to do with a secret that it sees there.
 
 No answer of claimtag's ever says "allow" where that would skip the tool's own question to you.
 
