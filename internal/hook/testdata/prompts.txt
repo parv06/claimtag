@@ -1,0 +1,287 @@
+What people write to an AI tool, or paste for it, each behind a line "===". The test
+takes "<+>" out: with it, nothing here has the form of a key.
+===
+Add my key to the authorized_keys of the deploy user in cloud-init.yaml:
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPyO8PXKP0oAweJ7MdMU5hWXTqufqViH4MfezCXqK1UQ anna@laptop
+===
+add this deploy key: ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCe6Ota/OqL2gQ/14aiYPNw02y7Yf/VpLCHE/haDMS4zZIfcaNQ8CbnahCyaNH9TSSMXV0KuJPHcS6GsNe1EeMfiOZmwJHsaMFPF7ncAmdJp2ij7X0U1QlxOMXAJregLR377OlnXWqW5814bPx+yzmSDFwnkClVVhWtAmc/8IHyj+01Mrq6UjnQDTCdsOAAFQ3diN1qbcpTBlYzBuBjRO8Qto4n2ldYhaJupWhP5PVtRwVVJiVGCrSNYMCJljjnneC9Qm5KXtIDlhyobNyZGMbUkFkAEHI4qbekw3QdVrYlCh8BVedojEsBgRsSHSilRZF/g/JKqCUOMqf/19OWR7eu= anna@example.com
+===
+ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBSPyO+mYdNBiRVLEwubKj2GRe2rH0G89My/2KJuO+6mQpejJV8m2nS0aQ0SbssvICbFfWbz047T1QcOaiiQFR0+o= root@host should go into known_hosts of the image
+===
+github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPyO8PXKP0oAweJ7MdMU5hWXTqufqViH4MfezCXqK1UQ
+is this the right host key for github?
+===
+The peer's public key is s9LlDTvh66x7x7d8QahmXXJsTXpGYVKZDW61d4jbFrc= and the endpoint 203.0.113.7:51820, write the [Peer] section
+===
+[Peer]
+PublicKey = 7KU7V7TtrY931vPztlY727/4GPz5IIzdW6guZ879lqQ=
+AllowedIPs = 10.0.0.2/32
+why does the handshake not finish?
+===
+age public key age18ndlxpfs7ixf60wmsrxawdxofds4vnpa7lbzmini1ek58f9svz9sucw8du — encrypt the file for it
+===
+HTTP/2 502
+server: cloudflare
+cf-ray: 5b7f6271f1720685-FRA
+what is wrong with the origin?
+===
+x-amz-request-id: JG1U9H7R5P2FGQAU
+x-amz-id-2: nCMysUkGscVfYHe7TLV8C+CIyLux113EmaIZRr0jVYRnwT5hHzgwuiaaxc0gq1fvYHKAdZogLJY=
+S3 gives me a 403
+===
+X-Amz-Cf-Id: figD4WlkR/BLWbGZO3BQ0csicDiLBgWoHxJvJVuS4+z6Whw7yQJPKw==
+X-Cache: Error from cloudfront
+===
+x-amzn-RequestId: 3bd91a7a-40ee-41a9-a252-9f174d08ce53 timed out after 3 seconds in the lambda
+===
+x-vercel-id: fra1::iad1::mlda9-1766829600000-945c09c2e459
+504 again
+===
+etag: "61af67048f151eab49f6d5ff0f953462" and etag: W/"305e-/IKJb7G3I+f9DiYoyf36j5KaPI0" differ, why?
+===
+The build failed: https://github.com/acme/shop/actions/runs/1234567890/job/21924187100
+===
+Cache not found for input keys: Linux-node-1f7eaace0df6b446e73d99fab2b33a3d5e04a8b688c8de92fab764f1f1e8b004, Linux-node-
+===
+key: ${{ runner.os }}-pnpm-${{ hashFiles('**/pnpm-lock.yaml') }} gives Linux-pnpm-376ab44c87639bad7ef964a7aaa33e68c929e6a0b04ab05f783295dfd563dcc1. Shorter?
+===
+revert commit 1c14a39ca10e470e2de7a5c2a71de2d8a9963b5c
+===
+cherry-pick eb30fc9b and aa2214ab onto release/1.2
+===
+docker pull node@sha256:d1af5cf283f2441c684ecc03f2898df9d0e4012911489d27a15c62200e4f7787 is not found on arm64
+===
+container 887702600bae exits with 137
+===
+kubectl logs api-7ddc7b95db-4wsvx shows OOMKilled
+===
+Trace f6dc2da1d44b24d6b3708f53ac2175ef span 727e958f1cb9fa7a: why is the db call twice as slow?
+===
+Sentry event ae53b0cee4c9b3878cc8086c203deb26: TypeError: Cannot read properties of undefined (reading 'map')
+===
+requestId=0d8812d8-f7f3-4857-abe5-f44a9586e679 level=error msg="context deadline exceeded"
+===
+The user 9e6e0ae7-e1d4-4e14-a03d-ca8532abf2d1 cannot log in since the migration.
+===
+Order 9b70fe90-0065-4ced-a6df-627f9add77de has status PAID twice, find the race.
+===
+Stripe event evt_19UjXUuPLMMW8wGyQYJjBjeX was handled two times; the payment intent is pi_3jXCyRgZznAqAQWbvUXfTMaZ.
+===
+price_171pWVAZ313GxKAnheeP00xJ is the yearly plan, price_1dl2ii3jcpEBc4djgH8L5ch1 the monthly one. Put both into config/plans.ts
+===
+Customer cus_OCVL9KY4F2CVPl got two invoices (in_1hzMgPLbew8TrUAtOlSsQr2l).
+===
+req_9Hf64H087dTMAV returned resource_missing
+===
+Anthropic says request_id req_011NV0Eb4EdJlz97P1rL2V3Q overloaded_error
+===
+openai error: Request ID: req_d45ef695e521651fda9e1fe41d0e544c
+===
+https://docs.google.com/spreadsheets/d/1Xa595cotqacbCACXXKQRlsQSrJi9lXUsDIw57NN5yqH/edit#gid=0 is the sheet, read the columns A to F
+===
+Spreadsheet ID 1AId7eyTL4IliswqksdkRdhRvthePkmDZQVX6Cfo45tm, range Sheet1!A1:F20
+===
+https://www.figma.com/design/XYEK8qjXI7MxztHH8Oztkg/Shop?node-id=12-345 implement this frame
+===
+https://www.notion.so/acme/Spec-ed326b387ec4a52259e7f39b7fe1608c is the spec
+===
+https://www.youtube.com/watch?v=2FxAolUarel embed this video in the page
+===
+https://acme.slack.com/archives/C38LK4TP1P6/p1766829600123456 says what to do
+===
+https://shop-9p5wqtq9i-acme.vercel.app shows the old version
+===
+Vercel deployment dpl_CP7QQFJflY9h0VSl0gOpSvCIT6MK is stuck in BUILDING
+===
+arn:aws:iam::123456789012:role/shop-deploy is not allowed to perform sts:AssumeRole
+===
+arn:aws:cloudfront::123456789012:distribution/E8U16GRHNYXI2D invalidate /*
+===
+i-060360ffc8ef987c9 does not come up, vpc-0cdbde5717bcb6a3c, subnet-0971f68a2e5870efe
+===
+ami-0420beb25a5e31d7a is the newest Ubuntu image in eu-central-1?
+===
+user pool eu-west-1_iUPrW5Kfu with the app client l5v0guejpwl88r61l4covsvipq
+===
+GTM-1FCJ6WC and G-AVLPXTHU3T: add both tags to _document.tsx
+===
+The tenant is 14b5425e-a859-4822-a857-c6b5583bc970 and the client id 96716fac-d757-46d7-a1e8-dedb38b73853 (Azure).
+===
+Auth0 client id O87l4hHMZgTnh7Qvac3DDeD9GUCYLlFh is public, put it into src/auth.ts
+===
+client_id=tpOlCH5RN87xBhCbQZ0G8wOJ1e6Kd4wu
+redirect_uri=http://localhost:3000/callback
+why invalid_request?
+===
+the google client id is 123456789012-w1u0n57eqdwknltzqnqu92gzf9xit546.apps.googleusercontent.com
+===
+tx 0x2b633900fb58c702d06f050258c1086a0d6b1398aaa4aa2efe082e918aae8caf reverted; the contract is 0x99428a90fc18fa86bd1ab0860247a1d3cc1c5459
+===
+send 0.1 SOL to the address 2esG7K9SQAAM7RPHpV35dikDkgaMS2v969q8xijdiyWr on devnet
+===
+program id: eQpLfiHw4cubKurQGfs8Stk5xBNJFhXHTkUu9tpRMDkt
+===
+integrity sha512-6mYclk9iUIXbd1VuOfVZmT8PQAk3dF7y0Dey3IAGUrolEoCI2/T3Sk9+V7uEAyeXAWnbnicDH61w32MbNhX7pQ== does not match, npm ci fails
+===
+h1:4Xqf+CLrPjH3EPu7gM/+LJYHBQFixhQzUrZQqZ4ObIA= in go.sum differs from the one of the proxy
+===
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" integrity="sha384-bisMr/YP8xzGA8e2zo1tSZAnBgvNPzLdFGvbWd1Gj5g0y3P0Kz8v1pWpoZy78wG9" crossorigin="anonymous"></script> make it local
+===
+nix says: got: sha256-KBqnZkYtLQAo6TPYY5xG5+kfLR+NJomu958ujqbq6JM=
+===
+SHA256:5T2fJ0RMtSXjkLO4KU+aFjG0xkNsgljnn2TvF48FSrs is the fingerprint that ssh shows, is it GitHub's?
+===
+the element with class Button_root__kU80O and css-8fdf5c overlap
+===
+class="sc-QmSP3y FsZ54N" is generated, which component is it?
+===
+/_next/static/chunks/app/layout-9a8ee6117afc7693.js 404
+===
+assets/index-Bzve0fA2.js is 1.4 MB, split it
+===
+v0.0.0-20261227101112-1694d92676e5 is not found by the proxy
+===
+react-dom.production.min.js:189 Error: Minified React error #418
+===
+java.lang.NullPointerException
+	at com.acme.shop.Cart$$Lambda$14/0x0000000800066840.apply(Unknown Source)
+	at com.acme.shop.CartService.total(CartService.java:42)
+===
+thread 'main' panicked at src/main.rs:12:5:
+called `Result::unwrap()` on an `Err` value: ParseIntError { kind: InvalidDigit }
+===
+HRESULT 0x80070005 (E_ACCESSDENIED) from CoCreateInstance({CLSID 9BA05972-F6A8-11CF-A442-00A0C90A8F39})
+===
+Fatal Python error: Segmentation fault
+
+Current thread 0x00007f3b2c5d1740 (most recent call first):
+  File "/usr/lib/python3.12/json/decoder.py", line 353 in raw_decode
+===
+ObjectId('d49ae7970294794fbb662387') is not in the orders collection
+===
+/users/TnTXMO9WULJaqMB582my/orders/rJ4QWo7v71MaKA536wkJ permission-denied in Firestore
+===
+ulid 01ARZ3NDEKTSV4RRFFQ69G5FAV, ksuid 0ujtsYcgvSTl8PAuAdqWYSMnLOv: which of the two sorts by time?
+===
+The session file is 2026-12-27T10-11-12-cdcc3d99-59c7-4156-a91b-ed4baeb6555e.jsonl
+===
+Jira SHOP-1234, branch feature/SHOP-1234-checkout-button-color, PR #567
+===
+Rename getUserByEmailAndPassword to findUserByCredentials everywhere
+===
+implement resetPassword(token: string, newPassword: string) in AuthService
+===
+why does test_login_with_wrong_password_returns_401 fail?
+===
+password = os.environ['DB_PASSWORD'] raises a KeyError in CI
+===
+set POSTGRES_PASSWORD=postgres in docker-compose.yml for local use
+===
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/shop does not connect
+===
+redis://localhost:6379/0 refuses the connection
+===
+the admin user is admin/admin on localhost, log in and take a screenshot
+===
+use the test card 4242 4242 4242 4242 with 12/34 and 123
+===
+STRIPE_SECRET_KEY is missing in .env.example, add it with an empty value
+===
+API_KEY=your-api-key-here is the placeholder, make the app refuse it at start
+===
+curl -H 'Authorization: Bearer $TOKEN' https://api.example.com/v1/me gives a 401
+===
+Authorization: Bearer <token> is missing in the docs
+===
+The token expires after 3600 seconds, refresh it 60 seconds before
+===
+JWT_SECRET should come from the vault and not from the compose file
+===
+what is the difference between a mutex and a semaphore?
+===
+mach den Knopf 'Passwort vergessen' blau und verschiebe ihn nach rechts
+===
+explique la fonction calculerMontantTotalAvecRemise dans src/panier.ts
+===
+パスワードをリセットする画面を作って
+===
+Upgrade eslint-plugin-react-hooks from 4.6.0 to 5.1.0-rc-fb9a90fa48-20240614
+===
+npm ERR! code ERESOLVE
+npm ERR! ERESOLVE could not resolve
+npm ERR! While resolving: @testing-library/react-hooks@8.0.1
+===
+diff --git a/a.ts b/a.ts
+index 391df06..863bf89 100644
+--- a/a.ts
++++ b/a.ts
+@@ -1,3 +1,3 @@
+-const a = 1
++const a = 2
+review this
+===
+SELECT u.id, u.password_hash FROM users u WHERE u.email = 'anna@example.com' returns two rows
+===
+the bcrypt hash starts with $2b$12$ — which cost is that?
+===
+translate the texts in locales/de.json: "password.forgot": "Passwort vergessen?"
+===
+regex ^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)[A-Za-z\d@$!%*?&]{8,}$ for passwords: does it take umlauts?
+===
+data:image/png;base64,Joy8OBO8jqxWPpvh2+N/eXZGOXj+fhnQ3Idik0MOtuWJgrPqQAD392PdeGkQ+bOgcyeb6eCb5Z6VJHS3HMEOA0ZASlqHtknob9bCYPGQEIMg3M2gDc3N6hCaKMqiGxaGW98Bio8rav2nhb66/r16ACR2tWoKLbO23kR/FZGICFGNyBmqyXmee7AJeEkUBhott7t9YG+An1xHmC+A1iUHakfVrfKxJj4ydSxXC7AzLCs7MDqu7zmU0IP45VM27yjjvF6rWi7V0JqN4dT2pwj3j2s+y0P/7BXQM1+dh2d0MCI9/nUL1HJIGT2tqFF2BGoGOsMkqCqscB2u2XXw4VvkRDMyj8vP//LqNwfcCDI6qLv59eQbDa/tjJ6R0hU4RRym5tAEHTW46/odqc2w is broken in Safari
+===
+background: url(data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4IiBoZWlnaHQ9IjgiPjxwYXRoIGQ9Ik0wIDBoOHY4SDB6IiBmaWxsPSIjZmZmIi8+PC9zdmc+)
+===
+Set-Cookie: theme=dark; Path=/; Max-Age=31536000 is not sent back
+===
+why is NEXT_PUBLIC_API_URL=http://localhost:3000/api undefined in the browser?
+===
+C:\Users\Anna\AppData\Roaming\npm\node_modules\typescript\bin\tsc is not recognized
+===
+AKS cluster shop-aks-40ek, node aks-nodepool1-79678390-vmss000002 NotReady
+===
+gs://shop-assets-pafqik/exports/2026/12/27/part-00000-76f3e8ed-bc4c-4a87-aed7-c403c047a645-c000.snappy.parquet read this with pandas
+===
+s3://shop-logs/AWSLogs/123456789012/elasticloadbalancing/eu-west-1/2026/12/27/123456789012_elasticloadbalancing_eu-west-1_app.shop.1dd654ccdb3042fb_20261227T1000Z_10.0.1.23_flghouob.log.gz: parse it
+===
+Datadog trace https://app.datadoghq.eu/apm/trace/2796768535511436999?spanID=4751998514055518014
+===
+terraform state: aws_acm_certificate.main id = arn:aws:acm:eu-west-1:123456789012:certificate/9a96a27e-1aab-456c-a502-9998aa86481e
+===
+checksum of the installer: fd52d50eed6550b0b7a56f2dbec380e4d0f532ad9059b9041899c1ce66d72a0f380f1074b37dbf9cd576f0a1a4d3265a3bdc9f3d17785b99e483e9d2f0c4956d
+===
+pip: THESE PACKAGES DO NOT MATCH THE HASHES: Expected sha256 7434d61186a9905986dce3d6997faf2f5fb580659d2a3a3bb998afcbc198fb34 Got eab412f5ebf34dbba10617163e6d9284e133b09cfbbe30be85528ed191817eb5
+===
+cargo: checksum for `serde v1.0.219` changed between lock files, was e5ed1bb651689671208e5668386120ad6fa67cf34ed4f240c65ff376531c82e5
+===
+blob:http://localhost:5173/6cf35282-0b51-4e8a-a4a8-ce2fe2e2b7e0 is empty
+===
+chrome-extension://pmchdjjkmplmfmigdplbkibpkpmnpold/popup.html does not open
+===
+bundle id com.acme.Shop, team id 6LC7TI8EIX, sign the app
+===
+The device token is not logged, only its last 4 digits
+===
+signature mismatch: got sha256=632cf493aa6205d8fb961d8a2036de8be1667a75ae19e1de7e0314cfb36be7fe
+===
+Webhook id we_1clsPK1e5gyoz84xXcDlkiXc on https://shop.example.com/api/stripe
+===
+Pinecone index shop-x8agaqe.svc.eu-west1-gcp.pinecone.io times out
+===
+Expo push for project 792661dc-f14e-485e-a510-bad0318b852c fails
+===
+cypress run --record --parallel --ci-build-id 4189326384-1
+===
+ConvexError in functions/k7b40nv7t485ta6fio9gy2qy2epljmp6
+===
+Airtable base app0vqVEijjTzK5Lu table tblVSLL78BgCjgMWV
+===
+HubSpot form 36453234-8e97-4244-ab5f-6012dd70d56a, portal 1234567
+===
+Twilio call CAc9131ffbbe02b5315cb299948b148aa8 dropped; account AC<+>830609896826c5d3768c68329a6bda84
+===
+mailgun message <20261227101112.1.8F2BFF537B3B5708@mg.example.com> bounced
+===
+Message-ID: <CA+QX3VEzeCyGtdVwOGCLlEniMw6qMx5XjsYFsuKb4b@mail.gmail.com> was the first one in the thread
+===
+linear.app/acme/issue/SHOP-42/fix-the-cart (6ad8f384-3dcf-47a5-a192-5e9bb988510c)

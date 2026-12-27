@@ -1,0 +1,1848 @@
+What the commands of ordinary work print, each behind a line with "=== " and the
+command; "read:" stands for a file that is opened. The test takes "<+>" out: with it,
+nothing here has the form of a key.
+
+=== env
+SHELL=/bin/zsh
+PWD=/Users/anna/Projects/shop
+HOME=/Users/anna
+LANG=en_US.UTF-8
+USER=anna
+OLDPWD=/Users/anna
+=== printenv | sort
+HOME=/home/anna
+LOGNAME=anna
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
+PWD=/home/anna/work/Shop
+SHLVL=1
+TERM=xterm-256color
+=== docker inspect app-db-1
+[
+    {
+        "Id": "5f1d7a84e1b2c3d49a6f7b8c0d1e2f3a5f1d7a84e1b2c3d49a6f7b8c0d1e2f3a",
+        "Created": "2026-12-27T10:00:00.000000000Z",
+        "Path": "docker-entrypoint.sh",
+        "Args": ["postgres"],
+        "Image": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        "Config": {
+            "Hostname": "5f1d7a84e1b2",
+            "Env": [
+                "POSTGRES_DB=app",
+                "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "GOSU_VERSION=1.17",
+                "LANG=en_US.utf8",
+                "PG_MAJOR=16",
+                "PG_VERSION=16.4-1.pgdg120+1",
+                "PG_SHA256=971766d645aa73e93b9ef4e3be44201b4f45b5477095b049125403f9f3386d6f",
+                "PGDATA=/var/lib/postgresql/data"
+            ],
+            "Labels": {
+                "com.docker.compose.config-hash": "0a7e4a7ddc7a1c7a7b7d8e1d9f3b1c2a4e5f60718293a4b5c6d7e8f901234567",
+                "com.docker.compose.project": "app"
+            }
+        },
+        "NetworkSettings": {
+            "SandboxID": "c4a1f2e3d4b5a69788796a5b4c3d2e1f0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+            "SandboxKey": "/var/run/docker/netns/c4a1f2e3d4b5",
+            "Networks": {
+                "app_default": {
+                    "NetworkID": "d4b5a69788796a5b4c3d2e1f0a1b2c3d4e5f60718293a4b5c6d7e8f9c4a1f2e3",
+                    "EndpointID": "a69788796a5b4c3d2e1f0a1b2c3d4e5f60718293a4b5c6d7e8f9c4a1f2e3d4b5",
+                    "MacAddress": "02:42:ac:12:00:02"
+                }
+            }
+        }
+    }
+]
+=== docker inspect python:3.12 --format '{{json .Config.Env}}'
+["PATH=/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin","LANG=C.UTF-8","GPG_KEY=7169605F62C751356D054A26A821E680E5FA6305","PYTHON_VERSION=3.12.4","PYTHON_SHA256=f6d419a6d8743ab26700801b4908d26d97e8b986e14f95de31b32de2b0e79554"]
+=== docker run --rm python:3.12 env
+PATH=/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+HOSTNAME=5f1d7a84e1b2
+LANG=C.UTF-8
+GPG_KEY=7169605F62C751356D054A26A821E680E5FA6305
+PYTHON_VERSION=3.12.4
+PYTHON_SHA256=f6d419a6d8743ab26700801b4908d26d97e8b986e14f95de31b32de2b0e79554
+HOME=/root
+=== docker history --no-trunc python:3.12
+IMAGE                                                                     CREATED        CREATED BY                                                                                            SIZE      COMMENT
+sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08   2 weeks ago    CMD ["python3"]                                                                                       0B        buildkit.dockerfile.v0
+<missing>                                                                 2 weeks ago    ENV GPG_KEY=7169605F62C751356D054A26A821E680E5FA6305                                                  0B        buildkit.dockerfile.v0
+=== git log -3
+commit 3dc9f34a7be1c09d5f2e88a4b6f1d2c3e4f5a6b7 (HEAD -> main, origin/main)
+Author: Anna Example <anna@example.com>
+Date:   Sat Dec 27 10:00:00 2026 +0100
+
+    auth: read the token once
+
+commit 7be1c09d5f2e88a4b6f1d2c3e4f5a6b73dc9f34a
+Merge: 1c09d5f 2e88a4b
+Author: Anna Example <anna@example.com>
+
+    Merge branch 'password-reset'
+=== git log --show-signature -1
+commit 3dc9f34a7be1c09d5f2e88a4b6f1d2c3e4f5a6b7
+gpg: Signature made Sat Dec 27 10:00:00 2026 CET
+gpg:                using RSA key 7169605F62C751356D054A26A821E680E5FA6305
+gpg: Good signature from "Anna Example <anna@example.com>" [ultimate]
+Primary key fingerprint: 7169 605F 62C7 5135 6D05  4A26 A821 E680 E5FA 6305
+Author: Anna Example <anna@example.com>
+=== git config --list
+user.name=Anna Example
+user.email=anna@example.com
+user.signingkey=7169605F62C751356D054A26A821E680E5FA6305
+commit.gpgsign=true
+core.editor=vim
+credential.helper=osxkeychain
+remote.origin.url=git@github.com:acme/shop.git
+=== git config --list
+user.name=Anna Example
+user.signingkey=ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE anna@example.com
+gpg.format=ssh
+=== ssh-keygen -lf key.pub
+256 SHA256:q7Zp2Kx9Vb4Nw8Rt6Ym3Lc5Hd1SgFAKEq7Zp2Kx9Vb4 anna@example.com (ED25519)
+=== ssh -v git@github.com
+debug1: Server host key: ssh-ed25519 SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU
+debug1: Host 'github.com' is known and matches the ED25519 host key.
+debug1: Offering public key: /home/anna/.ssh/id_ed25519 ED25519 SHA256:q7Zp2Kx9Vb4Nw8Rt6Ym3Lc5Hd1SgFAKEq7Zp2Kx9Vb4 agent
+debug1: Server accepts key: /home/anna/.ssh/id_ed25519 ED25519 SHA256:q7Zp2Kx9Vb4Nw8Rt6Ym3Lc5Hd1SgFAKEq7Zp2Kx9Vb4 agent
+=== terraform apply -auto-approve
+hcloud_server.web: Creation complete after 12s [id=123456]
+ssh_key_fingerprint = "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU"
+=== curl -s localhost:3000/api/keys
+{"id":"key_01","ssh_key_fingerprint":"SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU","created_at":"2026-12-27T10:00:00Z"}
+=== kubectl get deploy web -o yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  annotations:
+    checksum/config: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+    checksum/secret: 971766d645aa73e93b9ef4e3be44201b4f45b5477095b049125403f9f3386d6f
+    deployment.kubernetes.io/revision: "4"
+  name: web
+  resourceVersion: "123456789"
+  uid: 550e8400-e29b-41d4-a716-446655440000
+spec:
+  template:
+    spec:
+      containers:
+      - env:
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: password
+              name: db
+        image: ghcr.io/acme/web@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+        name: web
+=== kubectl get secrets -n prod
+NAME                               TYPE                                  DATA   AGE
+db                                 Opaque                                2      3d4h
+default-token-x7k2p                kubernetes.io/service-account-token   3      120d
+sh.helm.release.v1.web.v12         helm.sh/release.v1                    1      3d
+web-tls                            kubernetes.io/tls                     2      45d
+=== kubectl get secrets -o name
+secret/db
+secret/default-token-x7k2p
+secret/web-tls
+=== kubectl get secret -o name -n prod
+secret/db
+=== kubectl describe secret db
+Name:         db
+Namespace:    prod
+Labels:       <none>
+Annotations:  <none>
+
+Type:  Opaque
+
+Data
+====
+password:  16 bytes
+username:  5 bytes
+=== kubectl get pods
+NAME                   READY   STATUS    RESTARTS   AGE
+web-6d4b75cb6d-hwtqz   1/1     Running   0          3d4h
+db-0                   1/1     Running   0          3d4h
+=== kubectl get sealedsecret db -o yaml
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: db
+spec:
+  encryptedData:
+    password: AgBy3i4OJSWK+PiTySYZZA9rO43cGDEqFAKEq7Zp2Kx9Vb4Nw8Rt6Ym3Lc5Hd1SgTj0Fs/Ue+Woq7Zp2Kx9Vb4Nw8Rt6Ym3Lc5Hd1SgTj0Fs/Ue+Woq7Zp2Kx9Vb4Nw8Rt6Ym3Lc5Hd1SgTj0Fs/Ue+Woq7Zp2Kx9Vb4Nw8Rt6Ym3Lc5Hd1SgTj0Fs/Ue+Woq7Zp2Kx9Vb4Nw8Rt6Ym3Lc5Hd1SgTj0Fs/Ue+Woq7Zp2Kx9Vb4Nw8Rt6Ym3Lc5Hd1SgTj0Fs/Ue+Woq7Zp2Kx9Vb4Nw8Rt6Ym3Lc5Hd1SgTj0Fs/Ue+Woq7Zp2Kx9Vb4Nw8Rt6Ym3Lc5Hd1SgTj0Fs/Ue+Woq7Zp2Kx9Vb4Nw8Rt6Ym3Lc5Hd1SgTj0Fs/Ue+Woq7Zp2Kx9Vb4Nw8Rt6Ym3Lc5Hd1SgTj0Fs/Ue+Woq7Zp2Kx9Vb4Nw8Rt6Ym3Lc5Hd1SgTj0Fs/Ue+Woq7Zp2Kx9Vb4Nw8Rt6Ym3Lc5Hd1SgTj0Fs/Ue+Woq7Zp2Kx9Vb4Nw8Rt6Ym3Lc5Hd1SgTj0Fs/Ue+Woq7Zp2Kx9Vb4Nw8Rt6Ym3Lc5Hd1SgTj0Fs/Ue+Woq7Zp2Kx9Vb4Nw8Rt6Ym3Lc5Hd1SgTj0Fs/Ue+Woq7Zp2Kx9Vb4Nw8Rt6Ym3Lc5Hd1SgTj0Fs/Ue+Woq7Zp2Kx9Vb4Nw8Rt6Ym3Lc5Hd1SgTj0Fs/Ue+Woq7Zp2Kx9Vb4Nw8Rt6Ym3Lc5Hd1SgTj0Fs/Ue+Woq7Zp2Kx9Vb4Nw8Rt6Ym3Lc
+=== aws sts get-caller-identity
+{
+    "UserId": "AIDASAMPLEUSERIDFAKE",
+    "Account": "123456789012",
+    "Arn": "arn:aws:iam::123456789012:user/anna"
+}
+=== aws sts get-caller-identity
+{
+    "UserId": "AROAEXAMPLEFAKEROLE12:anna",
+    "Account": "123456789012",
+    "Arn": "arn:aws:sts::123456789012:assumed-role/Admin/anna"
+}
+=== aws configure list
+      Name                    Value             Type    Location
+      ----                    -----             ----    --------
+   profile                <not set>             None    None
+access_key     ****************MPLE shared-credentials-file
+secret_key     ****************EKEY shared-credentials-file
+    region                eu-west-1      config-file    ~/.aws/config
+=== aws kms list-keys
+{
+    "Keys": [
+        {
+            "KeyId": "1234abcd-12ab-34cd-56ef-1234567890ab",
+            "KeyArn": "arn:aws:kms:eu-west-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+        }
+    ]
+}
+=== aws secretsmanager list-secrets
+{
+    "SecretList": [
+        {
+            "ARN": "arn:aws:secretsmanager:eu-west-1:123456789012:secret:prod/db-AbCdEf",
+            "Name": "prod/db",
+            "LastChangedDate": "2026-12-01T10:00:00+01:00",
+            "SecretVersionsToStages": {
+                "a1b2c3d4-5678-90ab-cdef-EXAMPLE11111": ["AWSCURRENT"]
+            }
+        }
+    ]
+}
+=== grep -rl generateSecret src
+src/auth/keys.ts
+src/auth/keys.test.ts
+=== rg -l "openssl rand" scripts
+scripts/setup.sh
+scripts/rotate.sh
+=== rg -l 'randomBytes\(' src
+src/crypto/id.ts
+=== grep -rn "openssl rand" docs
+docs/setup.md:12:Run `openssl rand -hex 32` and put the value into SESSION_SECRET.
+docs/setup.md:40:openssl rand -base64 24
+=== grep -c "op read" scripts/deploy.sh
+3
+=== git log --oneline --grep "vault read"
+3dc9f34 docs: say how vault read works
+=== cat src/auth/login.test.ts
+import { login } from './login'
+
+describe('login', () => {
+  const password = 'Sup3rS3cret!'
+  it('takes the right password', async () => {
+    const res = await login('anna@example.com', password)
+    expect(res.token).toBeDefined()
+  })
+})
+=== git diff src/auth/login_test.go
+diff --git a/src/auth/login_test.go b/src/auth/login_test.go
+index 3dc9f34..7be1c09 100644
+--- a/src/auth/login_test.go
++++ b/src/auth/login_test.go
+@@ -10,7 +10,7 @@ func TestLogin(t *testing.T) {
+-	password := "Sup3rS3cret!"
++	password := "Sup3rS3cret!2"
+ 	if err := Login("anna", password); err != nil {
+ 		t.Fatal(err)
+ 	}
+=== read:README.md
+# Shop
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `PORT` | where it listens | 3000 |
+| `SESSION_SECRET` | signs the cookies | none |
+| `DB_PASSWORD` | the password of the database | `postgres` |
+
+## Rules for passwords
+
+| Field | Rule |
+|---|---|
+| Name | 3 to 20 letters |
+| Password | min. 8 characters |
+| Token | valid for 24 hours |
+
+| User | Password |
+|---|---|
+| admin | set at the first start |
+| anna | see 1Password |
+=== read:docs/config.md
+| Option | Password | Notes |
+|---|---|---|
+| dev | min. 8 characters | no signs |
+| prod | min. 16 characters | with signs |
+=== read:locales/es.json
+{
+  "email": "Correo electrónico*",
+  "password": "Contraseña*",
+  "newPassword": "Nueva contraseña*",
+  "passwordRepeat": "Repetir contraseña*",
+  "token": "Código de acceso",
+  "secretKey": "Clave secreta*"
+}
+=== read:locales/de.json
+{
+  "email": "E-Mail*",
+  "password": "Kennwort*",
+  "newPassword": "Neues Kennwort*",
+  "passwordPlaceholder": "Kennwort eingeben…",
+  "pin": "PIN-Code*"
+}
+=== read:locales/fr.json
+{
+  "password": "Mot de passe*",
+  "passwordConfirm": "Confirmez le mot de passe",
+  "passwordTooShort": "Au moins 8 caractères !"
+}
+=== read:locales/ja.json
+{
+  "password": "パスワード*",
+  "newPassword": "新しいパスワード",
+  "token": "トークン"
+}
+=== tail logs/app.log
+2026-12-27 10:00:00,123 INFO  [main] c.a.Auth - token=com.acme.Token@6d06d69c user=anna
+2026-12-27 10:00:00,124 DEBUG [main] c.a.Auth - session key com.acme.SessionKey@1b6d3586
+2026-12-27 10:00:01,124 DEBUG [main] c.a.Auth - secret = [B@1b6d3586
+2026-12-27 10:00:02,000 INFO  [http-1] o.s.s.w.DefaultSecurityFilterChain - Will secure any request with [org.springframework.security.web.csrf.CsrfFilter@4f8b4bd0]
+=== psql -c '\d users'
+                                      Table "public.users"
+   Column      |            Type             | Collation | Nullable |              Default
+---------------+-----------------------------+-----------+----------+-----------------------------------
+ id            | bigint                      |           | not null | nextval('users_id_seq'::regclass)
+ email         | character varying(255)      |           | not null |
+ password_hash | character varying(255)      |           | not null |
+ api_token     | uuid                        |           |          | gen_random_uuid()
+Indexes:
+    "users_pkey" PRIMARY KEY, btree (id)
+    "users_api_token_key" UNIQUE CONSTRAINT, btree (api_token)
+=== psql -c 'select id, primary_key, name from items'
+ id |             primary_key              | name
+----+--------------------------------------+------
+  1 | 550e8400-e29b-41d4-a716-446655440000 | a
+  2 | 6ba7b810-9dad-11d1-80b4-00c04fd430c8 | b
+(2 rows)
+=== curl -s localhost:3000/api/items
+{"items":[{"primary_key":"550e8400-e29b-41d4-a716-446655440000","sort_key":"2026-12-27#0001","partition_key":"cust_4711"}],"next_page_token":"ey<+>JvZmZzZXQiOjEwfQ=="}
+=== npm test
+> shop@1.0.0 test
+> vitest run
+
+ RUN  v1.6.0 /home/anna/work/shop
+
+ ✓ src/auth/login.test.ts (4 tests) 12ms
+ ✓ src/auth/token.test.ts (9 tests) 31ms
+   ✓ token > refuses a token without a signature
+   ✓ password > is at least 8 characters long
+ ❯ src/api/keys.test.ts (3 tests | 1 failed) 40ms
+   × keys > makes a key of 32 bytes
+     → expected 'abc' to be 'abcd' // Object.is equality
+
+ Test Files  1 failed | 2 passed (3)
+      Tests  1 failed | 15 passed (16)
+   Start at  10:00:00
+   Duration  1.23s (transform 120ms, setup 0ms, collect 340ms, tests 83ms)
+=== pytest -q
+F.                                                                       [100%]
+=================================== FAILURES ===================================
+_________________________________ test_token ___________________________________
+
+    def test_token():
+>       assert make_token(1) == "abc"
+E       AssertionError: assert 'ey<+>JhbGciOiJub25lIn0.e30.' == 'abc'
+E         - abc
+E         + ey<+>JhbGciOiJub25lIn0.e30.
+
+tests/test_token.py:12: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_token.py::test_token - AssertionError: assert 'ey<+>JhbGciOiJu...
+1 failed, 1 passed in 0.12s
+=== go test ./...
+ok  	example.com/shop/auth	0.012s
+--- FAIL: TestToken (0.00s)
+    token_test.go:14: token = "abc", want "abcd"
+    token_test.go:15: password: got 12 characters, want 16
+FAIL
+FAIL	example.com/shop/token	0.004s
+=== go test -run TestX ./...
+panic: runtime error: invalid memory address or nil pointer dereference
+[signal SIGSEGV: segmentation violation code=0x1 addr=0x0 pc=0x4a1b2c]
+
+goroutine 7 [running]:
+example.com/shop/auth.(*Token).Check(0x0, {0xc0000b2000, 0x20, 0x20})
+	/home/anna/work/shop/auth/token.go:42 +0x1c
+testing.tRunner(0xc0000d2340, 0x5b3c28)
+	/usr/local/go/src/testing/testing.go:1689 +0xfb
+=== node server.js
+Error: listen EADDRINUSE: address already in use :::3000
+    at Server.setupListenHandle [as _listen2] (node:net:1817:16)
+    at listenInCluster (node:net:1865:12) {
+  code: 'EADDRINUSE',
+  errno: -98,
+  syscall: 'listen',
+  address: '::',
+  port: 3000
+}
+=== cat package-lock.json
+{
+  "name": "shop",
+  "lockfileVersion": 3,
+  "packages": {
+    "node_modules/js-tokens": {
+      "version": "4.0.0",
+      "resolved": "https://registry.npmjs.org/js-tokens/-/js-tokens-4.0.0.tgz",
+      "integrity": "sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==",
+      "license": "MIT"
+    }
+  }
+}
+=== head -20 pnpm-lock.yaml
+lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      jsonwebtoken:
+        specifier: ^9.0.2
+        version: 9.0.2
+packages:
+  js-tokens@4.0.0:
+    resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
+=== head -12 yarn.lock
+"js-tokens@^3.0.0 || ^4.0.0", js-tokens@^4.0.0:
+  version "4.0.0"
+  resolved "https://registry.yarnpkg.com/js-tokens/-/js-tokens-4.0.0.tgz#19203fb59991df98e3a287050d4647cdeaf32499"
+  integrity sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==
+=== head Cargo.lock
+[[package]]
+name = "secrecy"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9bd1c54ea06cfd2f6b63219704de0b9b4f72dcc2b8fdef820be6cd799780e91e"
+=== cat go.sum
+github.com/golang-jwt/jwt/v5 v5.2.1 h1:OuVbFODueb089Lh128TAcimifWaLhJwVflnrgM17wHk=
+github.com/golang-jwt/jwt/v5 v5.2.1/go.mod h1:pqrtFR0X4osieyHYxtmOUWsAWrfe1Q5UVIyoH402zdk=
+=== cat poetry.lock
+[[package]]
+name = "python-dotenv"
+version = "1.0.1"
+files = [
+    {file = "python-dotenv-1.0.1.tar.gz", hash = "sha256:e324ee90a023d808f1959c46bcbc04446a10ced277783dc6ee09987c37ec10ca"},
+    {file = "python_dotenv-1.0.1-py3-none-any.whl", hash = "sha256:f7b63ef50f1b690dddf550d03497b66d609393b40b564ed0d674909a68ebf16a"},
+]
+=== cat Gemfile.lock
+GEM
+  remote: https://rubygems.org/
+  specs:
+    jwt (2.8.1)
+      base64
+CHECKSUMS
+    jwt (2.8.1) sha256=9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+=== cat composer.lock
+{
+    "content-hash": "9f86d081884c7d659a2feaa0c55ad015",
+    "packages": [
+        {
+            "name": "firebase/php-jwt",
+            "version": "v6.10.0",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/firebase/php-jwt.git",
+                "reference": "a49db6f0a5033aef5143295342f1c95521b075ff"
+            },
+            "dist": {
+                "shasum": ""
+            }
+        }
+    ]
+}
+=== cat .terraform.lock.hcl
+provider "registry.terraform.io/hashicorp/random" {
+  version = "3.6.2"
+  hashes = [
+    "h1:wmG0QFjQ2OfyPy6BB7mQ57WtoZZGGV07uAPQeDmIrAE=",
+    "zh:0ef01a4f81147b32c1bea3429974d4d104bbc4be2ba3cfa667031a8183ef88ec",
+  ]
+}
+=== cat flake.lock
+{
+  "nodes": {
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1719690277,
+        "narHash": "sha256-0xSej1g7eP2kaUF+JQp8jdyNmpmCJKRpO12mKl/36Kc=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "2741b4b489b55df32afac57bc4bfd220e8bf617e",
+        "type": "github"
+      }
+    }
+  }
+}
+=== cat dist/index.min.js
+!function(e,t){"object"==typeof exports&&"undefined"!=typeof module?module.exports=t():(e=e||self).X=t()}(this,(function(){"use strict";var e={key:"value",token:null,secret:void 0,password:""};function t(e){return e.split("").map((e=>e.charCodeAt(0).toString(16))).join("")}return{t:t,k:"aB3dE5fG7h",v:e}}));
+//# sourceMappingURL=index.min.js.map
+=== cat dist/index.min.js.map
+{"version":3,"sources":["../src/index.ts"],"names":["a","password","token"],"mappings":"AAAA,SAASA,EAAEC,GACT,OAAOA,EAAEC,MAAM,IAAIC,IAAI,SAASC,GAC9B,OAAOA,EAAEC,WAAW,GAAGC,SAAS","file":"index.min.js"}
+=== base64 -w0 logo.png
+iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==
+=== cat src/icon.ts
+export const icon = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+export const font = "data:font/woff2;base64,d09GMgABAAAAAAIYAAoAAAAABRQAAAHMAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABlYAgkIKgUyBQAsGAAE2AiQDCAQgBYlqByAbXgTIHpIkRZu1GQ=="
+=== uuidgen
+550E8400-E29B-41D4-A716-446655440000
+=== sha256sum dist/app
+9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08  dist/app
+=== git rev-parse HEAD
+3dc9f34a7be1c09d5f2e88a4b6f1d2c3e4f5a6b7
+=== npx jest --coverage
+----------------------|---------|----------|---------|---------|-------------------
+File                  | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s
+----------------------|---------|----------|---------|---------|-------------------
+All files             |   84.21 |    66.66 |   88.88 |   84.21 |
+ auth/password.ts     |      50 |        0 |     100 |      50 | 12-18,24
+ auth/token.ts        |     100 |      100 |     100 |     100 |
+ secrets/vault-key.ts |   91.66 |       75 |      80 |   91.66 | 44
+----------------------|---------|----------|---------|---------|-------------------
+=== cat tsconfig.json
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "moduleResolution": "bundler",
+    "paths": { "@/*": ["./src/*"] },
+    "types": ["vitest/globals"]
+  }
+}
+=== read:src/auth/password.ts
+import { scrypt, randomBytes, timingSafeEqual } from 'node:crypto'
+
+const KEY_LENGTH = 64
+const SALT_LENGTH = 16
+export const PASSWORD_MIN = 8
+export const PASSWORD_RE = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/
+
+export async function hash(password: string): Promise<string> {
+  const salt = randomBytes(SALT_LENGTH).toString('hex')
+  const key = await derive(password, salt)
+  return `${salt}:${key.toString('hex')}`
+}
+
+export function check(password: string, stored: string) {
+  const [salt, key] = stored.split(':')
+  const secret = process.env.PEPPER ?? ''
+  if (!password || password.length < PASSWORD_MIN) throw new Error('password too short: at least 8 characters')
+  return timingSafeEqual(Buffer.from(key, 'hex'), derive(password + secret, salt))
+}
+=== read:src/api/client.ts
+const API_KEY = process.env.API_KEY || ''
+const TOKEN_URL = 'https://login.example.com/oauth2/v2.0/token'
+export const headers = {
+  Authorization: `Bearer ${API_KEY}`,
+  'X-Api-Key': API_KEY,
+  'X-Request-Id': '7b2d3c4e-1111-4222-8333-444455556666',
+}
+export const storageKeys = { accessToken: 'shop.accessToken.v2', refreshToken: 'shop_refresh_token_v2', theme: 'shop:theme' }
+export const QUERY_KEY = ['items', 'list'] as const
+export const CACHE_KEY = 'items:list:v2'
+=== read:app/models/user.rb
+class User < ApplicationRecord
+  has_secure_password
+  has_secure_token :api_token, length: 36
+  validates :password, length: { minimum: 8 }, if: -> { new_record? || !password.nil? }
+  encrypts :otp_secret
+  PASSWORD_FORMAT = /\A(?=.*\d)(?=.*[a-z]).{8,}\z/x
+end
+=== read:config/database.yml
+default: &default
+  adapter: postgresql
+  encoding: unicode
+  pool: <%= ENV.fetch("RAILS_MAX_THREADS") { 5 } %>
+  password: <%= ENV["DB_PASSWORD"] %>
+development:
+  <<: *default
+  database: shop_development
+  username: postgres
+  password: postgres
+=== read:docker-compose.yml
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: app
+    ports: ["5432:5432"]
+  web:
+    build: .
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@db:5432/app
+      REDIS_URL: redis://redis:6379/0
+      SECRET_KEY_BASE: ${SECRET_KEY_BASE:?missing}
+=== cat docker-compose.yml
+services:
+  minio:
+    image: minio/minio
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+  mysql:
+    image: mysql:8
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+=== read:.github/workflows/ci.yml
+name: CI
+on: [push]
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+      CACHE_KEY: linux-node-20-${{ hashFiles('pnpm-lock.yaml') }}
+    steps:
+      - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332 # v4.1.7
+      - uses: actions/cache@v4
+        with:
+          key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-node-
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/deploy
+      - run: npm ci
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+=== gh run view 123 --log
+test	Restore cache	2026-12-27T10:00:00.0000000Z Cache restored from key: Linux-node-9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+test	Restore cache	2026-12-27T10:00:00.0000000Z Cache not found for input keys: Linux-pnpm-9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08, Linux-pnpm-
+test	Run tests	2026-12-27T10:00:00.0000000Z env:
+test	Run tests	2026-12-27T10:00:00.0000000Z   NODE_AUTH_TOKEN: ***
+test	Run tests	2026-12-27T10:00:00.0000000Z   GITHUB_TOKEN: ***
+test	Run tests	2026-12-27T10:00:00.0000000Z ##[group]Run actions/cache@v4
+test	Run tests	2026-12-27T10:00:00.0000000Z   key: Linux-node-9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+=== gh secret list
+NAME                 UPDATED
+NPM_TOKEN            about 3 months ago
+AWS_DEPLOY_ROLE_ARN  about 1 year ago
+SONAR_TOKEN          2026-11-01T10:00:00Z
+=== vercel env ls
+> Environment Variables found for acme/shop [120ms]
+
+ name               value               environments        created
+ DATABASE_URL       Encrypted           Production          12d ago
+ SESSION_SECRET     Encrypted           Production          12d ago
+=== heroku config -a app
+=== app Config Vars
+=== terraform plan
+Terraform will perform the following actions:
+
+  # aws_db_instance.main will be created
+  + resource "aws_db_instance" "main" {
+      + arn                  = (known after apply)
+      + password             = (sensitive value)
+      + kms_key_id           = "arn:aws:kms:eu-west-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+      + key_name             = "deploy-2026"
+      + master_username      = "app"
+      + tags                 = {
+          + "Name" = "main"
+        }
+    }
+
+  # aws_key_pair.deploy will be updated in-place
+  ~ resource "aws_key_pair" "deploy" {
+      ~ fingerprint = "9f:86:d0:81:88:4c:7d:65:9a:2f:ea:a0:c5:5a:d0:15" -> (known after apply)
+        key_pair_id = "key-0a1b2c3d4e5f67890"
+    }
+
+Plan: 1 to add, 1 to change, 0 to destroy.
+=== openssl x509 -in cert.pem -noout -text
+Certificate:
+    Data:
+        Serial Number:
+            04:7a:1b:2c:3d:4e:5f:60:71:82:93:a4:b5:c6:d7:e8:f9:01
+        Signature Algorithm: sha256WithRSAEncryption
+        Issuer: C = US, O = Let's Encrypt, CN = R3
+        Subject Public Key Info:
+            Public Key Algorithm: rsaEncryption
+                Public-Key: (2048 bit)
+                Modulus:
+                    00:b7:36:0e:65:8b:1a:2b:3c:4d:5e:6f:70:81:92:
+                    a3:b4:c5:d6:e7:f8:09:1a:2b:3c:4d:5e:6f:70:81
+        X509v3 extensions:
+            X509v3 Subject Key Identifier:
+                A8:4A:6A:63:04:7D:DD:BA:E6:D1:39:B7:A6:45:65:EF:F3:A8:EC:A1
+            X509v3 Authority Key Identifier:
+                keyid:A8:4A:6A:63:04:7D:DD:BA:E6:D1:39:B7:A6:45:65:EF:F3:A8:EC:A1
+=== openssl x509 -in cert.pem -noout -ext subjectKeyIdentifier
+X509v3 Subject Key Identifier:
+    A8:4A:6A:63:04:7D:DD:BA:E6:D1:39:B7:A6:45:65:EF:F3:A8:EC:A1
+=== gpg --list-keys
+/home/anna/.gnupg/pubring.kbx
+-----------------------------
+pub   rsa4096 2020-05-04 [SC] [expires: 2028-05-04]
+      7169605F62C751356D054A26A821E680E5FA6305
+uid           [ultimate] Anna Example <anna@example.com>
+sub   rsa4096 2020-05-04 [E]
+=== cat ~/.gitconfig
+[user]
+	name = Anna Example
+	email = anna@example.com
+	signingkey = 7169605F62C751356D054A26A821E680E5FA6305
+[commit]
+	gpgsign = true
+[credential]
+	helper = store
+=== cat /etc/ssh/sshd_config
+Port 22
+PermitRootLogin prohibit-password
+PubkeyAuthentication yes
+PasswordAuthentication no
+AuthorizedKeysFile .ssh/authorized_keys
+HostKey /etc/ssh/ssh_host_ed25519_key
+KbdInteractiveAuthentication no
+=== cat nginx.conf
+server {
+  listen 443 ssl;
+  ssl_certificate     /etc/nginx/tls/fullchain.pem;
+  ssl_certificate_key /etc/nginx/tls/privkey.pem;
+  ssl_session_tickets off;
+  proxy_set_header Authorization $http_authorization;
+  proxy_set_header X-Api-Key $http_x_api_key;
+}
+=== curl -i localhost:3000
+HTTP/1.1 200 OK
+Content-Type: text/html; charset=utf-8
+ETag: "3a7-Zq7Lk2Xw9Rt4Vn8Pc3Bh6MdQ5"
+Set-Cookie: theme=dark; Path=/
+X-Request-Id: 01HZX5K8Y7Q2W3E4R5T6Y7U8I9
+Strict-Transport-Security: max-age=15552000; includeSubDomains
+Date: Sat, 27 Dec 2026 10:00:00 GMT
+
+<!DOCTYPE html>
+<html><head><meta name="csrf-param" content="authenticity_token"></head><body>ok</body></html>
+=== curl -sI https://example.com
+HTTP/2 200
+server: cloudflare
+cf-ray: 8a1b2c3d4e5f6a7b-FRA
+report-to: {"endpoints":[{"url":"https:\/\/a.nel.cloudflare.com\/report\/v4?s=abc%2Bdef%3D"}],"group":"cf-nel","max_age":604800}
+etag: "3147526947+gzip"
+=== curl -s https://api.github.com/repos/a/b/commits/main
+{
+  "sha": "3dc9f34a7be1c09d5f2e88a4b6f1d2c3e4f5a6b7",
+  "node_id": "C_kwDOABCDEtoAKDNkYzlmMzRhN2JlMWMwOWQ1ZjJlODhhNGI2ZjFkMmMzZTRmNWE2Yjc",
+  "commit": {
+    "verification": {
+      "verified": true,
+      "signature": "-----BEGIN PGP SIGNATURE-----\n\nwsFcBAABCAAQBQJmFAKECRC1aQ7uu5UhlAAA\n=abcd\n-----END PGP SIGNATURE-----\n",
+      "payload": "tree 3dc9f34a7be1c09d5f2e88a4b6f1d2c3e4f5a6b7\n"
+    }
+  }
+}
+=== ls -la
+total 48
+drwxr-xr-x  8 anna anna 4096 Dec 27 10:00 .
+drwxr-xr-x 12 anna anna 4096 Dec 27 10:00 ..
+-rw-------  1 anna anna  512 Dec 27 10:00 .env
+-rw-r--r--  1 anna anna 1675 Dec 27 10:00 server.key
+-rw-r--r--  1 anna anna  220 Dec 27 10:00 password.txt
+=== find . -name '*.pem'
+./certs/server-key.pem
+./certs/9f86d081884c7d659a2feaa0c55ad015.pem
+=== npm run build
+vite v5.3.1 building for production...
+✓ 1234 modules transformed.
+dist/index.html                              0.46 kB │ gzip:  0.30 kB
+dist/assets/token-DxB3kQ9z.js                1.22 kB │ gzip:  0.61 kB
+dist/assets/index-BsF7vK2q.css               8.94 kB │ gzip:  2.31 kB
+dist/assets/password-reset-C4mZ8xYw.js     142.33 kB │ gzip: 45.12 kB
+✓ built in 2.31s
+=== npx next build
+Route (app)                              Size     First Load JS
+┌ ○ /                                    5.42 kB        92.4 kB
+├ ƒ /api/auth/[...nextauth]              0 B                0 B
+└ ○ /login                               1.83 kB        88.8 kB
++ First Load JS shared by all            87 kB
+  ├ chunks/23-ef3c75ca91144cad.js        31.5 kB
+  ├ chunks/fd9d1056-2821b0f0cabcd8bd.js  53.6 kB
+=== cargo build
+   Compiling secrecy v0.8.0
+   Compiling jsonwebtoken v9.3.0
+warning: unused variable: `password`
+  --> src/auth.rs:12:9
+   |
+12 |     let password = std::env::var("DB_PASSWORD").unwrap_or_default();
+   |         ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_password`
+=== npx tsc --noEmit
+src/auth.ts(12,7): error TS2322: Type 'string | undefined' is not assignable to type 'string'.
+src/auth.ts(14,18): error TS2345: Argument of type '{ password: string; token: string | null; }' is not assignable to parameter of type 'Login'.
+=== npx eslint .
+/home/anna/work/shop/src/auth.ts
+  12:7   error    'password' is assigned a value but never used   @typescript-eslint/no-unused-vars
+  40:11  warning  Unexpected any. Specify a different type        @typescript-eslint/no-explicit-any
+=== mvn -q test
+[ERROR] Tests run: 3, Failures: 1, Errors: 0, Skipped: 0
+[ERROR]   PasswordEncoderTest.encodes:21 expected: <$2a$10$FAKEFAKEFAKEFAKEFAKEFe> but was: <null>
+=== cat ~/.npmrc.example
+//registry.npmjs.org/:_authToken=${NPM_TOKEN}
+=== jq . notebook.ipynb
+{
+  "cells": [
+    {
+      "cell_type": "code",
+      "execution_count": 3,
+      "id": "a1b2c3d4",
+      "metadata": {},
+      "outputs": [
+        {
+          "data": {
+            "image/png": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+            "text/plain": ["<Figure size 640x480 with 1 Axes>"]
+          },
+          "metadata": {},
+          "output_type": "display_data"
+        }
+      ],
+      "source": ["import matplotlib.pyplot as plt\n", "plt.plot([1, 2, 3])"]
+    }
+  ]
+}
+=== stripe products list
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "prod_NWjs8kKbJWmuuc",
+      "object": "product",
+      "default_price": "price_1MoBy5LkdIwHu7ixZhnattbh",
+      "livemode": false
+    }
+  ]
+}
+=== npm view react dist
+{
+  shasum: '49ab892009c53933625bd16b2533fc754cab2891',
+  tarball: 'https://registry.npmjs.org/react/-/react-18.3.1.tgz',
+  fileCount: 20,
+  integrity: 'sha512-wS+hAgJShR0KhEvPJArfuPVN1+Hz1t0Y6n5jLrGQbkb4urgPE/0Rve+1kMB1v/oWgHgm4WIcV+i7F2pTVj+2iQ==',
+  signatures: [
+    {
+      keyid: 'SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA',
+      sig: 'MEUCIQDLNXRTqsPNLNmPLkkeXBSpHZ0lFAKEFAKEFAKEFAKEFAKEAiBvfy2nFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFA=='
+    }
+  ],
+  unpackedSize: 318085
+}
+=== cat .env.example
+# copy to .env
+PORT=3000
+SESSION_SECRET=please-change-me-to-a-long-random-string
+DB_PASSWORD=postgres
+STRIPE_SECRET_KEY=sk_<+>test_xxxxxxxxxxxxxxxxxxxxxxxx
+=== cat .env.example
+JWT_SECRET=generate-with-openssl-rand-hex-32
+API_KEY=your_api_key
+SMTP_PASSWORD=<smtp password>
+=== grep -rn "password" src | head
+src/auth/login.ts:12:  const { email, password } = req.body
+src/auth/login.ts:20:  if (!password) return res.status(400).json({ error: 'password_required' })
+src/auth/login.ts:31:  const ok = await bcrypt.compare(password, user.password_hash)
+src/i18n/en.json:14:  "password": "Password",
+src/i18n/en.json:15:  "password_hint": "At least 8 characters, one digit",
+src/auth/login.ts:44:  // password: string of at least 8 characters
+=== grep -rn "secret" config
+config/app.yml:3:secret_name: prod/shop/db
+config/app.yml:9:secret_path: secret/data/shop
+config/app.yml:12:client_secret: ${CLIENT_SECRET}
+=== date +%s%N
+1766829600123456789
+=== wc -c dist/*
+  142330 dist/index.js
+    8940 dist/index.css
+=== cat VERSION
+1.2.3
+=== cat .nvmrc
+v20.11.1
+=== cat .python-version
+3.12.4
+=== cat LICENSE | head -3
+MIT License
+
+Copyright (c) 2026 Anna Example
+=== cat CODEOWNERS
+* @acme/platform
+/src/auth/ @acme/security @anna
+=== cat Dockerfile
+FROM node:20-alpine@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+ARG NPM_TOKEN
+ENV NODE_ENV=production
+RUN echo "//registry.npmjs.org/:_authToken=${NPM_TOKEN}" > .npmrc && npm ci && rm .npmrc
+USER node
+CMD ["node", "server.js"]
+=== cat Makefile
+VERSION := $(shell git describe --tags)
+PASSWORD ?= $(shell cat .password)
+deploy:
+	@test -n "$(TOKEN)" || (echo "TOKEN is missing"; exit 1)
+	curl -H "Authorization: Bearer $(TOKEN)" https://deploy.example.com
+=== ps aux
+USER         PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND
+anna        1234  0.0  0.1  12345  6789 pts/0    Ss   10:00   0:00 -zsh
+anna        1300  1.0  2.1 912345 56789 pts/0    Sl+  10:00   0:03 node server.js --port 3000
+postgres    1400  0.0  0.3 212345 12345 ?        Ss   10:00   0:00 postgres: app shop 127.0.0.1(51234) idle
+=== systemctl status nginx
+● nginx.service - A high performance web server and a reverse proxy server
+     Loaded: loaded (/lib/systemd/system/nginx.service; enabled; vendor preset: enabled)
+     Active: active (running) since Sat 2026-12-27 10:00:00 CET; 3h ago
+   Main PID: 1234 (nginx)
+     CGroup: /system.slice/nginx.service
+             ├─1234 "nginx: master process /usr/sbin/nginx -g daemon on; master_process on;"
+=== dotnet user-secrets list
+No secrets configured for this application.
+=== bw status
+{"serverUrl":null,"lastSync":"2026-12-27T10:00:00.000Z","userEmail":"anna@example.com","userId":"550e8400-e29b-41d4-a716-446655440000","status":"locked"}
+=== op vault list
+ID                            NAME
+abcdefghijklmnopqrstuvwxyz    Private
+=== gcloud config list
+[core]
+account = anna@example.com
+disable_usage_reporting = True
+project = shop-dev-123456
+
+Your active configuration is: [default]
+=== gcloud auth list
+       Credentialed Accounts
+ACTIVE  ACCOUNT
+*       anna@example.com
+=== az account show
+{
+  "environmentName": "AzureCloud",
+  "homeTenantId": "550e8400-e29b-41d4-a716-446655440000",
+  "id": "6ba7b810-9dad-11d1-80b4-00c04fd430c8",
+  "isDefault": true,
+  "name": "Dev",
+  "state": "Enabled",
+  "tenantId": "550e8400-e29b-41d4-a716-446655440000",
+  "user": {"name": "anna@example.com", "type": "user"}
+}
+=== firebase apps:sdkconfig
+{
+  "projectId": "shop-dev",
+  "appId": "1:123456789012:web:9f86d081884c7d659a2fea",
+  "storageBucket": "shop-dev.appspot.com",
+  "messagingSenderId": "123456789012",
+  "measurementId": "G-ABCDEF1234"
+}
+=== npx prisma migrate status
+Environment variables loaded from .env
+Prisma schema loaded from prisma/schema.prisma
+Datasource "db": PostgreSQL database "app", schema "public" at "localhost:5432"
+
+3 migrations found in prisma/migrations
+Database schema is up to date!
+=== cat prisma/schema.prisma
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  accessToken  String?  @db.Text
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+=== cat openapi.yaml
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    apiKey:
+      type: apiKey
+      name: X-API-Key
+      in: header
+  schemas:
+    Login:
+      properties:
+        password:
+          type: string
+          format: password
+          example: correct-horse-battery
+          minLength: 8
+=== cat src/theme.css
+:root { --token-color-primary: #1a2b3c; --key-width: 48px }
+.password-field::placeholder { color: rgba(0,0,0,.4) }
+=== cat data.csv | head -3
+id,name,token_id,created
+1,Anna,tok_4711,2026-12-27
+2,Bert,tok_4712,2026-12-27
+=== cat fixtures/users.json
+[{"id": 1, "email": "anna@example.com", "password": "password123"}, {"id": 2, "email": "b@example.com", "password": "hunter2"}]
+=== cat package.json
+{
+  "name": "@acme/web",
+  "version": "2.4.1",
+  "packageManager": "pnpm@9.12.3+sha512.cce0f9de9c5a7c95bef944169cc5dfe8741abfb145078c0d508b868056848a87c81e626246cb60967cbd7fd29a6c062ef73ff840d96b3c86c40ac92cf4a813ee",
+  "scripts": { "test:auth": "vitest run src/auth", "gen:keys": "tsx scripts/keys.ts", "token": "tsx scripts/token.ts" },
+  "keywords": ["auth", "token", "password"],
+  "dependencies": { "jsonwebtoken": "^9.0.2", "bcryptjs": "^2.4.3", "csrf-token": "1.0.0" }
+}
+=== pnpm install
+Lockfile is up to date, resolution step is skipped
+Packages: +1287
+Progress: resolved 1287, reused 1280, downloaded 7, added 1287, done
+ WARN  1 deprecated subdependencies found: glob@7.2.3
+Done in 12.4s
+=== npm audit
+# npm audit report
+
+jsonwebtoken  <=8.5.1
+Severity: moderate
+jsonwebtoken unrestricted key type could lead to legacy keys usage  - https://github.com/advisories/GHSA-8cf7-32gw-wr33
+fix available via `npm audit fix --force`
+Will install jsonwebtoken@9.0.2, which is a breaking change
+node_modules/jsonwebtoken
+
+1 moderate severity vulnerability
+=== cargo test --workspace
+running 4 tests
+test auth::tests::rejects_expired_token ... ok
+test auth::tests::hashes_password ... ok
+test keys::tests::round_trip ... FAILED
+
+failures:
+---- keys::tests::round_trip stdout ----
+thread 'keys::tests::round_trip' panicked at crates/keys/src/lib.rs:88:9:
+assertion `left == right` failed
+  left: [171, 205, 239, 1, 35, 69, 103, 137]
+ right: "abcdef0123456789"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+=== bundle exec rspec
+Failures:
+
+  1) Sessions POST /login with a wrong password returns 401
+     Failure/Error: expect(response).to have_http_status(:unauthorized)
+       expected the response to have status code :unauthorized (401) but it was :ok (200)
+     # ./spec/requests/sessions_spec.rb:21:in `block (3 levels) in <top (required)>'
+
+Finished in 0.41 seconds (files took 1.2 seconds to load)
+12 examples, 1 failure
+=== ./gradlew test
+AuthServiceTest > refreshToken() FAILED
+    java.lang.IllegalStateException: token expired
+        at com.acme.auth.TokenService.refresh(TokenService.java:57)
+        at com.acme.auth.AuthServiceTest.refreshToken(AuthServiceTest.java:33)
+    Caused by: java.lang.NullPointerException: Cannot invoke "com.acme.auth.Token.getSecret()" because "token" is null
+        ... 42 more
+23 tests completed, 1 failed
+BUILD FAILED in 8s
+=== python app.py
+Traceback (most recent call last):
+  File "/home/anna/work/shop/app.py", line 12, in <module>
+    token = os.environ["API_TOKEN"]
+            ~~~~~~~~~~^^^^^^^^^^^^^
+  File "<frozen os>", line 685, in __getitem__
+KeyError: 'API_TOKEN'
+=== node dist/index.js
+/home/anna/work/shop/dist/config.js:14
+    throw new Error(`Missing environment variable: ${name}`);
+    ^
+
+Error: Missing environment variable: STRIPE_SECRET_KEY
+    at required (/home/anna/work/shop/dist/config.js:14:11)
+    at Object.<anonymous> (/home/anna/work/shop/dist/config.js:20:20)
+    at Module._compile (node:internal/modules/cjs/loader:1554:14)
+
+Node.js v24.18.0
+=== docker build -t app .
+#5 [internal] load build context
+#5 transferring context: 1.21MB 0.0s done
+#6 [1/5] FROM docker.io/library/node:24-alpine@sha256:7a91aa397f2e2dfbfcdad2e2d72599f374e0b0172be1d86eeb73f1d33f36a4b2
+#6 CACHED
+#9 [4/5] RUN npm ci
+#9 4.112 added 312 packages, and audited 313 packages in 4s
+#11 exporting to image
+#11 writing image sha256:5f1d7a84e1b2c3d49a6f7b8c0d1e2f3a5f1d7a84e1b2c3d49a6f7b8c0d1e2f3a done
+#11 naming to docker.io/library/app done
+=== docker compose config
+name: shop
+services:
+  db:
+    environment:
+      POSTGRES_DB: shop
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_USER: postgres
+    image: postgres:16
+    ports:
+      - mode: ingress
+        target: 5432
+        published: "5432"
+=== kubectl describe pod api-7d9f8c6b5-x2x7k
+Name:             api-7d9f8c6b5-x2x7k
+Namespace:        web
+Service Account:  default
+Node:             node-3/10.0.1.23
+Containers:
+  api:
+    Container ID:   containerd://5f1d7a84e1b2c3d49a6f7b8c0d1e2f3a5f1d7a84e1b2c3d49a6f7b8c0d1e2f3a
+    Image ID:       registry.example.com/api@sha256:9b2c3d49a6f7b8c0d1e2f3a5f1d7a84e1b2c3d49a6f7b8c0d1e2f3a5f1d7a84e
+    Environment Variables from:
+      api-config  ConfigMap  Optional: false
+      api-secret  Secret     Optional: false
+    Environment:
+      DB_PASSWORD:  <set to the key 'password' in secret 'db'>  Optional: false
+      TOKEN_TTL:    3600
+    Mounts:
+      /var/run/secrets/kubernetes.io/serviceaccount from kube-api-access-4x7zq (ro)
+Volumes:
+  kube-api-access-4x7zq:
+    Type:                    Projected (a volume that contains injected data from multiple sources)
+    TokenExpirationSeconds:  3607
+Events:                      <none>
+=== kubectl get sa default -o yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: web
+  uid: 6f1d7a84-e1b2-c3d4-9a6f-7b8c0d1e2f3a
+secrets:
+- name: default-token-x7k2p
+imagePullSecrets:
+- name: regcred
+=== kubectl get ingress web -o yaml
+spec:
+  ingressClassName: nginx
+  tls:
+  - hosts:
+    - shop.example.com
+    secretName: shop-example-com-tls
+=== kubectl get clusterrole reader -o yaml
+rules:
+- apiGroups: [""]
+  resources: ["secrets", "configmaps"]
+  verbs: ["get", "list"]
+=== helm show values bitnami/postgresql
+auth:
+  enablePostgresUser: true
+  postgresPassword: ""
+  username: ""
+  existingSecret: ""
+  secretKeys:
+    adminPasswordKey: postgres-password
+    userPasswordKey: password
+    replicationPasswordKey: replication-password
+  usePasswordFiles: true
+=== read:chart/values.yaml
+image:
+  repository: registry.example.com/api
+  tag: 1.4.2
+existingSecret: api-secrets
+externalSecret:
+  refreshInterval: 1h
+  secretStoreRef: { name: vault, kind: ClusterSecretStore }
+  data:
+    - secretKey: db-password
+      remoteRef: { key: prod/api, property: db_password }
+podAnnotations:
+  vault.hashicorp.com/agent-inject-secret-db: database/creds/api
+=== read:.github/workflows/cache.yml
+      - uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-node-
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+=== gh run view 991 --log
+build	Restore cache	2026-12-27T10:00:01.1234567Z Cache restored from key: Linux-node-9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+build	Restore cache	2026-12-27T10:00:01.2234567Z ##[group]Run actions/checkout@v4
+build	Checkout	2026-12-27T10:00:02.1234567Z   token: ***
+build	Checkout	2026-12-27T10:00:02.2234567Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+build	Login	2026-12-27T10:00:03.1234567Z Login Succeeded
+=== turbo run build
+@acme/ui:build: cache hit, replaying logs 5f1d7a84e1b2c3d4
+@acme/web:build: cache miss, executing 9a6f7b8c0d1e2f3a
+ Tasks:    2 successful, 2 total
+Cached:    1 cached, 2 total
+  Time:    4.21s
+=== terraform show
+# aws_db_instance.main:
+resource "aws_db_instance" "main" {
+    db_name                 = "shop"
+    kms_key_id              = "arn:aws:kms:eu-west-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+    master_user_secret      = []
+    password                = (sensitive value)
+    username                = "shop"
+}
+# aws_key_pair.deployer:
+resource "aws_key_pair" "deployer" {
+    fingerprint = "9f:86:d0:81:88:4c:7d:65:9a:2f:ea:a0:c5:5a:d0:15"
+    key_name    = "deployer"
+    key_pair_id = "key-0a1b2c3d4e5f67890"
+    public_key  = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEq7Zp2Kx9Vb4Nw8Rt6Ym3Lc5Hd1SgAAAAAAAA anna@example.com"
+}
+=== aws ec2 describe-instances
+{
+  "Reservations": [{
+    "Instances": [{
+      "ImageId": "ami-0a1b2c3d4e5f67890",
+      "InstanceId": "i-0a1b2c3d4e5f67890",
+      "KeyName": "prod-key",
+      "ClientToken": "6f1d7a84-e1b2-c3d4-9a6f-7b8c0d1e2f3a",
+      "MetadataOptions": { "HttpTokens": "required", "HttpEndpoint": "enabled" }
+    }],
+    "OwnerId": "123456789012",
+    "ReservationId": "r-0a1b2c3d4e5f67890"
+  }]
+}
+=== aws ecr describe-images --repository-name api
+{ "imageDetails": [ { "registryId": "123456789012", "repositoryName": "api", "imageDigest": "sha256:9b2c3d49a6f7b8c0d1e2f3a5f1d7a84e1b2c3d49a6f7b8c0d1e2f3a5f1d7a84e", "imageTags": ["1.4.2"] } ], "NextToken": null }
+=== aws cognito-idp list-user-pool-clients --user-pool-id eu-west-1_AbCdEfGhI
+{ "UserPoolClients": [ { "ClientId": "3n4b5urk1ft4fl3mg5e62d9ado", "UserPoolId": "eu-west-1_AbCdEfGhI", "ClientName": "web" } ] }
+=== gh api user
+{"login":"anna-example","id":583231,"node_id":"MDQ6VXNlcjU4MzIzMQ==","avatar_url":"https://avatars.githubusercontent.com/u/583231?v=4","gravatar_id":"","type":"User","two_factor_authentication":true}
+=== gh api graphql -f query='query { viewer { login } }'
+{"data":{"repository":{"issues":{"pageInfo":{"endCursor":"Y3Vyc29yOnYyOpK5MjAyNi0xMi0yN1QxMDowMDowMFrOFAKE==","hasNextPage":true},"nodes":[{"id":"I_kwDOAFAKEc5fZt9b","number":12}]}}}}
+=== curl -sv https://shop.example.com/
+* TLSv1.3 (IN), TLS handshake, Server hello (2):
+* SSL connection using TLSv1.3 / TLS_AES_128_GCM_SHA256 / X25519
+*  start date: Dec  1 00:00:00 2026 GMT
+> GET / HTTP/2
+> User-Agent: curl/8.5.0
+< HTTP/2 200
+< etag: W/"33a64df551425fcc55e4d42a148795d9f25f89d4"
+< x-request-id: 5f1c7a84-e1b2-43d4-9a6f-7b8c0d1e2f3a
+< cf-ray: 8b1f2c3d4e5f6a7b-FRA
+< x-amz-cf-id: Zq7Lk2FAKEXw9Rt4Vn8Pc3Bh6MdZq7Lk2FAKEXw9Rt4Vn8Pc3Bh6Md==
+< content-security-policy: script-src 'self' 'nonce-Zq7Lk2FAKEXw9Rt4Vn8Pc3Bh'
+< strict-transport-security: max-age=31536000
+=== read:public/index.html
+<!doctype html>
+<html lang="en">
+<head>
+<meta name="csrf-param" content="authenticity_token">
+<meta name="csrf-token" content="Zq7Lk2FAKEXw9Rt4Vn8Pc3Bh6MdZq7Lk2FAKEXw9Rt4Vn8Pc3Bh6Md==">
+<link rel="stylesheet" href="https://cdn.example.com/bootstrap.min.css" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
+</head>
+<body><form><input type="password" name="password" id="password" autocomplete="new-password" required></form></body>
+</html>
+=== md5sum dist/app.js
+9f86d081884c7d659a2feaa0c55ad015  dist/app.js
+=== openssl dgst -sha256 dist/app.js
+SHA2-256(dist/app.js)= 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+=== git ls-remote --tags origin
+9f86d081884c7d659a2feaa0c55ad015a3bf4f1b	refs/tags/v1.0.0
+2b0b822cd15d6c15b0f00a089f86d081884c7d65	refs/tags/v1.0.1^{}
+=== git ls-tree HEAD
+100644 blob 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b	.gitignore
+040000 tree 2b0b822cd15d6c15b0f00a089f86d081884c7d65	src
+=== git blame -L 5,7 src/auth.ts
+9f86d081 (Anna Example 2026-12-01 10:00:00 +0100 5) export function login(email: string, password: string) {
+9f86d081 (Anna Example 2026-12-01 10:00:00 +0100 6)   const token = signToken({ email });
+2b0b822c (Ben Example  2026-12-02 10:00:00 +0100 7)   return { token, expiresIn: TOKEN_TTL };
+=== npx ulid
+01ARZ3NDEKTSV4RRFFQ69G5FAV
+=== cat requirements.txt
+certifi==2026.10.1 \
+    --hash=sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 \
+    --hash=sha256:2b0b822cd15d6c15b0f00a089f86d081884c7d659a2feaa0c55ad015a3bf4f1b
+pyjwt==2.10.0
+=== read:locales/pt.json
+{
+  "password": "Senha",
+  "currentPassword": "Senha atual*",
+  "newPassword": "Nova senha*",
+  "passwordConfirmation": "Confirme a senha*",
+  "token": "Código",
+  "api_key": "Chave de API",
+  "secret_question": "Pergunta secreta",
+  "password_too_short": "A senha deve ter 8+ caracteres"
+}
+=== read:locales/zh.json
+{ "password": "密码", "passwordPlaceholder": "请输入密码", "confirmPassword": "确认密码*", "token": "令牌", "apiKey": "API 密钥" }
+=== read:locales/en.yml
+en:
+  devise:
+    passwords:
+      no_token: "You can't access this page without coming from a password reset email."
+      send_instructions: "You will receive an email with instructions on how to reset your password in a few minutes."
+      updated: "Your password has been changed successfully. You are now signed in."
+  activerecord:
+    attributes:
+      user:
+        password: "Password"
+        password_confirmation: "Password confirmation"
+        reset_password_token: "Reset password token"
+=== read:db/schema.sql
+CREATE TABLE users (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  email text NOT NULL UNIQUE,
+  password_hash varchar(255) NOT NULL,
+  reset_token varchar(64),
+  api_key_id uuid REFERENCES api_keys(id)
+);
+CREATE INDEX idx_users_reset_token ON users (reset_token);
+=== psql -c '\d api_tokens'
+                 Table "public.api_tokens"
+   Column   |            Type             | Nullable |      Default
+------------+-----------------------------+----------+-------------------
+ id         | uuid                        | not null | gen_random_uuid()
+ token_hash | character varying(64)       | not null |
+ user_id    | uuid                        | not null |
+ expires_at | timestamp without time zone |          |
+Indexes:
+    "api_tokens_pkey" PRIMARY KEY, btree (id)
+    "api_tokens_token_hash_key" UNIQUE CONSTRAINT, btree (token_hash)
+=== read:schema.graphql
+type Mutation {
+  login(email: String!, password: String!): AuthPayload!
+  resetPassword(token: String!, newPassword: String!): Boolean!
+}
+type AuthPayload { token: String! refreshToken: String! expiresIn: Int! }
+=== bin/rails routes
+              new_user_session GET    /users/sign_in(.:format)       devise/sessions#new
+             new_user_password GET    /users/password/new(.:format)  devise/passwords#new
+            edit_user_password GET    /users/password/edit(.:format) devise/passwords#edit
+                 user_password PATCH  /users/password(.:format)      devise/passwords#update
+=== php artisan route:list
+  GET|HEAD  forgot-password ............. password.request › Auth\PasswordResetLinkController@create
+  POST      forgot-password ................ password.email › Auth\PasswordResetLinkController@store
+  GET|HEAD  reset-password/{token} ............ password.reset › Auth\NewPasswordController@create
+=== npx jest src/api
+ FAIL  src/api/client.test.ts
+  ● client › sends the token
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 1
+
+      Object {
+    -   "Authorization": "Bearer test-token-1",
+    +   "Authorization": "Bearer test-token-2",
+        "X-Api-Key": "test-key",
+      }
+
+      at Object.<anonymous> (src/api/client.test.ts:42:21)
+=== docker compose logs
+db-1   | PostgreSQL init process complete; ready for start up.
+db-1   | 2026-12-27 10:00:00.123 UTC [1] LOG:  listening on IPv4 address "0.0.0.0", port 5432
+redis-1  | 1:C 27 Dec 2026 10:00:00.123 # Warning: no config file specified, using the default config.
+api-1  | {"level":"info","msg":"listening","port":3000,"traceId":"9f86d081884c7d659a2feaa0c55ad015","spanId":"9f86d081884c7d65"}
+api-1  | {"level":"warn","msg":"token refresh failed","userId":"65a1b2c3d4e5f60718293a4b","attempt":2}
+=== vault status
+Key             Value
+---             -----
+Seal Type       shamir
+Initialized     true
+Sealed          false
+Total Shares    5
+Threshold       3
+Version         1.18.2
+Cluster ID      6f1d7a84-e1b2-c3d4-9a6f-7b8c0d1e2f3a
+=== ssh-add -l
+256 SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU anna@example.com (ED25519)
+=== ssh-keyscan github.com
+# github.com:22 SSH-2.0-babeld-FAKE
+github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEq7Zp2Kx9Vb4Nw8Rt6Ym3Lc5Hd1SgAAAAAAAA
+=== gpg --verify app.tgz.asc
+gpg: Signature made Sun 27 Dec 2026 10:00:00 AM IST
+gpg:                using RSA key 7169605F62C751356D054A26A821E680E5FA6305
+gpg: Good signature from "Anna Example <anna@example.com>" [ultimate]
+=== read:docs/api.md
+## Authentication
+
+Send your key in the header:
+
+    curl -H "Authorization: Bearer YOUR_TOKEN" https://api.example.com/v1/items
+    curl -H "X-API-Key: <your key>" https://api.example.com/v1/items
+
+| Field | Type | Description |
+|---|---|---|
+| `token` | string | The token from the login |
+| `password` | string | At least 12 characters |
+
+```json
+{ "access_token": "eyJ...", "token_type": "Bearer", "expires_in": 3600 }
+```
+=== read:src/lib/crypto.ts
+import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+const KEY_LENGTH = 32;
+export const SESSION_TOKEN_COOKIE = "__Host-session-token";
+export function newToken() { return randomBytes(KEY_LENGTH).toString("base64url"); }
+export function hashPassword(password: string) {
+  const salt = randomBytes(16).toString("hex");
+  return `${salt}:${scryptSync(password, salt, 64).toString("hex")}`;
+}
+=== read:app/settings.py
+SECRET_KEY = os.environ.get("SECRET_KEY", "dev")
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator", "OPTIONS": {"min_length": 12}},
+]
+PASSWORD_HASHERS = ["django.contrib.auth.hashers.Argon2PasswordHasher"]
+SIMPLE_JWT = {"ACCESS_TOKEN_LIFETIME": timedelta(minutes=5), "SIGNING_KEY": SECRET_KEY, "AUTH_HEADER_TYPES": ("Bearer",)}
+=== read:wrangler.toml
+name = "api"
+account_id = "9f86d081884c7d659a2feaa0c55ad015"
+compatibility_date = "2026-12-01"
+[[kv_namespaces]]
+binding = "TOKENS"
+id = "2b0b822cd15d6c15b0f00a089f86d081"
+=== cat ios/Podfile.lock
+PODS:
+  - Firebase/Auth (11.4.0):
+    - Firebase/CoreOnly
+SPEC CHECKSUMS:
+  Firebase: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b
+  GoogleUtilities: 2b0b822cd15d6c15b0f00a089f86d081884c7d65
+PODFILE CHECKSUM: 9a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15
+=== cat gradle/wrapper/gradle-wrapper.properties
+distributionBase=GRADLE_USER_HOME
+distributionUrl=https\://services.gradle.org/distributions/gradle-8.11-bin.zip
+distributionSha256Sum=57dafb5c2622c6cc08b993c85b7c06956a2f53536432a30ead46166dbca0f1e9
+=== cat CHANGELOG.md
+## 2.4.1
+- 9f86d08: Fix token refresh after a password reset (#123)
+- 2b0b822: Bump jsonwebtoken from 8.5.1 to 9.0.2
+=== az ad app show --id 6f1d7a84-e1b2-c3d4-9a6f-7b8c0d1e2f3a
+{
+  "appId": "6f1d7a84-e1b2-c3d4-9a6f-7b8c0d1e2f3a",
+  "keyCredentials": [],
+  "passwordCredentials": [ { "displayName": "ci", "hint": "Zq7", "keyId": "7f1d7a84-e1b2-c3d4-9a6f-7b8c0d1e2f3a", "secretText": null, "startDateTime": "2026-12-01T00:00:00Z" } ],
+  "requiredResourceAccess": [ { "resourceAppId": "00000003-0000-0000-c000-000000000000" } ]
+}
+=== mongosh --eval 'db.sessions.findOne()'
+{
+  _id: ObjectId('65a1b2c3d4e5f60718293a4b'),
+  userId: ObjectId('65a1b2c3d4e5f60718293a4c'),
+  tokenVersion: 3,
+  createdAt: ISODate('2026-12-27T10:00:00.000Z')
+}
+=== redis-cli --scan --pattern 'session:*'
+session:6f1d7a84-e1b2-c3d4-9a6f-7b8c0d1e2f3a
+session:7f1d7a84-e1b2-c3d4-9a6f-7b8c0d1e2f3b
+=== grep -rn "TOKEN" src --include=*.ts
+src/config.ts:4:export const TOKEN_TTL = 60 * 60;
+src/config.ts:5:export const TOKEN_HEADER = "x-access-token";
+src/config.ts:9:  apiToken: required("API_TOKEN"),
+src/api.ts:12:  headers: { Authorization: `Bearer ${config.apiToken}` },
+src/i18n.ts:3:  INVALID_TOKEN: "Your link is no longer valid",
+=== rg -n password src/auth
+src/auth/form.tsx
+12:      <Input type="password" name="password" label={t("auth.password")} autoComplete="current-password" />
+31:  const { password } = values;
+
+src/auth/rules.ts
+3:export const PASSWORD_MIN = 12;
+7:  if (password.length < PASSWORD_MIN) return "password.tooShort";
+
+src/auth/__tests__/form.test.tsx
+9:    await user.type(screen.getByLabelText("Password"), "Correct-Horse-9!");
+10:    const password = "Correct-Horse-9!";
+=== nl -ba tests/test_login.py | sed -n '1,40p'
+     1	import pytest
+     2	
+     3	PASSWORD = "S3cure-Test-Pw!"
+     4	
+     5	def test_login(client):
+     6	    r = client.post("/login", json={"email": "anna@example.com", "password": PASSWORD})
+=== sed -n '1,20p' cypress/e2e/login.cy.ts
+describe("login", () => {
+  it("signs in", () => {
+    cy.get("[name=password]").type("Correct-Horse-9!");
+    cy.login({ email: "anna@example.com", password: "Correct-Horse-9!" });
+  });
+});
+=== git diff
+diff --git a/src/auth/__tests__/form.test.tsx b/src/auth/__tests__/form.test.tsx
+index 9f86d08..2b0b822 100644
+--- a/src/auth/__tests__/form.test.tsx
++++ b/src/auth/__tests__/form.test.tsx
+@@ -8,3 +8,3 @@ it("signs in", async () => {
+-    const password = "Correct-Horse-9!";
++    const password = "Correct-Horse-10!";
+     await submit();
+diff --git a/src/auth/form.tsx b/src/auth/form.tsx
+index 9f86d08..2b0b822 100644
+--- a/src/auth/form.tsx
++++ b/src/auth/form.tsx
+@@ -12,2 +12,2 @@
+-      <Input type="password" name="password" label="Password" />
++      <Input type="password" name="password" label={t("auth.password")} />
+=== git show HEAD:.env.example
+# Copy to .env
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/shop
+SESSION_SECRET=use-a-long-random-string-here
+SMTP_PASSWORD=
+=== read:.env.example
+# Copy to .env
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/shop
+SESSION_SECRET=at-least-32-characters-long-please
+SMTP_PASSWORD=your-smtp-password
+GITHUB_CLIENT_SECRET=
+=== cat .env.example | head -20
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/shop
+SESSION_SECRET=at-least-32-characters-long-please
+JWT_SECRET=run-openssl-rand-base64-32
+=== read:Dockerfile
+ARG NPM_TOKEN
+RUN --mount=type=secret,id=npm_token npm config set //registry.npmjs.org/:_authToken "$(cat /run/secrets/npm_token)" && npm ci
+ENV NODE_ENV=production PORT=3000
+=== read:keycloak/realm.json
+{ "realm": "shop", "passwordPolicy": "length(12) and digits(1)", "accessTokenLifespan": 300, "requiredCredentials": ["password"], "otpPolicyType": "totp", "clients": [ { "clientId": "web", "publicClient": true, "clientAuthenticatorType": "client-secret" } ] }
+=== read:src/theme/tokens.ts
+export const tokens = { colorPrimary: "#1677ff", colorTextSecondary: "rgba(0,0,0,.65)", borderRadius: 6 };
+export const tokenNames = { spacing: "--ds-spacing-4", keyColor: "--ds-key-color" };
+=== read:src/grammar/tokens.ts
+export const TOKEN_PATTERNS = { string: /"(?:[^"\\]|\\.)*"/, number: /\d+/ };
+export type Token = { type: "string" | "number"; value: string };
+const token = { type: "identifier", value: "fooBar12" };
+=== read:tests/fixtures/config.yaml
+db:
+  password: "Correct-Horse-9!"
+  api_key: "test-key-1234567890"
+=== kubectl get events
+LAST SEEN   TYPE      REASON      OBJECT                     MESSAGE
+12s         Warning   Failed      pod/api-7d9f8c6b5-x2x7k    Error: secret "db" not found
+30s         Normal    Pulled      pod/api-7d9f8c6b5-x2x7k    Successfully pulled image "registry.example.com/api:1.4.2"
+=== npx prisma generate
+Environment variables loaded from .env
+Prisma schema loaded from prisma/schema.prisma
+
+✔ Generated Prisma Client (v6.1.0) to ./node_modules/@prisma/client in 121ms
+=== npm config list
+; "user" config from /home/anna/.npmrc
+
+//registry.npmjs.org/:_authToken = (protected)
+
+; node version = v24.18.0
+; npm local prefix = /home/anna/work/shop
+=== git remote -v
+origin	https://github.com/acme/shop.git (fetch)
+origin	https://github.com/acme/shop.git (push)
+=== gh auth status
+github.com
+  ✓ Logged in to github.com account anna-example (keyring)
+  - Active account: true
+  - Git operations protocol: https
+  - Token: gho_************************************
+  - Token scopes: 'gist', 'read:org', 'repo', 'workflow'
+=== supabase status
+         API URL: http://127.0.0.1:54321
+          DB URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+      Studio URL: http://127.0.0.1:54323
+=== flutter doctor
+Doctor summary (to see all details, run flutter doctor -v):
+[✓] Flutter (Channel stable, 3.27.1, on Ubuntu 24.04.5 LTS, locale en_US.UTF-8)
+[!] Android toolchain - develop for Android devices
+    ✗ cmdline-tools component is missing
+=== xcodebuild -list
+Information about project "App":
+    Targets:
+        App
+        AppTests
+    Schemes:
+        App
+=== read:App.xcodeproj/project.pbxproj
+		9F86D081884C7D659A2FEAA0 /* KeychainTokenStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B0B822CD15D6C15B0F00A08 /* KeychainTokenStore.swift */; };
+=== read:src/Tokens.css
+:root{--token-color-primary:#1677ff;--key-shadow:0 1px 2px rgba(0,0,0,.2)}
+=== read:notebook.ipynb
+{"cells":[{"cell_type":"code","execution_count":3,"id":"9f86d081","metadata":{},"outputs":[{"data":{"image/png":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==","text/plain":["<Figure size 640x480 with 1 Axes>"]},"metadata":{},"output_type":"display_data"}],"source":["plt.plot(x)"]}],"nbformat":4,"nbformat_minor":5}
+=== base64 -w0 photo.jpg | head -c 200
+/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU
+=== stat -c %Y package.json
+1798346400
+=== git describe --tags --always
+v2.4.1-12-g9f86d08
+=== git config user.signingkey
+3AA5C34371567BD2
+=== shasum -a 256 dist/app.tgz | cut -d' ' -f1
+9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+=== python -c 'import torch; print(torch.__version__)'
+2.9.1+cu128
+=== npm view left-pad dist.integrity
+sha512-XI5MPzVNApjAyhQzphX8BkmKsKUxD4LdyK24iZeQGinBN9yTQT3bFlCBy/aVx2HrNcqQGsdot8ghrjyrvMCoEA==
+=== hostname
+annas-MacBook-Pro.local
+=== kubectl config current-context
+arn:aws:eks:eu-west-1:123456789012:cluster/prod
+=== basename "$PWD"
+ShopFrontend2026
+=== git branch --show-current
+feature/SHOP-1234-Token-Refresh
+=== docker ps -q --no-trunc
+5f1d7a84e1b2c3d49a6f7b8c0d1e2f3a5f1d7a84e1b2c3d49a6f7b8c0d1e2f3a
+=== npx tsx scripts/id.ts
+cm4x7zq2k0000v8l5h3g9d1fa
+=== ls dist/assets
+index-DiwrgTda.js
+index-CbT9xK2L.css
+vendor-B7aZq9Lk.js
+=== basename dist/assets/*.css
+index-CbT9xK2LqW8n.css
+=== git rev-parse HEAD
+a4c123b1612dd272d1371c17149d439536b3216f
+=== git rev-parse --short HEAD
+daeeb97
+=== git describe --tags
+v1.2.3-14-g5729fae
+=== git branch --show-current
+feature/SHOP-1234-Checkout-V2
+=== gh pr view 12 --json id --jq .id
+PR_kwDOLxYz1M5sMehGA
+=== gh api graphql -f query=... --jq .data.node.id
+PRRT_kwDOLxYz1M5kWvj7F
+=== gh issue view 3 --json id -q .id
+I_kwDOLxYz1M6Ac9QeW
+=== gh api repos/acme/shop --jq .node_id
+R_kgDOLxYz1A
+=== gh project view 1 --owner acme --format json --jq .id
+PVT_kwDOABcdE84AJKY4
+=== gh project item-add 1 --url x --format json --jq .id
+PVTI_lADOABcdE84A0uvSwMFLZDe1
+=== gh api graphql --jq .data.user.id
+MDQ6VXNlcjU4MzIzMQ==
+=== gh pr view --json headRefOid -q .headRefOid
+28f219e9cb0eb53f16947ccf25ec84d8dbc74254
+=== docker run -d nginx
+770f58904dba41ecccc3fc1626e53a13043b026c48bbf33feff9243a8f506b40
+=== docker images -q app
+928b5b7a767c
+=== docker inspect -f '{{.Id}}' app
+sha256:76fb008f86bebb2737f6a6f0fb23c6f5da2cec255404e4fb440034d6608697a8
+=== docker compose ps -q db
+d41bed440e50454f31af3176813e02ea68ef786e4d3cea27d26934b484e73cf5
+=== kubectl get pod -l app=api -o jsonpath='{.items[0].metadata.name}'
+api-7d9c5b6f4d-x2x9z
+=== kubectl get pods -o name
+pod/api-7d9c5b6f4d-x2x9z
+=== kubectl config current-context
+arn:aws:eks:eu-west-1:123456789012:cluster/Shop-Prod1
+=== kubectl config current-context
+gke_shop-prod-123456_europe-west1-b_Cluster-A1
+=== aws cognito-idp create-user-pool --query UserPool.Id --output text
+eu-west-1_Q1okTBGzv
+=== terraform output -raw user_pool_client_id
+0mwufxbv932byv7s6ehogfqrcl
+=== aws sts get-caller-identity --query UserId --output text
+AIDACKCEVSQ6C2EXAMPLE
+=== aws sts get-caller-identity --query Account --output text
+123456789012
+=== aws s3api put-object --query ETag --output text
+"581569969e58b081006f7e3dfc967a64"
+=== aws cloudfront create-invalidation --query Invalidation.Id --output text
+IZWDIAEQ1KDFY6
+=== aws ec2 run-instances --query Instances[0].InstanceId --output text
+i-09791e558e08baa71
+=== aws ssm send-command --query Command.CommandId --output text
+96b50ac2-f867-4282-ac1c-099724caf494
+=== aws rds describe-db-instances --query DBInstances[0].Endpoint.Address --output text
+shop.cc616i76bofb.eu-west-1.rds.amazonaws.com
+=== aws ecr describe-repositories --query repositories[0].repositoryUri --output text
+123456789012.dkr.ecr.eu-west-1.amazonaws.com/Shop-Api2
+=== mktemp
+/tmp/tmp.ciOx9gy1CJ
+=== mktemp -d /tmp/build-XXXXXX
+/tmp/build-dObOIR
+=== mktemp -d /tmp/build-XXXXXXXX
+/tmp/build-pFqaDZeV
+=== mktemp -d
+/var/folders/ab/1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o/T/tmp.7G5IfQHeVV
+=== pwd
+/Users/Anna/Projects/Shop2-Frontend
+=== which node
+/home/anna/.nvm/versions/node/v24.18.0/bin/node
+=== realpath x
+/home/anna/work/Shop2/packages/ui/src/Button3D
+=== echo $TMPDIR
+/tmp/claude-1000/Xk29dLm
+=== git rev-parse --show-toplevel
+/home/anna/IdeaProjects/Shop2Backend
+=== wslpath -w .
+\\wsl.localhost\Ubuntu-24.04\home\anna\Shop2
+=== Get-Location
+C:\Users\Anna\source\repos\Shop2
+=== hostname
+DESKTOP-4F2K9QZ
+=== hostname
+ip-10-0-1-23.eu-west-1.compute.internal
+=== hostname
+Annas-MacBook-Pro-M3-14.local
+=== hostname
+Annas-MacBook-Pro-M3-14
+=== uname -r
+7.0.0-44-generic
+=== uname -r
+5.15.167.4-microsoft-standard-WSL2
+=== uname -r
+6.8.0-1015-aws
+=== sw_vers -buildVersion
+24C101
+=== uuidgen
+f828767e-fc2f-4162-aa89-40f1f836f99e
+=== uuidgen
+EE3692F0-9E2E-4C66-A248-B483B7FFC050
+=== date -Is
+2026-12-27T10:00:00+01:00
+=== date +%Y%m%dT%H%M%SZ
+20261227T100000Z
+=== basename "$PWD"
+Shop2-Frontend-React19
+=== ls
+Dockerfile.Node24-Alpine3
+=== ls dist
+index-8FRCztUj.js
+=== ls dist/assets/*.css
+dist/assets/index-Awyuh1va.css
+=== ls coverage
+lcov.info
+=== ls
+Report-Q4-2026-Final_v2.docx
+=== find . -name "*Test.java"
+./src/test/java/com/acme/shop/CartServiceTest.java
+=== fd Test2
+src/Test2/HttpClientV2Tests
+=== npm pack --silent
+acme-ui-1.2.3.tgz
+=== npm view react version
+19.2.3
+=== npm view react dist.integrity
+sha512-pq3LPWQGlIG+IcnHJ7jbjBiPNBqSTH+I36Fhv9sOzGgpGdLmRpL4GUFX8dSvkJiChc96mvfJPVVSJmr+cOeq5g==
+=== npm view react dist.shasum
+d46725a2a7b860dcd6c8a1f8b46287cced9041df
+=== npm config get registry
+https://registry.npmjs.org/
+=== npm root -g
+/home/anna/.nvm/versions/node/v24.18.0/lib/node_modules
+=== npm whoami
+AnnaDev2024x
+=== python -c "import sys; print(sys.version_info[:2])"
+(3, 12)
+=== python -m site --user-site
+/home/anna/.local/lib/python3.12/site-packages
+=== cargo pkgid
+path+file:///home/anna/work/Shop2#0.1.0
+=== rustc --print sysroot
+/home/anna/.rustup/toolchains/stable-x86_64-unknown-linux-gnu
+=== go env GOMODCACHE
+/home/anna/go/pkg/mod
+=== go list -m
+github.com/Acme2/ShopBackend3
+=== go env GOVERSION
+go1.27.5
+=== sha256sum x | cut -d" " -f1
+f02cee737443e210471948d33296c87009e8a7f770d9106fd287db7f1adbc609
+=== openssl x509 -noout -fingerprint -sha256 -in c.pem
+sha256 Fingerprint=26:F6:96:7E:78:93:F5:7F:D1:4C:16:04:D1:15:CE:A3:25:A6:5E:19:CB:AE:53:02:82:BD:36:CB:9D:21:F6:BE
+=== openssl x509 -noout -serial -in c.pem
+serial=6ABF0D7C1C1E21862AB8A18A8902073FEC8D
+=== ssh-keygen -lf id.pub
+256 SHA256:/EP+XQSbTXino+u5KGXIUX7QIRH2plLaNSSHK2ox1/8 anna@laptop (ED25519)
+=== cat ~/id_shop.pub
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI5Fh3RNXreD6Wlo+JvoKFZeB+X314TpBgpyHKgH12M+0 anna@laptop
+=== ssh-keygen -y -f x | cut -d' ' -f2
+AAAAC3NzaC1lZDI1NTE5AAAAIEjQC83blvxSWdz0ZYWMmvlvlhQM2s28TvK5IFmiCE2g
+=== nix hash path .
+sha256-BafRvl6fJ2gQ/fcg0DPKTy5Ty4rRkZ3VGp+21NUJumQ=
+=== nix build --print-out-paths
+/nix/store/rrd0vav75rpxa8039r5pa9njaa46qzck-Shop2-0.1.0
+=== nix eval .#x
+"82yl3q5afrcybd2raqn79gc22l7qxksk"
+=== ipfs add -q x
+QmeGURjQVZVC21gYWGVqgruWvCtXS759PUQ6tVZZj33h96
+=== stripe prices create --unit-amount 100 -d currency=eur | jq -r .id
+price_17UuXUGfdWG5yP8Yib2eNUS0
+=== stripe trigger x | jq -r .id
+evt_1hmi4Fs9Z6YkRYU7oe1wNWqk
+=== jq -r .deployment.id x
+dpl_u5Nr50DjqG96EnLqNGpuxcmlzkO7
+=== vercel deploy
+https://shop-ruykqh7dx-acme.vercel.app
+=== jq -r .id x
+rec93CJHLS45gqIO2
+=== fly status --json | jq -r .Machines[0].id
+cb8cb4ba2e7519
+=== supabase projects list | awk ...
+qijusvkxaxbhejtunnql
+=== wrangler d1 create x
+14f71010-b93b-4d94-abf5-4074e3248c80
+=== jq -r .project.id .vercel/project.json
+prj_dP0J5wMPLCM7HUFpk5acdIbzlpkd
+=== jq -r .orgId .vercel/project.json
+team_6XgaNJQ8mjAmHMPGPPA0NlGt
+=== firebase apps:list
+1:123456789012:web:291f0cde2e573871
+=== gcloud run services describe x --format="value(status.url)"
+https://shop-hvqdr917qs-ew.a.run.app
+=== gcloud compute instances list --format="value(id)"
+4291354436476479889
+=== gcloud config get-value project
+shop-prod-123456
+=== psql -Atc "select version()"
+PostgreSQL 16.4 (Debian 16.4-1.pgdg120+1)
+=== psql -Atc "select id from users limit 1"
+2b62c376-6311-49f3-a369-aad80b891baf
+=== mongosh --eval "ObjectId()"
+90d0d3bf16295d06910bf3f5
+=== redis-cli get session:count
+42
+=== sqlite3 a.db "select id from t limit 1"
+01ARZ3NDEKTSV4RRFFQ69G5FAV
+=== tmux display -p "#S"
+Shop2
+=== echo $TERM_SESSION_ID
+fb85967f-532f-4ab3-ac2d-0b698d5c7e41
+=== xdotool getactivewindow
+73400325
+=== adb shell getprop ro.build.fingerprint
+google/sdk_gphone64_x86_64/emu64xa:15/AE3A.240806.043/12960925:userdebug/dev-keys
+=== adb shell getprop ro.build.id
+AE3A.240806.043
+=== cat .python-version
+3.12.3
+=== cat .nvmrc
+lts/jod
+=== cat VERSION
+2026.12.27-RC1
+=== cat CNAME
+www.example.com
+=== locale
+LANG=en_US.UTF-8
+=== echo $PATH
+/usr/local/bin:/usr/bin:/bin:/home/anna/.local/bin
+=== pgrep -f vite
+12345
+=== lsof -ti:3000
+12345
+=== nproc
+16
+=== stat -c %a x
+644
+=== stat -f %Sp x
+-rw-r--r--
+=== xxd -p -l 16 a.bin
+ba4ea5ee874ae7689447ab57a683536c
+=== head -c 12 a.png | base64
+iVBORw0KGgoAAAAN
+=== echo -n admin | base64
+YWRtaW4=
+=== jq -c .scripts.test package.json
+"vitest run --coverage"
+=== node -p "require('./package.json').name"
+@acme/Shop2-Frontend
+=== node -p "process.versions.modules"
+137
+=== node -p "typeof x"
+undefined
