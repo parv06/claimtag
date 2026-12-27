@@ -212,8 +212,21 @@ func detect(text []byte, joined bool) []Finding {
 	return onePerPlace(text, out)
 }
 
-// holds says whether what the pattern found passes the check of the format.
-func (f *Format) holds(key []byte) bool { return f.Check == "" || checks[f.Check](key) }
+// holds says whether what the pattern found passes the check of the format, and
+// is no stand-in from a document.
+func (f *Format) holds(key []byte) bool {
+	return !crossedOut(key) && (f.Check == "" || checks[f.Check](key))
+}
+
+// crossedOut says whether a key ends in a row of x: ghp_xxxxxxxxxxxx stands in
+// documents and in files such as .env.example where the real one belongs.
+func crossedOut(key []byte) bool {
+	n := 0
+	for i := len(key) - 1; i >= 0 && key[i]|0x20 == 'x'; i-- {
+		n++
+	}
+	return n >= 8
+}
 
 // progress is what Detect remembers about one format while it goes through a
 // text.

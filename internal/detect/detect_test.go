@@ -162,6 +162,8 @@ var quiet = []struct{ file, text string }{
 	{".env", "DB_PASSWORD=${DB_PASSWORD}\nAPI_KEY=$API_KEY\nTOKEN=\nSECRET=\"\"\nKEY='{{ vault_key }}'\n"},
 	{".env", "DB_PASSWORD=ctag_0123456789abcdefghijklmnop\n"},
 	{".env", "API_KEY=your-api-key-here\nSECRET_KEY=changeme\nTOKEN=<paste it here>\nPASSWORD=********\nPASSPHRASE=xxxxxxxxxxxx\n"},
+	{".env", "STRIPE_KEY=sk_" + "live_" + strings.Repeat("x", 24) + "\nAWS_ACCESS_KEY_ID=AKIA" + strings.Repeat("X", 16) + "\n"},
+	{"", "Say in the README: export GITHUB_TOKEN=ghp_" + strings.Repeat("x", 36) + ", and OPENAI_API_KEY=sk-proj-" + strings.Repeat("x", 40)},
 	{".env", "KEY_FILE=/etc/ssl/private/app.key\nTOKEN_URL=https://login.shop.test/oauth/token\nTOKEN_TTL=3600\nPASSWORD_MIN_LENGTH=12\nAUTH_ENABLED=true\n"},
 	{".env", "DB_PASSWORD=op://Private/db/password\nAWS_SECRET=arn:aws:secretsmanager:eu-west-1:1:secret:db\n"},
 	{"a.yml", "password: ${{ secrets.DB_PASSWORD }}\ntoken: !vault |\n  $ANSIBLE_VAULT;1.1;AES256\nsecretName: db-login\nkey: {{ .Values.key }}\n"},

@@ -137,6 +137,19 @@ commit 4f2a9c0d1e8b7a6f5c4d3e2b1a0f9e8d7c6b5a49 sha256:9f86d081884c7d659a2feaa0c
 	}
 }
 
+// A key that ends in a row of x stands in a document where the real one belongs.
+func TestAKeyThatIsCrossedOut(t *testing.T) {
+	x := strings.Repeat("x", 40)
+	for key, want := range map[string]int{
+		"ghp_" + x[:36]: 0, "sk_" + "live_" + x[:24]: 0, "AKIA" + strings.ToUpper(x[:16]): 0, "xoxb-" + x[:24]: 0, "sk-ant-" + x: 0,
+		"sk_" + "live_FAKEEXAMPLEFAKEEXAMPLE" + x[:2]: 1, "sk_" + "live_FAKE" + x[:16] + "FAKE": 1,
+	} {
+		if got := Detect([]byte("export KEY=" + key + "\n")); len(got) != want {
+			t.Errorf("%s: %d findings, want %d", key, len(got), want)
+		}
+	}
+}
+
 func TestPublicPrefixLen(t *testing.T) {
 	if n := PublicPrefixLen([]byte("sk_" + "test_FAKEEXAMPLE")); n != 8 {
 		t.Errorf("sk_test_: %d", n)
