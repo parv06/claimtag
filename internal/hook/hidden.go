@@ -1,6 +1,7 @@
 package hook
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -26,7 +27,7 @@ func newMasking(ev Event, v Vault, p Policy) *masking {
 	if where == "" && len(ev.Paths) == 1 { // the folder of a search
 		where = ev.Paths[0]
 	}
-	m.off, m.aside = p.KnownOnly, setAside(ev, where)
+	m.off, m.aside = p.KnownOnly || ev.Own, setAside(ev, where)
 	m.opt = detect.Options{Name: file, Depth: detect.DefaultDepth, Personal: p.Personal}
 	if m.is = detect.Whole; detect.PrintsSecret(ev.Command) {
 		m.is = detect.Secret
@@ -358,8 +359,10 @@ func request(ev Event, v Vault, p Policy) Decision {
 		return Decision{}
 	}
 	d.Deny = true
-	d.Reason = fmt.Sprintf("claimtag stopped this request before it went to the model: the conversation holds %s. Every further request would carry it. It can be the output of a command that you typed with \"!\", or a file that was put in as it is. Go back to a point before it with /rewind, or start again with /clear. If it was no secret, leave the tool and start it with CLAIMTAG_HIDE_UNKNOWN=off.", d.what())
+	d.Reason = fmt.Sprintf("claimtag stopped this request before it went to the model: the conversation holds %s. Every further request would carry it. It can be the output of a command that you typed with \"!\", or a file that was put in as it is. %s", d.what(),
+		cmp.Or(ev.Session.Back, "Go back to a point before it with /rewind, or start again with /clear. If it was no secret, leave the tool and start it with CLAIMTAG_HIDE_UNKNOWN=off."))
 	v.Note("stop-request", "refused", "the conversation held "+batchLog(d))
+	quiet(ev, d, v, p)
 	return d
 }
 

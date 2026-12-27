@@ -169,6 +169,9 @@ func (g *guardFiles) File(path string) *hook.Guarded {
 			if set := f.names(text); set != "" {
 				return "switch hooks off with " + set
 			}
+			if set := f.asideNamed(text); set != "" {
+				return "set " + set + ", which sends something to a model before a hook has seen it"
+			}
 			return ""
 		},
 		Broken: func() string { return g.broken(f, path, raw) },
@@ -202,8 +205,8 @@ func readSettings(path string) ([]byte, error) {
 
 // loses says what a new content of a file would do to claimtag's hooks.
 func (g *guardFiles) loses(f guardedFile, path string, before, after []byte) string {
-	had := g.switches(f, path, before)
-	for _, now := range g.switches(f, path, after) {
+	had := append(g.switches(f, path, before), f.aside(before)...)
+	for _, now := range append(g.switches(f, path, after), f.aside(after)...) {
 		if !slices.Contains(had, now) {
 			return now.does + " (" + now.set + ")"
 		}

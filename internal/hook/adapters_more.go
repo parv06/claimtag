@@ -281,13 +281,14 @@ func init() {
 
 func init() {
 	type geminiEvent struct {
-		Event    string         `json:"hook_event_name"`
-		Cwd      string         `json:"cwd"`
-		Prompt   string         `json:"prompt"`
-		ToolName string         `json:"tool_name"`
-		Input    map[string]any `json:"tool_input"`
-		Response map[string]any `json:"tool_response"`
-		Request  struct {
+		Event      string         `json:"hook_event_name"`
+		Cwd        string         `json:"cwd"`
+		Transcript string         `json:"transcript_path"`
+		Prompt     string         `json:"prompt"`
+		ToolName   string         `json:"tool_name"`
+		Input      map[string]any `json:"tool_input"`
+		Response   map[string]any `json:"tool_response"`
+		Request    struct {
 			Messages []struct {
 				Role    string `json:"role"`
 				Content any    `json:"content"`
@@ -305,15 +306,22 @@ func init() {
 			name := hint.named(g.Event)
 			switch name {
 			case "SessionStart":
-				ev.Kind = SessionStart
+				ev.Kind, ev.Session = SessionStart, geminiEarlier(g.Transcript)
+			case "SessionEnd":
+				ev.Kind, ev.Session = Closed, geminiSession(g.Transcript)
 			case "BeforeAgent":
 				ev.Kind, ev.Prompt = Prompt, g.Prompt
-				ev.Files = geminiFiles(hint.Home)
+				ev.Files, ev.Session = geminiFiles(hint.Home), geminiSession(g.Transcript)
 			case "BeforeTool":
 				ev.Kind = PreTool
 				guessToolEvent(&ev, g.ToolName, g.Input)
 				ev.goesBy("run_shell_command", "dir_path") // seen with version 0.65.0
 				ev.Files = geminiFiles(hint.Home)
+				ev.Aside = map[string]string{"run_shell_command": SumsUpOutput, "replace": MendsEdits}[g.ToolName]
+				ev.Ways = []string{hint.Getenv("GOOGLE_GEMINI_BASE_URL"), hint.Getenv("CODE_ASSIST_ENDPOINT")}
+				if hint.Getenv("GOOGLE_GENAI_USE_VERTEXAI") == "true" {
+					ev.Ways = append(ev.Ways, hint.Getenv("GOOGLE_VERTEX_BASE_URL"))
+				}
 			case "AfterTool":
 				guessToolEvent(&ev, g.ToolName, g.Input)
 				ev.goesBy("run_shell_command", "dir_path")
@@ -326,12 +334,16 @@ func init() {
 				// The texts alone are shown here, without the calls and
 				// what they returned. A request that is written back would
 				// lose those, so it can be stopped and not masked.
-				ev.Kind = Request
+				ev.Kind, ev.Session = Request, geminiSession(g.Transcript)
 				for _, m := range g.Request.Messages {
-					if text, ok := m.Content.(string); ok && m.Role == "model" {
-						ev.Texts = append(ev.Texts, text)
-					} else {
+					text, ok := m.Content.(string)
+					switch {
+					case !ok:
 						ev.Calls = append(ev.Calls, Event{Kind: Request, Tool: m.Role, Output: m.Content})
+					case m.Role == "model":
+						ev.Texts = append(ev.Texts, text)
+					default:
+						ev.Calls = append(ev.Calls, geminiTexts(text)...)
 					}
 				}
 			default:

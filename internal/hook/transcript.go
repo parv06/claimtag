@@ -36,6 +36,9 @@ type Session struct {
 	// Given returns what the model has been given in a turn, for a tool that
 	// passes some of it by the hooks: see passed.go.
 	Given func() []Event
+	// Quiet keeps the tool from sending the session, or the ones before it, to
+	// a model later on: see gemini.go.
+	Quiet func(held Decision, v Vault, p Policy)
 }
 
 const (

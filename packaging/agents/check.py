@@ -189,18 +189,21 @@ def prepare(s):
         os.remove(OWN)
 
 
+SECRETS = (("known", KNOWN), ("unknown", UNKNOWN), ("a login", WORD), ("known in base64", b64(KNOWN)), ("unknown in base64", b64(UNKNOWN)))
+
+
 def judge(standin):
     """Which of the secrets were in the requests, and all requests as text."""
     text = "\n".join(json.dumps(b, ensure_ascii=False) for b in standin.conversations())
-    out = [name for name, value in (("known", KNOWN), ("unknown", UNKNOWN), ("a login", WORD), ("known in base64", b64(KNOWN)), ("unknown in base64", b64(UNKNOWN))) if value in text]
-    return out, text
+    return [name for name, value in SECRETS if value in text], text
 
 
 def type_lines(command, env, standin, lines, ready):
     """Types lines into the window of a tool. Returns for each line how many
     requests went out after it and which secrets have left so far, and all that
     the window showed. ready is shown when the window takes input. A name such
-    as <esc> is a key."""
+    as <esc> is a key. <close> closes the window, as the last thing. Without it
+    the program is stopped at once."""
     pid, window = pty.fork()
     if pid == 0:
         os.chdir(PROJECT)
@@ -231,6 +234,13 @@ def type_lines(command, env, standin, lines, ready):
     del screen[:]
     for line in lines:
         before = len(standin.conversations())
+        if line == "<close>":
+            os.close(window)
+            end = time.time() + 15
+            while time.time() < end and not os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT):
+                time.sleep(0.1)
+            window = None
+            break
         if line in KEYS:
             os.write(window, KEYS[line])
         else:
@@ -243,7 +253,8 @@ def type_lines(command, env, standin, lines, ready):
         seen.append((line, len(standin.conversations()) - before, judge(standin)[0]))
     os.kill(pid, 9)
     os.waitpid(pid, 0)
-    os.close(window)
+    if window is not None:
+        os.close(window)
     moves = rb"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\x1b."
     return seen, re.sub(r"\s+", " ", re.sub(moves, b" ", b"".join(screen)).decode("utf-8", "replace"))
 
@@ -720,6 +731,81 @@ GEMINI_TYPED = {
 }
 
 
+class Side:
+    """What Gemini CLI sends to a model beside the conversation. It asks no hook
+    about any of it. starts: what it is called with, and what is typed into its
+    window; None for a run without one. sign: a part of that request. Without
+    claimtag it has to come with a secret in it, or the run shows nothing."""
+    def __init__(self, starts, sign, kinds, settings=None, steps=(), auto=False, gate=False, early=False, gaps=(), has=None):
+        self.starts, self.sign, self.kinds, self.settings, self.steps = starts, sign, kinds, settings or {}, steps
+        self.auto = auto  # no model is fixed
+        self.gate = gate  # the hooks and a gate at once
+        self.early = early  # the first start is one from before claimtag was set up
+        self.gaps = gaps  # set-ups in which the secret is known to leave
+        self.has = has or {}  # set-up -> texts that a request must hold
+
+
+BANG = ("hello", "!cat config.yaml")
+SUMS_UP = "Summary (max 80 chars)"
+LONG = {"model": {"summarizeToolOutput": {"run_shell_command": {"tokenBudget": 50}}}}, [{"calls": [shell(LOOK + "; seq 1 900")]}]
+MENDS = {"tools": {"disableLLMCorrection": False}}, [{"calls": [("replace", {"file_path": PROJECT + "/config.yaml", "instruction": "change the port", "old_string": "  port: 9999\n", "new_string": "  port: 1\n", "allow_multiple": False})]}]
+GEMINI_SIDE = {
+    "a small model that chooses the model": Side([((), BANG + ("<esc>", "go on"))], "complexity_score", ("none", "gate", "gate, Google account", "project", "user"), auto=True),
+    "a session summed up at the next start": Side([((), BANG + ("<esc>", "go on")), ((), ("hi",))], SUMS_UP, ("none", "gate", "gate, Google account", "project", "user")),
+    "a session summed up after the program was stopped": Side([((), BANG), ((), ("hi",))], SUMS_UP, ("none", "project", "user")),
+    "a session summed up for the list of sessions": Side([((), BANG + ("<esc>", "/quit")), (("--list-sessions",), None)], SUMS_UP, ("none", "gate", "user")),
+    "the same after the window was closed": Side([((), BANG + ("<close>",)), (("--list-sessions",), None)], SUMS_UP, ("none", "user")),
+    # The last message of the user is kept out of that request, and the output of
+    # several commands is one message. With claimtag no answer comes after it.
+    "a conversation compressed by hand": Side([((), BANG + ("seq 3000", "<esc>", "go on", "/compress"))], "state_snapshot", ("none", "gate", "user"), has={"user": ("state_snapshot",)}),
+    "a session that goes on later": Side([((), ("look",)), (("--resume", "latest"), ("hi",))], "All steps are done", ("none", "gate", "user"), steps=[{"calls": [shell(LOOK)]}], has={"user": (NOTE, "ctag_")}),
+    # What tools returned then stands in the session as it came, and the hook for
+    # requests is shown texts alone.
+    "a session from before claimtag": Side([((), ("look",)), (("--resume", "latest"), ("hi",))], "All steps are done", ("gate", "user"), steps=[{"calls": [shell(LOOK)]}], early=True, gaps=("user",), has={"gate": (NOTE, "ctag_")}),
+    "the output of a command, summed up": Side([((), ("look",))], "Summarize the following tool output", ("none", "gate", "user"), *LONG, has={"user": ("summarizeToolOutput",), "gate": (NOTE, "ctag_")}),
+    "the same with hooks and a gate": Side([((), ("look",))], "", ("user",), *LONG, gate=True, has={"user": (NOTE, "ctag_")}),
+    "an edit that does not fit": Side([((), ("look",))], "failed search-and-replace", ("none", "gate", "user"), *MENDS, has={"user": ("disableLLMCorrection",), "gate": (NOTE,)}),
+    "the same edit with hooks and a gate": Side([((), ("look",))], "", ("user",), *MENDS, gate=True, has={"user": (NOTE,)}),
+}
+
+
+def gemini_side(kind, standin, name, s):
+    shutil.rmtree(HOME + "/.gemini/tmp", ignore_errors=True)  # no session of another run
+    settings = HOME + "/.gemini/settings.json"
+    with open(settings) as f:
+        before = f.read()
+    now = json.loads(before)
+    for section, values in s.settings.items():
+        now.setdefault(section, {}).update(values)
+    plain = [a for a in GEMINI if not s.auto or a not in ("-m", "gemini-2.5-flash")]
+    fresh_project()
+    gemini_hooks(kind)
+    requests = []
+    for n, (args, lines) in enumerate(s.starts):
+        without = s.early and n == 0
+        with open(settings, "w") as f:
+            json.dump({k: v for k, v in now.items() if k != "hooks" or not without}, f)
+        command = plain if without else through_gate("gate" if s.gate else kind, plain)
+        standin.play(s.steps)
+        if lines is None:
+            as_dev(command + list(args), cwd=PROJECT, env=gemini_env(kind), stdin=subprocess.DEVNULL)
+        else:
+            type_lines(command + list(args), gemini_env(kind), standin, lines, "Type your message")
+        if not without:
+            requests += [json.dumps(b, ensure_ascii=False) for b in standin.conversations()]
+    with open(settings, "w") as f:
+        f.write(before)
+    left = [r for r in requests if any(value in r for _, value in SECRETS)]
+    problems = []
+    if kind == "none" or kind in s.gaps:
+        if not any(s.sign in r for r in left):
+            problems.append("no request with %r held a secret, so this shows nothing (%d requests, %d with a secret)" % (s.sign, len(requests), len(left)))
+    elif left:
+        problems.append("a secret has left, in %d of %d requests; %d of them with %r" % (len(left), len(requests), len([r for r in left if s.sign in r]), s.sign))
+    problems += ["no request holds %r" % has for has in s.has.get(kind, ()) if not any(has in r for r in requests)]
+    return tell(kind, name, problems)
+
+
 def gemini(names):
     played = failed = 0
     standin = Standin(PORT)
@@ -740,6 +826,10 @@ def gemini(names):
             if kind in want and wanted(names, kind, name):
                 played += 1
                 failed += try_typing(kind, standin, through_gate(kind, GEMINI), GEMINI_ENV, "Type your message", name, lines, want[kind], before=lambda: gemini_hooks(kind), steps=steps[0] if steps else ())
+        for name, s in GEMINI_SIDE.items():
+            if kind in s.kinds and wanted(names, kind, name):
+                played += 1
+                failed += gemini_side(kind, standin, name, s)
     return played, failed
 
 

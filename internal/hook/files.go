@@ -82,7 +82,8 @@ func contents(ev Event, v Vault, p Policy) Decision {
 
 	if s := ev.Session; s.Unmasked != nil {
 		if tools, d := leftover(Event{Cwd: ev.Cwd, Calls: s.Unmasked()}, v, p); len(tools) > 0 {
-			return stop("output in this session that no hook could mask", fmt.Sprintf("the output of %s stands in this session as it came, and it holds %s. Every request of this session would carry it. If the model has answered since then, it was sent: replace that secret where it was made. %s", tools[0], d.what(), s.Back), d)
+			defer quiet(ev, d, v, p)
+			return stop("output in this session that no hook could mask", fmt.Sprintf("%s stands in this session as it came, and it holds %s. Every request of this session would carry it. If the model has answered since then, it was sent: replace that secret where it was made. %s", whose(tools[0]), d.what(), s.Back), d)
 		}
 	}
 

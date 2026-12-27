@@ -313,6 +313,7 @@ var hookSetups = map[string]hookSetup{
 				"BeforeTool", entry(".*", r.orStop(""), 10),
 				"AfterTool", entry(".*", r.orStop(""), 20),
 				"BeforeModel", entry("", r.orStop(""), 20),
+				"SessionEnd", entry("", r.line(""), 10), // see internal/hook/gemini.go
 			)}}
 		},
 	},

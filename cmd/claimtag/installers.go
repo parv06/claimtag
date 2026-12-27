@@ -95,9 +95,10 @@ var installers = map[string]installer{
 			"the Gemini CLI pages say that Antigravity CLI took its place in June 2026. That tool has an adapter of its own: 'claimtag agents install antigravity'.",
 			"a tool result cannot be edited, only replaced: when output holds a secret, the model gets a message that carries the masked output.",
 			"Gemini CLI asks before it runs a project hook it has not seen.",
+			marksSessions,
 			"in a project the hooks do not fail closed: if the claimtag command is missing, crashes or runs out of time, Gemini CLI carries on. Hooks in your own settings do ('claimtag agents install gemini-cli --user').",
 		},
-		userNotes: []string{"a tool result cannot be edited, only replaced: when output holds a secret, the model gets a message that carries the masked output."},
+		userNotes: []string{"a tool result cannot be edited, only replaced: when output holds a secret, the model gets a message that carries the masked output.", marksSessions},
 	},
 	"windsurf": {
 		title: "Windsurf and Devin",

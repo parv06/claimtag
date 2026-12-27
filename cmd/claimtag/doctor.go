@@ -402,6 +402,7 @@ func (d *doctor) agents() {
 		found++
 		if d.hooked(name) {
 			d.switches(name)
+			d.aside(name)
 			continue
 		}
 		level := "warn"

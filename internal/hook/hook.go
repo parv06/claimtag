@@ -42,6 +42,9 @@ const (
 	// Ended is the end of a turn. What the model was given in it is looked
 	// at once more, in a tool that passes some of it by the hooks.
 	Ended
+	// Closed is the end of a session, in a tool that sends an old session to
+	// a model later on.
+	Closed
 )
 
 // Event is one hook event, in the form every adapter translates into.
@@ -87,6 +90,14 @@ type Event struct {
 	// Scripts run in, for a tool that is known to go by it when a call names
 	// one of its own: see runsIn.
 	Cwd, At string
+	// Own is set for a text that the model wrote. It is compared with the
+	// vault and not searched for what looks like a secret.
+	Own bool
+	// Aside names a setting with which the tool sends what this call opens or
+	// prints to a model before any hook has seen it, and Ways are the
+	// addresses that the tool's requests go to: see aside.
+	Aside string
+	Ways  []string
 	// Terminal is set for a command that is given a terminal, in a tool that
 	// tells no hook what is typed into it.
 	Terminal bool
@@ -164,6 +175,10 @@ type Policy struct {
 	// Guard knows the settings on which claimtag's own hooks depend: see
 	// guard.go. Without it they are not looked after.
 	Guard Guard
+	// Setting returns the settings file in which a setting stands that sends
+	// something to a model before a hook has seen it, for a tool that works in
+	// the folder cwd, or "": see aside.
+	Setting func(name, cwd string) string
 
 	// disk counts down the folders one event may still list to follow
 	// wildcards through links; nil means a fresh count for each pattern.
@@ -1116,6 +1131,7 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 			note += fmt.Sprintf("\nStatus: active, %d secret(s) protected.", n)
 		}
 		v.Note("session-start", "ok", ev.Lacks)
+		quiet(ev, Decision{}, v, p)
 		return Decision{Context: note, Warn: ev.Warning}
 
 	case Prompt:
@@ -1250,6 +1266,9 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 		if d := opened(ev, v, p); d.Deny {
 			return d
 		}
+		if d := aside(ev, v, p); d.Deny {
+			return d
+		}
 		if unchecked > 0 {
 			v.Note("check-input", "error", fmt.Sprintf("%s input: %d part(s) of more than %d MiB were not checked for originals", ev.Tool, unchecked, MaxText>>20))
 		}
@@ -1299,6 +1318,8 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 		return request(ev, v, p)
 	case Ended:
 		return ended(ev, v, p)
+	case Closed:
+		quiet(ev, Decision{}, v, p)
 	}
 	return Decision{}
 }

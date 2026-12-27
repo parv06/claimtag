@@ -83,6 +83,7 @@ Your own settings are the better place. For Claude Code and Codex the [plugins](
 | Prompt submitted | Reads the files that go with the prompt although nobody calls a tool for them, and stops the prompt when one holds a secret. The same look goes to output that stands in the session unmasked. See "What reaches the model without a tool call" |
 | Before the session is summed up (`/compact`) | The same look at the session, in Claude Code and Codex: the whole conversation is sent for the summary |
 | Before each request to the model | Gemini CLI shows a hook the texts it is about to send, and Antigravity what was typed. A request that holds a secret is stopped |
+| When a session begins or ends | Gemini CLI only: an earlier session that holds a secret gets a summary, so that it is not sent to a model for one. See [Gemini CLI](#gemini-cli) |
 | A message that the tool makes by itself | Claude Code hands on what a watched command prints (`Monitor`) in such messages. They are judged like the output of that command. One that holds a secret is kept back; the watch goes on |
 | Before a tool call | Refuses a file tool or shell command that names a protected path: `~/.aws`, `~/.ssh`, `~/.config/gcloud`, paths added with `claimtag protect`, the files in which other programs keep their logins (see "Logins of other programs"), and claimtag's own folders (the vault, the log, the list of protected paths, the socket). An address such as `file:///home/me/.ssh/id_ed25519` is read as the path it stands for |
 | Before a tool call | Refuses a search that starts above a protected path, and a pattern that can name something inside one. See "How a tool call is checked against the protected list" |
@@ -204,6 +205,9 @@ A tool call is the ordinary way for a file to reach the model, and there is a ho
 | The text of a skill | Claude Code (`/name`, the `Skill` tool), Qwen Code, Droid, Codex (`$name`) | Stops the prompt, or refuses the call |
 | What a command in the text of a skill prints (`` !`cat config.yaml` ``) | Claude Code | Refuses the command when a file that it prints holds a secret. No hook can change what such a command prints |
 | What a command prints that you type with `!` | Claude Code, Codex, Gemini CLI | No hook is told of it. The output stays in the session until your next prompt, and that prompt is stopped. In Claude Code this holds with the setting `respondToBashCommands: false`, which `claimtag agents install claude-code` writes. Without it the output is sent at once. Of the other tools it is not known |
+| The last turns, sent to a small model that chooses the model for a prompt | Gemini CLI, as long as no model is fixed | Stops the prompt when the session holds a secret. That small model is asked after the hook for prompts and before the one for requests, so the session is looked at with the prompt |
+| An earlier session, sent to a model for a summary when the next one begins, and for `--list-sessions` | Gemini CLI | No hook is told of it. A session that has a summary is not sent, so one that holds a secret gets a summary from claimtag |
+| The output of a command, or a whole file, sent on the side because a setting says so | Gemini CLI (`model.summarizeToolOutput`, `tools.disableLLMCorrection`) | Refuses the calls that it is about: see [Gemini CLI](#gemini-cli) |
 | What a watched command prints | Claude Code (`Monitor`) | Keeps the message back that holds the secret. Claude Code shows you the reason. The model is not told that something is missing |
 | What a command prints before it has ended | Codex. It waits 10 seconds, or as long as the model asks for, and then hands on what is there | No hook is told of it. The hooks for the whole machine have Codex wait for the end of each command, and then it is masked. With the other hooks you are told at the end of the turn which secret went out |
 | What the model types into a running command | Codex | Refuses a command that asks for a terminal. Without one nothing can be typed into it |
@@ -214,10 +218,10 @@ What stays open here:
 
 - **`/btw` in Claude Code.** A side question is sent with the whole conversation. No hook is told of it and no setting turns it off. A secret typed there goes out, and so does the output of a `!` command that is waiting. A [gate](GATE.md) takes both out: `claimtag run --gate -- claude`.
 - **A command in Codex that goes on running**, with the plugin or with hooks in your own settings. Two things close it: `claimtag agents install codex --system`, and `claimtag run --gate -- codex`. In Claude Code and Gemini CLI the same was tried and does not get past the hooks. Of the other tools it is not known.
-- **`/compress` in Gemini CLI.** Its hook can look on and not stop it.
+- **`gemini --list-sessions` after a crash.** No hook runs there. When Gemini CLI was killed, or the computer went off, after a `!` command had printed a secret, and this list is the next thing you ask for, that session is sent for a summary. A new start in the window looks at the earlier sessions first.
 - **What you type in Crush, goose and Auggie.** See the table at the top. A gate looks at it.
 - **What an editor adds by itself**, such as the selected text or an open file. No hook of any of these tools is shown it before it is sent.
-- **The files with the session belong to the tool.** Neither Claude Code nor Codex promises that their form stays as it is. If it changes, the look at the session finds nothing. `packaging/test-agents.sh` shows it. For the other tools the session is not looked at.
+- **The files with the session belong to the tool.** None of Claude Code, Codex and Gemini CLI promises that their form stays as it is. If it changes, the look at the session finds nothing. `packaging/test-agents.sh` shows it. For the other tools the session is not looked at.
 - **At most 400 instruction files, 100 files named in one prompt, and 8 MiB in all** are searched for secrets the vault does not know. A prompt that names more is stopped.
 
 ## Hooks for every user of a machine
@@ -318,6 +322,8 @@ If claimtag ever locks you out (every prompt answered with a word about a failed
 | Gemini CLI | `"hooksConfig": {"enabled": false}`, or claimtag's name in `hooksConfig.disabled` |
 | Codex | `hooks = false` under `[features]` in `config.toml`, also in that of a project you have trusted, and `--disable hooks` on the command line. The hooks for the whole machine bring a line of their own against both |
 | goose | claimtag's name in `disabledPlugins` |
+
+Two settings of Gemini CLI switch no hook off, and send something before one is asked: `model.summarizeToolOutput` and `tools.disableLLMCorrection`. See [Gemini CLI](#gemini-cli).
 
 `claimtag doctor` looks for these in your home folder and in the project it is run in, and warns. Look at a project's settings before you let an AI tool work in it, or use the hooks for the whole machine, a [gate](GATE.md) or a [container](ISOLATION.md): no project can switch those off.
 
@@ -431,13 +437,31 @@ They are set up with `claimtag agents install NAME`, in a project or with `--use
 
 ### Gemini CLI
 
-Sources: [hooks](https://geminicli.com/docs/hooks/), [reference](https://geminicli.com/docs/hooks/reference/).
+Sources: [hooks](https://geminicli.com/docs/hooks/), [reference](https://geminicli.com/docs/hooks/reference/), [settings](https://geminicli.com/docs/reference/configuration/). What is said here of requests beside the conversation and of the files with the sessions is on no page. It was read in the program of version 0.65.0 and seen in runs with it.
 
 - The pages say that Gemini CLI was replaced by Antigravity CLI in June 2026. That tool has an adapter of its own.
-- Events used: `SessionStart`, `BeforeAgent` (the prompt), `BeforeTool`, `AfterTool`, `BeforeModel` (each request).
+- Events used: `SessionStart`, `BeforeAgent` (the prompt), `BeforeTool`, `AfterTool`, `BeforeModel` (each request), `SessionEnd`.
 - `BeforeModel` is shown the texts of the conversation, without the tool calls and what they returned. A request that a hook writes back would lose those, so claimtag stops a request with a secret in it and does not change it. What the model wrote itself is compared with the vault alone: an example key that it made up must not block the session.
 - Refusal: `{"decision": "deny", "reason": ...}`. For `AfterTool` the same answer replaces the result with the reason, so the reason carries the masked output.
 - The hooks of a project run in a folder that you have trusted.
+
+Gemini CLI also makes requests that `BeforeModel` is not asked about. claimtag closes them in other ways:
+
+- **A small model chooses the model**, as long as none is fixed (`-m`, or `model.name` in the settings). It gets the last turns of the conversation, and in them what a `!` command printed. With each prompt claimtag reads the session in the file where Gemini CLI keeps it (`~/.gemini/tmp/<project>/chats/`), and follows the steps back in it. When it holds a secret the prompt is stopped, and the answer says how to go on.
+- **An earlier session is summed up** when the next one begins in the window, and by `gemini --list-sessions`. Gemini CLI sends the beginning and the end of its newest session without a summary. So claimtag writes one line at the end of the file of a session that holds a secret: a summary, in the form in which Gemini CLI writes its own. It is the beginning of the first prompt, masked, which is what the list shows for a session without a summary. This is done when a prompt or a request is stopped, when the session ends, and at the start of a session for earlier ones: up to 20 of those that Gemini CLI could take, the newest first. The log says `hook:mark-session`. Nothing that stands in the file is changed. A session without a secret is left alone, and Gemini CLI sums it up as before.
+- **`model.summarizeToolOutput`** sends the output of a long command to a model before `AfterTool` runs. While it is set for `run_shell_command`, commands are refused. **`tools.disableLLMCorrection: false`** sends the whole file when a `replace` in it does not fit. With it, an edit of a file that holds a secret is refused. Both answers name the settings file. `claimtag doctor` warns of these settings, and an AI tool may not set them. With `claimtag run --gate -- gemini` both can be used: the gate looks at these requests, and the hooks see that it is there.
+
+What stays open:
+
+- `--list-sessions` after a crash: see "What reaches the model without a tool call".
+- Sessions in the form of older versions, one object in a file that ends in `.json`. A line more would make such a file unreadable, so claimtag leaves it as it is, and Gemini CLI may sum it up.
+- Text that you have selected in an editor connected to Gemini CLI goes to the small model before a hook sees it, by the program's text; this was not tried. A fixed model or a gate closes it.
+- What tools returned in a session from before claimtag was set up. `BeforeModel` is shown texts and no results of calls, so when you go on with such a session (`--resume`), they are sent as they are. Start a new one, or use a gate.
+- **`web_fetch`**: when Google's service cannot open a page, Gemini CLI fetches it and sends its text to a model before `AfterTool` is asked. It does not do that with addresses of this machine or of a private network. This was read in the program and not tried. With `experimental.directWebFetch: true` the hook gets the page first, and a gate looks at the request.
+- The experimental settings (`autoMemory`, `modelSteering`, `generalistProfile` and others) are off until you turn them on. None was tried.
+- Qwen Code grew out of Gemini CLI. Whether it makes such requests, too, was not looked at.
+
+`/compress` sends the conversation to a model as well, and no hook can stop it. It was tried after one and after several `!` commands that had printed a secret, and no secret was sent: Gemini CLI keeps the last message of the user out of that request, and the output of such commands is in that message until the model has answered. claimtag stops the prompt that would bring the answer. When Gemini CLI compresses a conversation by itself, the hook for prompts has looked at it before.
 
 ### Antigravity
 

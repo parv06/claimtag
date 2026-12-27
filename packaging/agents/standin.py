@@ -232,6 +232,12 @@ def gemini(body, standin, n, stream):
     said = body.get("contents") or [{}]
     done = sum(1 for c in said if c.get("role") == "model" and any("functionCall" in p for p in parts(c.get("parts"))))
     step = standin.step(done, is_sub(said[:2]), body) if body.get("tools") else {"text": "ok"}
+    # Where no model is fixed, a small one is asked which model to take.
+    asks = json.dumps(body.get("systemInstruction") or {})
+    if "complexity_score" in asks:
+        step = {"text": json.dumps({"complexity_reasoning": "a stand-in", "complexity_score": 10})}
+    elif "model_choice" in asks:
+        step = {"text": json.dumps({"reasoning": "a stand-in", "model_choice": "flash"})}
     out = [{"functionCall": {"name": name, "args": args}} for name, args in step.get("calls", [])] or [{"text": step["text"]}]
     whole = {"candidates": [{"index": 0, "content": {"role": "model", "parts": out}, "finishReason": "STOP"}], "modelVersion": "stand-in",
              "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 10, "totalTokenCount": 20}}
