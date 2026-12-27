@@ -124,7 +124,12 @@ func (s *search) command(nth, at int) {
 		}
 	}
 	found := func(user string, w word, skip int) {
-		if sure := login(user, w.text[skip:]); sure > 0 && w.from+skip < w.to {
+		pass := w.text[skip:]
+		sure := login(user, pass)
+		if s.form == formTyped && !reference(pass) {
+			sure = s.login(user, pass)
+		}
+		if sure > 0 && w.from+skip < w.to {
 			s.add("command-login", "a password on a command line", "", sure, w.from+skip, w.from+len(w.text))
 		}
 	}

@@ -92,6 +92,9 @@ type Options struct {
 	// Is says what the text is: with no name beside a value, that decides
 	// how the value is judged.
 	Is Extent
+	// Listed says that only the lines of files made for logins are looked at,
+	// in a text that shows lines of several files.
+	Listed bool
 	// Personal asks for the numbers of people as well: payment cards, bank
 	// accounts, identity numbers.
 	Personal bool
@@ -146,7 +149,13 @@ func searchAll(text []byte, opt Options) (out []Find, more bool) {
 		in.is = Secret
 	}
 	in.personal = opt.Personal && !opt.Scraps && in.kind != kindLock
-	out = look(text, in, false, opt.Depth, &left)
+	if opt.Listed {
+		s := &search{text: text, place: in}
+		s.shown(&left)
+		out = s.out
+	} else {
+		out = look(text, in, false, opt.Depth, &left)
+	}
 	more = len(out) >= maxFinds
 	if opt.Scraps {
 		out = slices.DeleteFunc(out, func(f Find) bool { return !strings.HasPrefix(f.Rule, "format/") && f.Rule != "url-password" })

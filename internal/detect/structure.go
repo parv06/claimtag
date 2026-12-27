@@ -61,8 +61,14 @@ func (s *search) structure() {
 		}
 		return len(s.out) < maxFinds
 	})
-	if s.pgpass {
+	switch s.form {
+	case formNetrc:
+		s.netrcFile()
+	case formPgpass, formS3fs:
 		s.passwordFile()
+	}
+	if s.kind == kindEnv {
+		s.hosts()
 	}
 	if !s.decoded {
 		s.table()
@@ -86,10 +92,11 @@ func login(user, pass string) Sure {
 	return sure
 }
 
-// login is the same for a place in this text. In a file made for logins a bad
-// password counts as well.
+// login is the same for a place in this text. In a file made for logins, and
+// after the option for it in a command that was typed, a bad password counts as
+// well.
 func (s *search) login(user, pass string) Sure {
-	if s.kind == kindEnv && len(pass) >= 6 && pass != user && !Unset(pass) {
+	if (s.kind == kindEnv || s.form == formTyped) && len(pass) >= 6 && pass != user && !Unset(pass) {
 		return Likely
 	}
 	return login(user, pass)
@@ -312,35 +319,88 @@ func (s *search) packedLogin(at int) {
 	}
 }
 
-var netrcEntry = regexp.MustCompile(`^(?i:machine)[ \t]+\S+\s+login[ \t]+(\S+)\s+password[ \t]+(\S+)`)
-
+// netrc reads "machine NAME login USER password PASSWORD": the pairs stand in
+// any order, on one line or on several.
 func (s *search) netrc(at int) {
-	window := s.text[at:min(at+2000, len(s.text))]
-	m := netrcEntry.FindSubmatchIndex(window)
-	if m == nil || bytes.HasPrefix(window[m[4]:], []byte("[hidden by claimtag: ")) { // a note has spaces in it
+	if s.form == formNetrc || at > 0 && wordish(s.text[at-1]) {
 		return
 	}
-	if sure := s.login(string(window[m[2]:m[3]]), string(window[m[4]:m[5]])); sure > 0 {
-		s.add("netrc", "a password in a .netrc entry", "", sure, at+m[4], at+m[5])
+	window := s.text[at:min(at+2000, len(s.text))]
+	words := netrcWord.FindAllIndex(window, 10)
+	user, from, to := "", 0, 0
+pairs:
+	for i := 2; i+1 < len(words); i += 2 {
+		value := words[i+1]
+		switch strings.ToLower(string(window[words[i][0]:words[i][1]])) {
+		case "login":
+			user = string(window[value[0]:value[1]])
+		case "password":
+			from, to = value[0], value[1]
+		case "account":
+		default:
+			break pairs
+		}
+	}
+	if user == "" || to == 0 || bytes.HasPrefix(window[from:], []byte("[hidden by claimtag: ")) { // a note has spaces in it
+		return
+	}
+	if sure := s.login(user, string(window[from:to])); sure > 0 {
+		s.add("netrc", "a password in a .netrc entry", "", sure, at+from, at+to)
 	}
 }
 
-// passwordFile reads PostgreSQL's .pgpass: host:port:database:user:password.
+var (
+	netrcWord     = regexp.MustCompile(`\S+`)
+	netrcPassword = regexp.MustCompile(`(?im)(?:^|[ \t])passw(?:or)?d[ \t]+(?:"([^"\n]+)"|(\S+))`)
+)
+
+// netrcFile reads a whole .netrc, or some of its lines.
+func (s *search) netrcFile() {
+	for _, m := range netrcPassword.FindAllSubmatchIndex(s.text, maxFinds) {
+		from, to := m[4], m[5]
+		if m[2] >= 0 {
+			from, to = m[2], m[3]
+		}
+		if value := string(s.text[from:to]); !strings.HasPrefix(value, "[hidden") {
+			if sure := s.login("", value); sure > 0 {
+				s.add("netrc", "a password in a .netrc entry", "", sure, from, to)
+			}
+		}
+	}
+}
+
+// passwordFile reads PostgreSQL's .pgpass, host:port:database:user:password,
+// and s3fs's .passwd-s3fs, bucket:key:secret, where the bucket may be missing.
 func (s *search) passwordFile() {
 	for start := 0; start < len(s.text); {
-		end := len(s.text)
-		if i := bytes.IndexByte(s.text[start:], '\n'); i >= 0 {
-			end = start + i
-		}
+		end := lineEnd(s.text, start)
 		line := bytes.TrimRight(s.text[start:end], "\r")
-		if parts := bytes.SplitN(line, []byte(":"), 5); len(parts) == 5 && len(line) > 0 && line[0] != '#' {
-			if sure := s.login(string(parts[3]), string(parts[4])); sure > 0 {
-				s.add("pgpass", "a password in a .pgpass entry", "", sure, start+len(line)-len(parts[4]), start+len(line))
+		parts := bytes.SplitN(line, []byte(":"), 5)
+		n := len(parts)
+		if len(line) > 0 && line[0] != '#' && (n == 5 || s.form == formS3fs && (n == 2 || n == 3)) {
+			if sure := s.login(string(parts[n-2]), string(parts[n-1])); sure > 0 {
+				rule, name := "pgpass", "a password in a .pgpass entry"
+				if s.form == formS3fs {
+					rule, name = "s3fs", "a secret key in a .passwd-s3fs entry"
+				}
+				s.add(rule, name, "", sure, start+len(line)-len(parts[n-1]), start+len(line))
 			}
 		}
 		start = end + 1
 	}
 }
+
+// hosts finds the tokens that a file made for logins keeps under the names of
+// hosts: "gitlab.example.com": "TOKEN".
+func (s *search) hosts() {
+	for _, m := range hostToken.FindAllSubmatchIndex(s.text, maxFinds) {
+		if v := string(s.text[m[2]:m[3]]); machineMade(v) && !reference(v) && !otherThing(v) {
+			s.add("host-token", "a token kept for a host", "", Likely, m[2], m[3])
+		}
+	}
+}
+
+var hostToken = regexp.MustCompile(`"(?:https?://)?[A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,}(?::\d+)?/?"[ \t]*:[ \t]*"([^"\s]{16,1000})"`)
 
 var sqlLogin = regexp.MustCompile(`(?i)^identified (?:by|with [\w']{3,40} (?:by|as))[ \t]+(?:password[ \t]+)?(?:'([^'\n]{1,200})'|"([^"\n]{1,200})")`)
 

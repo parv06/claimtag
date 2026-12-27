@@ -137,9 +137,13 @@ type Hider struct {
 	// Places is how many places were changed.
 	Places int
 
+	used   map[int]bool // the numbers of the notes that Hide put in
 	seed   maphash.Seed
 	number map[uint64]int // of a value, by its hash
 	texts  map[uint64]*inText
+	// the text that was asked for last
+	lastText string
+	last     *inText
 
 	copies finder         // values that are looked for everywhere
 	alone  map[string]int // values that count only where they stand alone
@@ -217,6 +221,9 @@ func (h *Hider) look(text string, finds []Find, more bool) {
 
 // in returns what is noted for one text.
 func (h *Hider) in(text string) *inText {
+	if h.last != nil && h.lastText == text {
+		return h.last // it is asked for each find in a text, which may be long
+	}
 	key := h.hash(text)
 	if h.texts[key] == nil {
 		if h.texts == nil {
@@ -224,7 +231,8 @@ func (h *Hider) in(text string) *inText {
 		}
 		h.texts[key] = &inText{}
 	}
-	return h.texts[key]
+	h.lastText, h.last = text, h.texts[key]
+	return h.last
 }
 
 func (h *Hider) hash(s string) uint64 {
@@ -327,10 +335,25 @@ func (h *Hider) Hide(text string) string {
 		b.WriteString(text[pos:c.Start])
 		b.WriteString(c.StandIn(text))
 		pos = c.End
+		if h.used == nil {
+			h.used = map[int]bool{}
+		}
+		h.used[c.Hidden.Number] = true
 	}
 	b.WriteString(text[pos:])
 	h.Places += len(cuts)
 	return b.String()
+}
+
+// Used returns what Hide has put a note in the place of. Hidden may hold more: a
+// value in a line that went as a whole.
+func (h *Hider) Used() (out []Hidden) {
+	for _, one := range h.Hidden {
+		if h.used[one.Number] {
+			out = append(out, one)
+		}
+	}
+	return out
 }
 
 // StandIn is what takes the place of a cut in text: the note, and as many line

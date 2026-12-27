@@ -14,46 +14,81 @@ import (
 // put into a request together with its name. They are judged as they would be
 // in the file itself, where a bad password counts as much as a good one.
 
-// piece is a part of the text that is judged by itself.
-type piece struct{ from, to int }
-
 // pasted judges those parts and adds what is likely there.
 func (s *search) pasted(left *int) {
+	if s.form == formTyped { // export DB_PASSWORD=..., and the same before a command
+		s.judge(place{kind: kindEnv}, s.settings(), left)
+	}
 	if s.kind != kindUnknown || s.named {
 		return // the file's own name says what it is
 	}
-	s.judge(kindEnv, false, s.settings(), left)
+	s.judge(place{kind: kindEnv}, s.settings(), left)
 	for _, a := range s.attached() {
-		p := placeOf(a.name)
-		s.judge(p.kind, p.pgpass, a.lines, left)
+		s.judge(lent(a.Name), a.Lines, left)
+	}
+	s.shown(left)
+}
+
+// shown judges the lines of files made for logins that a search or a diff
+// shows. Lines that are read alike are judged together, however many files they
+// are from.
+func (s *search) shown(left *int) {
+	var kinds []place
+	lines := map[place][]Line{}
+	for _, f := range ShownIn(s.text, loginFiles, HoldsLogins) {
+		p := lent(f.Name)
+		if len(f.Lines) <= 3 && secretFile(f.Name) {
+			p.is = Secret
+			s.judge(p, f.Lines, left)
+			continue
+		}
+		if lines[p] == nil {
+			kinds = append(kinds, p)
+		}
+		lines[p] = append(lines[p], f.Lines...)
+	}
+	for _, p := range kinds {
+		s.judge(p, lines[p], left)
 	}
 }
 
-// judge looks at pieces of the text as if they were the lines of one file.
-func (s *search) judge(k kind, pgpass bool, lines []piece, left *int) {
+// lent is what is known about lines of a file that stand in another text.
+func lent(name string) place {
+	p := placeOf(name)
+	return place{kind: p.kind, form: p.form}
+}
+
+// HoldsLogins is MadeForLogins, and says yes to files with typed commands, too.
+func HoldsLogins(name string) bool {
+	p := placeOf(name)
+	return !p.practice && (p.kind == kindEnv || p.form != 0)
+}
+
+// judge looks at lines of the text as if they were those of one file.
+func (s *search) judge(p place, lines []Line, left *int) {
 	if len(lines) == 0 {
 		return
 	}
 	size := 0
 	for _, l := range lines {
-		size += l.to - l.from + 1
+		size += l.End - l.Start + 1
 	}
 	file := make([]byte, 0, size)
 	at := make([]int, len(lines)) // where each line begins in file
 	for i, l := range lines {
 		at[i] = len(file)
-		file = append(append(file, s.text[l.from:l.to]...), '\n')
+		file = append(append(file, s.text[l.Start:l.End]...), '\n')
 	}
-	for _, f := range look(file, place{kind: k, pgpass: pgpass, is: Piece}, false, 0, left) {
+	for _, f := range look(file, p, false, 0, left) {
 		i := sort.SearchInts(at, f.Start+1) - 1
 		l := lines[i]
-		if f.Sure < Likely || f.End > at[i]+l.to-l.from {
+		if f.Sure < Likely || f.End > at[i]+l.End-l.Start {
 			continue // a key of several lines is found without this
 		}
 		if v := file[f.Start:f.End]; f.Form == "" && capitals.Match(v) && !machineMade(string(v)) {
 			continue // PRIVATE_KEY=HEX_KEY says what belongs there
 		}
-		f.Start, f.End = l.from+f.Start-at[i], l.from+f.End-at[i]
+		f.Start, f.End = l.Start+f.Start-at[i], l.Start+f.End-at[i]
 		if len(s.out) < maxFinds {
 			s.out = append(s.out, f)
 		}
@@ -70,12 +105,13 @@ var settingLead = regexp.MustCompile(`^[ \t]*(?:\d{1,6}[ \t]*(?:\t|→|\||:)[ \t
 const maxLead = 60
 
 // settings returns the lines that read NAME=value with the name in capitals,
-// where at least two of them stand together. In a message one is enough, and it
-// may stand in the middle of a sentence.
-func (s *search) settings() (out []piece) {
+// where at least two of them stand together. In a message, and in what was typed
+// into a shell, one is enough, and it may stand in the middle of the line.
+func (s *search) settings() (out []Line) {
 	t := s.text
-	var last piece  // the setting before
+	var last Line   // the setting before
 	joined := false // it is in out
+	single := s.is == Message || s.form == formTyped
 	for k := 0; k < len(t); k++ {
 		i := bytes.IndexByte(t[k:], '=')
 		if i < 0 {
@@ -99,13 +135,17 @@ func (s *search) settings() (out []piece) {
 				if nl := bytes.IndexByte(t[k:], '\n'); nl >= 0 {
 					end = k + nl
 				}
-				here := piece{from, end}
+				here := Line{from, end}
+				if s.form == formTyped { // NAME=value COMMAND
+					end = s.valueEnd(k+1, end)
+					here.End = end
+				}
 				if n := len(lead); n > 0 && isQuote(lead[n-1]) { // "NAME=value"
 					if q := bytes.IndexByte(t[k:end], lead[n-1]); q >= 0 {
-						here.to = k + q
+						here.End = k + q
 					}
 				}
-				if last.to > 0 && s.together(last.to, start) {
+				if last.End > 0 && s.together(last.End, start) {
 					if !joined {
 						out = append(out, last)
 					}
@@ -113,20 +153,20 @@ func (s *search) settings() (out []piece) {
 					last, joined = here, true
 				} else {
 					last, joined = here, false
-					if s.is == Message {
-						out, joined = append(out, piece{from, s.valueEnd(k+1, end)}), true
+					if single {
+						out, joined = append(out, Line{from, s.valueEnd(k+1, end)}), true
 					}
 				}
 				k = end - 1
 				continue
 			}
 		}
-		if s.is == Message {
+		if single {
 			end := len(t)
 			if nl := bytes.IndexByte(t[k:], '\n'); nl >= 0 {
 				end = k + nl
 			}
-			out = append(out, piece{from, s.valueEnd(k+1, end)})
+			out = append(out, Line{from, s.valueEnd(k+1, end)})
 		}
 	}
 	return out
@@ -171,12 +211,6 @@ func (s *search) valueEnd(from, end int) int {
 	return to
 }
 
-// attachment is a file that a text holds as a whole, with its name.
-type attachment struct {
-	name  string
-	lines []piece
-}
-
 // How programs put a file into a text. The name is in the first group.
 //
 //	<file path="config/.env"> ... </file>     <path>.env</path><content> ... </content>
@@ -197,9 +231,12 @@ const (
 
 // loginFiles are the names, and the ends of names, of files made for logins.
 var loginFiles = func() *literal.Set {
-	texts := []string{".env", ".tfvars"}
+	texts := []string{".env", ".tfvars", "_history"}
 	for name := range envNames {
 		texts = append(texts, name)
+	}
+	for _, name := range loginPaths {
+		texts = append(texts, name, strings.ReplaceAll(name, "/", `\`))
 	}
 	return literal.New(texts, true)
 }()
@@ -212,7 +249,7 @@ type fileLine struct {
 }
 
 // attached finds the files made for logins that a text holds as a whole.
-func (s *search) attached() (out []attachment) {
+func (s *search) attached() (out []Shown) {
 	t := s.text
 	var all []fileLine
 	read := 0 // where the line ends that was looked at last
@@ -247,7 +284,7 @@ func (s *search) attached() (out []attachment) {
 				to = h.end + i
 			}
 		}
-		out = append(out, attachment{h.name, s.linesOf(h.end, to)})
+		out = append(out, Shown{Name: h.name, As: Headed, Lines: s.linesOf(h.end, to)})
 	}
 	return out
 }
@@ -288,7 +325,7 @@ func (s *search) fileLine(from, to int) (h fileLine, ok bool) {
 // lineNumber is what a tool puts before each line of a file.
 var lineNumber = regexp.MustCompile(`^[ \t]*\d{1,6}[ \t]*(?:\t|→|\||:)[ \t]?`)
 
-func (s *search) linesOf(from, to int) (out []piece) {
+func (s *search) linesOf(from, to int) (out []Line) {
 	for from < to {
 		end := to
 		if nl := bytes.IndexByte(s.text[from:to], '\n'); nl >= 0 {
@@ -300,7 +337,7 @@ func (s *search) linesOf(from, to int) (out []piece) {
 			at += n[1]
 		}
 		if strings.TrimSpace(string(s.text[at:end])) != "" {
-			out = append(out, piece{at, end})
+			out = append(out, Line{at, end})
 		}
 		from = end + 1
 	}

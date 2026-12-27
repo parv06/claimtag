@@ -3,6 +3,7 @@ package detect
 import (
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -23,13 +24,23 @@ type place struct {
 	// practice says that the file is made for trying things out: a test, an
 	// example, a template. What stands in it under a name is mostly made up.
 	practice bool
-	pgpass   bool // PostgreSQL's password file, which has a form of its own
+	form     form // a file that is written in a way of its own
 	exported bool // a table that a program wrote: .csv
 	joined   bool // not text, but the readable parts of something else
 	named    bool // it is a file, and its name is known
 	is       Extent
 	personal bool // the numbers of people are looked for, too
 }
+
+// form is a way of writing logins that one program has for itself.
+type form int
+
+const (
+	formNetrc  form = iota + 1 // machine NAME login USER password PASSWORD, on one line or on several
+	formPgpass                 // PostgreSQL's: host:port:database:user:password
+	formS3fs                   // s3fs's: access key:secret key, with a bucket before it or not
+	formTyped                  // what was typed into a shell, one command to a line
+)
 
 var (
 	codeExt = set(".go", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".py", ".pyi", ".rb", ".php", ".java", ".kt", ".kts",
@@ -43,7 +54,14 @@ var (
 	envNames = set("credentials", ".netrc", "_netrc", ".npmrc", ".pypirc", ".envrc", ".pgpass", "pgpass.conf", ".my.cnf", ".mylogin.cnf",
 		".s3cfg", ".boto", ".dockercfg", ".htpasswd", ".git-credentials", ".yarnrc", ".yarnrc.yml", ".vault-token", "auth.json", ".gemrc",
 		"nuget.config", ".passwd-s3fs", ".tfvars", "terraform.tfvars", "secrets.yml", "secrets.yaml", "secrets.json", "secrets.toml",
-		"application.properties", "local.settings.json")
+		"application.properties", "local.settings.json",
+		"credentials.json", ".credentials.json", "credentials.toml", "credentials.yml", "credentials.yaml", "credentials.tfrc.json",
+		"oauth_creds.json", "rclone.conf", ".databrickscfg", "kaggle.json")
+	// Files made for logins whose name says so only together with its folder.
+	loginPaths = []string{"gh/hosts.yml", "github cli/hosts.yml", "glab-cli/config.yml", ".docker/config.json", ".kube/config", "ngrok/ngrok.yml", ".ngrok2/ngrok.yml",
+		"stripe/config.toml", "doctl/config.yaml", ".fly/config.yml", "netlify/config.json", ".wrangler/config/default.toml", "github-copilot/apps.json",
+		"github-copilot/hosts.json", ".snowflake/connections.toml", ".snowsql/config", "huggingface/token", "huggingface/stored_tokens", ".supabase/access-token",
+		".azure/accesstokens.json", ".azure/msal_token_cache.json", ".aliyun/config.json", ".oci/config", ".augment/session.json", ".m2/settings.xml", ".gradle/gradle.properties"}
 	shellNames = set(".bashrc", ".bash_profile", ".bash_aliases", ".profile", ".zshrc", ".zshenv", ".zprofile", ".kshrc", ".cshrc", ".inputrc")
 	lockNames  = set("package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "cargo.lock", "go.sum",
 		"poetry.lock", "pipfile.lock", "composer.lock", "gemfile.lock", "flake.lock", "bun.lock", "uv.lock",
@@ -69,7 +87,8 @@ func placeOf(name string) (p place) {
 		return p
 	}
 	p.named = true
-	parts := strings.Split(strings.ToLower(strings.ReplaceAll(name, "\\", "/")), "/")
+	name = strings.ToLower(strings.ReplaceAll(name, "\\", "/"))
+	parts := strings.Split(name, "/")
 	base := parts[len(parts)-1]
 	for _, dir := range parts[:len(parts)-1] {
 		p.practice = p.practice || practiceDirs[dir]
@@ -85,13 +104,21 @@ func placeOf(name string) (p place) {
 	switch {
 	case lockNames[base] || ext == ".lock" || ext == ".sum":
 		p.kind = kindLock
-	case strings.HasPrefix(base, ".env") || ext == ".env" || envNames[base] || ext == ".tfvars":
+	case strings.HasPrefix(base, ".env") || ext == ".env" || envNames[base] || ext == ".tfvars" || slices.ContainsFunc(loginPaths, func(path string) bool { return strings.HasSuffix("/"+name, "/"+path) }):
 		p.kind = kindEnv
-		p.pgpass = base == ".pgpass" || base == "pgpass.conf"
+		switch base {
+		case ".netrc", "_netrc":
+			p.form = formNetrc
+		case ".pgpass", "pgpass.conf":
+			p.form = formPgpass
+		case ".passwd-s3fs":
+			p.form = formS3fs
+		}
 	case codeExt[ext]:
 		p.kind = kindCode
-	case dataExt[ext], shellNames[base], strings.HasPrefix(base, "dockerfile"), strings.HasPrefix(base, "docker-compose"), base == "makefile",
-		strings.HasSuffix(base, "_history"), base == "config":
+	case strings.HasSuffix(strings.TrimSuffix(base, ".txt"), "_history"):
+		p.kind, p.form = kindData, formTyped
+	case dataExt[ext], shellNames[base], strings.HasPrefix(base, "dockerfile"), strings.HasPrefix(base, "docker-compose"), base == "makefile", base == "config":
 		p.kind = kindData
 		p.exported = ext == ".csv" || ext == ".tsv"
 	}
