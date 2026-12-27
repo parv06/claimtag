@@ -1194,16 +1194,24 @@ func stableProgram() (string, error) {
 	return self, nil
 }
 
-// lasting reports a program that will be gone some day by itself: npx, uvx and
-// "pipx run" start a program from a store that they clean up. Hooks that name
-// such a program would stop every prompt from then on. It also reports one that
-// hooks cannot name so that they are found again.
+// lasting reports a program that will be gone some day by itself. Hooks that
+// name such a program would stop every prompt from then on. npx, "pnpm dlx",
+// bunx, uvx and "pipx run" start a program from a store that they clean up,
+// and one inside a project goes with the project. It also reports a program
+// that hooks cannot name so that they are found again.
 func lasting(program string) error {
+	const install = "Install it for yourself first, for example with 'npm install -g claimtag' or 'pipx install claimtag', and run this command again"
 	slashed := filepath.ToSlash(program)
-	for _, store := range []string{"/_npx/", "/uv/archive-v", "/.cache/uv/", "/.cache/pipx/", "/pipx/.cache/"} {
+	for _, store := range []string{"/_npx/", "/dlx/", "/dlx-", "/bunx-", "/archive-v0/", "/uv/archive-v", "/.cache/uv/", "/uv/cache/",
+		"/.cache/pipx/", "/pipx/.cache/", "/Caches/pipx/", "/pipx/Cache/", "/b001/exe/"} {
 		if strings.Contains(slashed, store) {
-			return errors.New("this claimtag was started from a download folder that is emptied from time to time (" + program + "). Install it first, for example with 'npm install -g claimtag' or 'pipx install claimtag', and run this command again")
+			return errors.New("this claimtag was started from a download folder that is emptied from time to time (" + program + "). " + install)
 		}
+	}
+	project, _, inside := strings.Cut(slashed, "/node_modules/")
+	if _, err := os.Stat(filepath.Join(filepath.FromSlash(project), "package.json")); inside && err == nil && !strings.Contains(project+"/", "/global/") ||
+		strings.Contains(slashed, "/.venv/") {
+		return errors.New("this claimtag belongs to one project (" + program + ") and goes when its folder of packages is made anew. " + install)
 	}
 	if !startsUs.MatchString(program + " hook --agent ") {
 		return errors.New("this program is " + program + ", and claimtag knows its own hooks by a program called claimtag. It could not take them out again. Give the program that name and run this command again")

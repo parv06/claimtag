@@ -537,16 +537,30 @@ func TestCommandLines(t *testing.T) {
 	}
 }
 
-// npx and uvx start a program from a store that is emptied some day.
+// npx, uvx and their like start a program from a store that is emptied some
+// day, and one in a project is gone when its packages are fetched anew.
 func TestAProgramThatWillNotLast(t *testing.T) {
+	shop := t.TempDir() // a project, and a folder for programs of everybody
+	for _, dir := range []string{shop, filepath.Join(shop, "pnpm", "global", "5")} {
+		os.MkdirAll(dir, 0o755)
+		os.WriteFile(filepath.Join(dir, "package.json"), []byte("{}"), 0o644)
+	}
 	for path, ok := range map[string]bool{
 		"/usr/bin/claimtag": true, "/home/me/.local/bin/claimtag": true,
-		"/home/me/.npm-global/lib/node_modules/claimtag/vendor/claimtag":        true,
-		"/home/me/.local/share/uv/tools/claimtag/lib/python3.12/bin/claimtag":   true,
-		"/home/me/.npm/_npx/0a1b2c/node_modules/claimtag/vendor/claimtag":       false,
-		"/home/me/.cache/uv/archive-v0/abc/lib/python3.12/site-packages/x/bin":  false,
-		"/Users/me/Library/Caches/uv/archive-v0/abc/bin/claimtag":               false,
-		"/home/me/.local/pipx/.cache/0a1b2c3d/lib/python3.12/site-packages/bin": false,
+		"/home/me/.npm-global/lib/node_modules/claimtag/vendor/claimtag":                        true,
+		"/home/me/.local/share/uv/tools/claimtag/lib/python3.12/bin/claimtag":                   true,
+		"/home/me/.npm/_npx/0a1b2c/node_modules/claimtag/vendor/claimtag":                       false,
+		"/home/me/.cache/uv/archive-v0/abc/lib/python3.12/site-packages/x/bin":                  false,
+		"/Users/me/Library/Caches/uv/archive-v0/abc/bin/claimtag":                               false,
+		"/home/me/.local/pipx/.cache/0a1b2c3d/lib/python3.12/site-packages/bin":                 false,
+		"/home/me/.cache/pnpm/dlx/0a1b2c/18f/node_modules/claimtag/vendor/linux-amd64/claimtag": false,
+		"/tmp/bunx-1000-claimtag@latest/node_modules/claimtag/vendor/linux-amd64/claimtag":      false,
+		"/tmp/xfs-0a1b2c/dlx-4711/node_modules/claimtag/vendor/linux-amd64/claimtag":            false,
+		`C:\Users\me\AppData\Local\uv\cache\archive-v0\abc\Scripts\claimtag.exe`:                runtime.GOOS != "windows",
+		"/mnt/cache/archive-v0/abc/bin/claimtag":                                                false, "/Users/me/Library/Caches/pipx/0a1b/bin/claimtag": false, "/tmp/go-build123/b001/exe/claimtag": false,
+		"/home/me/shop/.venv/lib/python3.12/site-packages/claimtag/bin/claimtag":                          false,
+		filepath.Join(shop, "node_modules", "claimtag", "vendor", "linux-amd64", "claimtag"):              false,
+		filepath.Join(shop, "pnpm", "global", "5", "node_modules", "claimtag", "vendor", "x", "claimtag"): true,
 		// Hooks that start it under another name would not be found again, and
 		// a name that JSON cannot hold would be written as another one.
 		"/home/me/bin/ct": false, "/home/me/claimtag/ct": false, `C:\Tools\Claimtag.exe`: true, "/opt/claimtag_0.2.0_linux_amd64": true,
