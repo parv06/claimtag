@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"claimtag/internal/pace"
 )
 
 // What a search prints from a file with the logins of another program is
@@ -246,12 +248,13 @@ func TestTimeOfProtectedLines(t *testing.T) {
 		}
 		ev := Event{Kind: PostTool, Cwd: project, Output: b.String()}
 		toolEvent(&ev, "Bash", obj{"command": "rg x ~/.cargo"})
-		at := time.Now()
-		m := newMasking(ev, &fakeVault{}, policy)
-		m.off = true // the search for secrets has its own test
-		m.all(ev.Output)
-		if took := time.Since(at); took > patience(5*time.Second) {
-			t.Errorf("%s: %v", name, took)
+		took, ok := pace.Took(patience(5*time.Second), func() {
+			m := newMasking(ev, &fakeVault{}, policy)
+			m.off = true // the search for secrets has its own test
+			m.all(ev.Output)
+		})
+		if !ok {
+			t.Fatalf("%s: not done after %v of work", name, took)
 		} else if took > time.Second/2 {
 			t.Logf("%s: %v", name, took.Round(time.Millisecond))
 		}

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"claimtag/internal/pace"
 )
 
 // The lines below have the form that Gemini CLI 0.65.0 writes, taken from a run
@@ -483,6 +485,7 @@ func TestTimeOfALongGeminiSession(t *testing.T) {
 	if testing.Short() || raced {
 		t.Skip("measures the time")
 	}
+	noClock(t)
 	home, project, policy := testHome(t)
 	name := geminiChat(home, "app")
 	output := strings.Repeat("a line of a program's output, with 12345 and some words in it\n", 2000)
@@ -500,13 +503,13 @@ func TestTimeOfALongGeminiSession(t *testing.T) {
 			at = filepath.Join(filepath.Dir(name), "session-2026-12-27T09-10-45966ea3.jsonl")
 		}
 		put(t, name, b.String())
-		start := time.Now()
-		ask(t, "gemini-cli", &fakeVault{}, policy, obj{"hook_event_name": event, "cwd": project, "prompt": "go on", "transcript_path": at})
-		if took := time.Since(start); took > 5*time.Second {
-			t.Errorf("%s took %v", event, took)
-		} else {
-			t.Logf("%s: %v for %d MiB", event, took, b.Len()>>20)
+		took, ok := pace.Took(5*time.Second, func() {
+			ask(t, "gemini-cli", &fakeVault{}, policy, obj{"hook_event_name": event, "cwd": project, "prompt": "go on", "transcript_path": at})
+		})
+		if !ok {
+			t.Fatalf("%s: no answer after %v of work", event, took)
 		}
+		t.Logf("%s: %v for %d MiB", event, took, b.Len()>>20)
 		if raw, _ := os.ReadFile(name); !strings.HasSuffix(string(raw), `{"$set":{"summary":"hello"}}`+"\n") {
 			t.Errorf("%s: the session was not marked", event)
 		}

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"claimtag/internal/pace"
 )
 
 // A call can name the folder that its command runs in, in an argument of its
@@ -139,14 +141,17 @@ func TestCallsOfCodex(t *testing.T) {
 	if got := str(codexCall(name, "early"), "workdir"); got != "/one" {
 		t.Errorf("an early call: %q", got)
 	}
-	start := time.Now()
-	for range 10 {
-		if codexCall(name, "nobody's") != nil || codexCall(filepath.Join(dir, "none"), "a") != nil || codexCall(dir, "a") != nil {
-			t.Fatal("a call that is not there")
+	none := true
+	took, ok := pace.Took(patience(8*time.Second), func() {
+		for range 10 {
+			none = none && codexCall(name, "nobody's") == nil && codexCall(filepath.Join(dir, "none"), "a") == nil && codexCall(dir, "a") == nil
 		}
+	})
+	if !ok {
+		t.Fatalf("looking ten times for a call that is not there: not done after %v of work", took)
 	}
-	if took := time.Since(start); took > patience(8*time.Second) {
-		t.Errorf("looking for a call that is not there took %v", took/10)
+	if !none {
+		t.Fatal("a call that is not there")
 	}
 	// The file is written in the same moment.
 	late := filepath.Join(dir, "late.jsonl")

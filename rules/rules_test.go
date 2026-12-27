@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"claimtag/internal/pace"
 )
 
 // examples holds a made-up key for each format. Only tests read it: a program
@@ -332,9 +334,9 @@ func TestDetectMissesNothing(t *testing.T) {
 func TestDetectOnATextMadeToBeSlow(t *testing.T) {
 	for _, part := range []string{"-eyJaaaaaaaaaaa", "-sk-", "/xoxb-1", ".pat" + strings.Repeat("a", 14)} {
 		text := []byte(strings.Repeat(part, 1<<20/len(part)))
-		start := time.Now()
+		start := pace.Used()
 		got := Detect(text)
-		took := time.Since(start)
+		took := pace.Used() - start
 		if want := everywhere(text); !reflect.DeepEqual(got, want) && len(got)+len(want) > 0 {
 			t.Errorf("%q over and over: %d findings, want %d", part, len(got), len(want))
 		}

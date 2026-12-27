@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"claimtag/internal/pace"
 )
 
 // A guard that is in the way of ordinary work gets switched off. None of these
@@ -275,10 +277,9 @@ func TestWild(t *testing.T) {
 			t.Errorf("wild(%q, %q) = %v", c.pattern, c.name, got)
 		}
 	}
-	at := time.Now()
-	wild(strings.Repeat("*a", 2000)+"b", strings.Repeat("a", 4000))
-	if took := time.Since(at); took > patience(time.Second) {
-		t.Errorf("a pattern of many stars took %v", took)
+	took, ok := pace.Took(patience(time.Second), func() { wild(strings.Repeat("*a", 2000)+"b", strings.Repeat("a", 4000)) })
+	if !ok {
+		t.Fatalf("a pattern of many stars: not done after %v of work", took)
 	}
 }
 
@@ -317,26 +318,12 @@ func TestNoTextTakesLong(t *testing.T) {
 		} {
 			ev := Event{Kind: PreTool, Cwd: project}
 			toolEvent(&ev, one.tool, one.in)
-			inTime := func() bool {
-				done := make(chan time.Duration, 1)
-				go func() {
-					at := time.Now()
-					Decide(ev, &fakeVault{}, policy)
-					done <- time.Since(at)
-				}()
-				select {
-				case took := <-done:
-					if took > limit/10 {
-						t.Logf("%s given to %s: %v", name, one.tool, took.Round(time.Millisecond))
-					}
-					return true
-				case <-time.After(limit):
-					return false
-				}
+			took, ok := pace.Took(limit, func() { Decide(ev, &fakeVault{}, policy) })
+			if !ok {
+				t.Fatalf("%s given to %s: no answer after %v of work", name, one.tool, took)
 			}
-			// Another program can hold up one run, but hardly three.
-			if !inTime() && !inTime() && !inTime() {
-				t.Fatalf("%s given to %s: three times no answer after %v", name, one.tool, limit)
+			if took > limit/10 {
+				t.Logf("%s given to %s: %v", name, one.tool, took.Round(time.Millisecond))
 			}
 		}
 	}

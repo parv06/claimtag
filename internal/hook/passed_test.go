@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"claimtag/internal/pace"
 )
 
 // What is typed into a terminal later passes no hook in Codex.
@@ -298,10 +300,13 @@ func TestTimeOfALongTurn(t *testing.T) {
 		s.call("t1", "exec_command", obj{"cmd": "npm test"}, hasExited+line)
 	}
 	s.call("t1", "exec_command", obj{"cmd": "npm run dev"}, stillRunning+secret)
-	begin := time.Now()
-	out, _ := ask(t, "codex", &fakeVault{}, policy, obj{"hook_event_name": "Stop", "cwd": project, "turn_id": "t1", "transcript_path": s.file(t)})
-	took := time.Since(begin)
-	if t.Logf("10 MB in 301 calls: %v", took); took > patience(8*time.Second) || !strings.Contains(out, "STRIPE_KEY") {
-		t.Errorf("%v: %.300s", took, out)
+	noClock(t)
+	event, out := obj{"hook_event_name": "Stop", "cwd": project, "turn_id": "t1", "transcript_path": s.file(t)}, ""
+	took, ok := pace.Took(patience(8*time.Second), func() { out, _ = ask(t, "codex", &fakeVault{}, policy, event) })
+	if !ok {
+		t.Fatalf("10 MB in 301 calls: no answer after %v of work", took)
+	}
+	if t.Logf("10 MB in 301 calls: %v", took); !strings.Contains(out, "STRIPE_KEY") {
+		t.Errorf("%.300s", out)
 	}
 }

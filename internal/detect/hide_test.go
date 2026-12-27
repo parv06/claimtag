@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"claimtag/internal/pace"
 )
 
 func TestHide(t *testing.T) {
@@ -155,7 +157,7 @@ func TestHidingALongList(t *testing.T) {
 		fmt.Fprintf(&b, "user%d,FAKE%dxQ!%d\n", i, i*7919, i)
 	}
 	h := &Hider{}
-	at := time.Now()
+	at := pace.Used()
 	got := h.Text(b.String(), Options{})
 	if got != "[hidden by claimtag: a list of many secrets (1)]" || !HoldsStandIn(got) {
 		t.Errorf("a long list: %.200s", got)
@@ -175,7 +177,7 @@ func TestHidingALongList(t *testing.T) {
 			t.Fatalf("one of many small texts: %q", got)
 		}
 	}
-	if took := time.Since(at); took > 5*time.Second && !raced {
+	if took := pace.Used() - at; took > 5*time.Second && !raced {
 		t.Errorf("it took %v", took)
 	}
 }

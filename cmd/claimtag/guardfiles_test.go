@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"claimtag/internal/hook"
+	"claimtag/internal/pace"
 )
 
 // guardedHome is a home folder with claimtag's hooks for every tool in it.
@@ -274,11 +275,13 @@ func TestGuardIsQuick(t *testing.T) {
 		"files, and then a folder":     "rm -r " + list("d/f%d.txt ") + ".cursor",
 	} {
 		ev := hook.Event{Kind: hook.PreTool, Tool: "Bash", Command: command, Cwd: project.dir}
-		at := time.Now()
-		d := hook.Decide(ev, &quietVault{}, policy)
-		t.Logf("%s: %v", what, time.Since(at))
-		if took := time.Since(at); took > patience(6*time.Second) || d.Deny != strings.Contains(what, "then") {
-			t.Errorf("%s: %v, %s", what, took, d.Reason)
+		var d hook.Decision
+		took, ok := pace.Took(patience(6*time.Second), func() { d = hook.Decide(ev, &quietVault{}, policy) })
+		if !ok {
+			t.Fatalf("%s: no answer after %v of work", what, took)
+		}
+		if t.Logf("%s: %v", what, took); d.Deny != strings.Contains(what, "then") {
+			t.Errorf("%s: %s", what, d.Reason)
 		}
 	}
 }

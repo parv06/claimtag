@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"claimtag/internal/pace"
 )
 
 // numberings are the numbers that tools put before the lines of a file.
@@ -237,9 +239,9 @@ func TestTimeOfNumbers(t *testing.T) {
 				text := []byte(rising(form, size))
 				best := time.Hour
 				for range 3 {
-					start := time.Now()
+					start := pace.Used()
 					Search(text, Options{Name: file, Is: Whole, Depth: DefaultDepth})
-					best = min(best, time.Since(start))
+					best = min(best, pace.Used()-start)
 				}
 				return best
 			}

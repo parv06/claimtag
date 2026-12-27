@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"claimtag/internal/pace"
 )
 
 // Values nobody told the vault about. All are made up, and put together here
@@ -326,13 +328,14 @@ func TestGuessingHasALimit(t *testing.T) {
 	for i := 0; i < 30000; i++ {
 		fmt.Fprintf(&list, "user%d,FAKE%dxQ!%d\n", i, i*7919, i)
 	}
-	at := time.Now()
+	noClock(t)
 	v = &fakeVault{}
-	out, _ = ask(t, "claude-code", v, policy, obj{"hook_event_name": "PostToolUse", "cwd": project, "tool_name": "mcp__x__y", "tool_input": obj{}, "tool_response": list.String()})
+	event := obj{"hook_event_name": "PostToolUse", "cwd": project, "tool_name": "mcp__x__y", "tool_input": obj{}, "tool_response": list.String()}
+	took, ok := pace.Took(patience(5*time.Second), func() { out, _ = ask(t, "claude-code", v, policy, event) })
+	if !ok {
+		t.Fatalf("a long list of passwords: no answer after %v of work", took)
+	}
 	if strings.Contains(out, "xQ!") || !strings.Contains(out, "a list of many secrets (1)") {
 		t.Errorf("a long list of passwords: %.300s", out)
-	}
-	if took := time.Since(at); took > patience(5*time.Second) {
-		t.Errorf("a long list of passwords took %v", took)
 	}
 }

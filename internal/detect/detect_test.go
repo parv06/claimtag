@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf16"
+
+	"claimtag/internal/pace"
 )
 
 // Every value here is made up and opens nothing. The parts of those that have
@@ -439,9 +441,9 @@ func TestTimeOfASearch(t *testing.T) {
 	} {
 		took := func(size int) time.Duration {
 			text := []byte(strings.Repeat(piece, size/len(piece)))
-			start := time.Now()
+			start := pace.Used()
 			Search(text, Options{Depth: DefaultDepth})
-			return time.Since(start)
+			return pace.Used() - start
 		}
 		size := 1 << 16
 		if raced {
@@ -449,7 +451,7 @@ func TestTimeOfASearch(t *testing.T) {
 		}
 		var small, large time.Duration
 		grows, long := true, false
-		for n := 0; n < 3 && grows; n++ { // another program can slow one of the two down, but not each time
+		for n := 0; n < 3 && grows; n++ { // another program on the same core can slow one of the two down, but not each time
 			small = took(size)
 			_, long = tooLong(5*time.Second, func() { large = took(4 * size) })
 			grows = large > 300*time.Millisecond && large > 9*small
