@@ -17,7 +17,7 @@ func BenchmarkSearch(b *testing.B) {
 	s := &server{opt: Options{Ask: newFakeVault().ask}, docs: map[string]*document{}}
 	b.SetBytes(int64(len(text)))
 	for b.Loop() {
-		if finds, _ := s.search(text, "/home/dev/a.go"); len(finds) != 2 {
+		if finds, _, _ := s.search(text, "/home/dev/a.go"); len(finds) != 2 {
 			b.Fatalf("%d finds", len(finds))
 		}
 	}

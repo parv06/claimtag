@@ -3,6 +3,7 @@ package lsp
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -38,6 +39,7 @@ type fakeVault struct {
 	secrets []vault.Meta
 	values  map[string]string // by name
 	asked   []string
+	fails   string // a text with this in it gets no answer
 }
 
 func newFakeVault() *fakeVault {
@@ -82,6 +84,9 @@ func (v *fakeVault) ask(req *ipc.Request) (*ipc.Response, error) {
 	}
 	switch req.Op {
 	case ipc.OpMaskText:
+		if v.fails != "" && strings.Contains(string(req.Text), v.fails) {
+			return nil, errors.New("no answer in time")
+		}
 		var b match.Builder
 		for _, m := range v.secrets {
 			if err := b.Add(m.ID, m.Mask, []byte(v.values[m.Name])); err != nil {
@@ -833,6 +838,29 @@ func TestStatusForAPlugin(t *testing.T) {
 	change(vaultDown)
 	say(`{"jsonrpc":"2.0","id":4,"method":"claimtag/status"}`)
 	hear(`"result":{"state":"down","secrets":0}`)
+}
+
+// The vault answers, but not about one of two files. It is not "down" then, and
+// the two do not have each other looked at again and again.
+func TestVaultMissesOneFile(t *testing.T) {
+	v := newFakeVault()
+	v.fails = "a large file"
+	e := start(t, v, modern(), nil)
+	if marks := e.open("file:///home/dev/large.txt", "a large file\npassword = '"+unknown+"'\n"); len(marks) != 2 || marks[0].code != "claimtag.too-large" || marks[0].severity != 3 || marks[1].code != "claimtag.looks-like-a-secret" {
+		t.Errorf("the file that the vault could not look through: %+v", marks)
+	}
+	if marks := e.open(uri, stripe+"\n"); len(marks) != 1 || marks[0].code != "claimtag.original" {
+		t.Errorf("the other file: %+v", marks)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if n := v.count(ipc.OpMaskText); n > 4 {
+		t.Errorf("the vault was asked %d times about two files that nobody has changed", n)
+	}
+	for _, m := range e.all {
+		if strings.Contains(m, "is not running") {
+			t.Errorf("the vault runs, and the editor is told: %s", m)
+		}
+	}
 }
 
 func TestPathOf(t *testing.T) {

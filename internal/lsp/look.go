@@ -66,7 +66,7 @@ func (s *server) look(d *document) {
 	s.mu.Unlock()
 
 	path := pathOf(d.uri)
-	finds, state := s.search(text, path)
+	finds, state, missed := s.search(text, path)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -77,7 +77,7 @@ func (s *server) look(d *document) {
 		s.later(d, 0) // the vault has said something else since, and this is how it was before
 		return
 	}
-	d.finds, d.seen = finds, turn
+	d.finds, d.missed, d.seen = finds, missed, turn
 	s.publish(d.uri, &d.version, s.marks(d))
 	s.tell(state, d)
 }
@@ -94,6 +94,16 @@ type status struct {
 // status asks the vault's service how the vault is, and has the open files
 // looked at again when it has been opened since.
 func (s *server) status() status {
+	out := s.how()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.heard++
+	s.tell(out.State, nil)
+	return out
+}
+
+// how asks the vault's service how the vault is.
+func (s *server) how() status {
 	out := status{State: vaultDown}
 	if resp, err := s.opt.Ask(&ipc.Request{Op: ipc.OpStatus}); err == nil && resp.Status != nil {
 		out.Secrets = resp.Status.Secrets
@@ -106,10 +116,6 @@ func (s *server) status() status {
 			out.State = vaultOpen
 		}
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.heard++
-	s.tell(out.State, nil)
 	return out
 }
 
@@ -151,14 +157,14 @@ func (s *server) tell(state string, but *document) {
 
 // search finds the originals of the vault in a text, and what looks like a
 // secret and is not in the vault. It also says how the vault is, or "" when it
-// was not asked.
-func (s *server) search(text, path string) (finds []find, state string) {
+// was not asked. missed: the vault did not look through this text.
+func (s *server) search(text, path string) (finds []find, state string, missed bool) {
 	if len(text) > maxText || len(text) == 0 {
-		return nil, ""
+		return nil, "", false
 	}
-	finds, state = s.known(text)
+	finds, state, missed = s.known(text)
 	if s.opt.KnownOnly || path != "" && filepath.IsAbs(path) && detect.SetAside(path) {
-		return finds, state
+		return finds, state, missed
 	}
 	opt := detect.Options{Name: path, Depth: detect.DefaultDepth, Is: detect.Whole, Personal: s.opt.Personal}
 	h := detect.Hider{Keep: s.isMask}
@@ -169,7 +175,7 @@ func (s *server) search(text, path string) (finds []find, state string) {
 	}
 	cuts := h.Cuts(text)
 	if len(cuts) == 0 {
-		return finds, state
+		return finds, state, missed
 	}
 	details := detect.Search([]byte(text), opt)
 	known := finds
@@ -192,23 +198,27 @@ func (s *server) search(text, path string) (finds []find, state string) {
 		finds = append(finds, f)
 	}
 	slices.SortStableFunc(finds, func(a, b find) int { return a.start - b.start })
-	return finds, state
+	return finds, state, missed
 }
 
 // known asks the vault for its originals in a text.
-func (s *server) known(text string) ([]find, string) {
+func (s *server) known(text string) (finds []find, state string, missed bool) {
 	resp, err := s.opt.Ask(&ipc.Request{Op: ipc.OpMaskText, Text: []byte(text)})
 	switch {
 	case errors.Is(err, ipc.ErrNotRunning):
-		return nil, vaultDown
-	case err != nil:
-		return nil, vaultDown
-	case resp.Code == ipc.CodeLocked:
-		return nil, vaultLocked
-	case resp.Code == ipc.CodeNotInitialized:
-		return nil, vaultNone
-	case !resp.OK:
-		return nil, vaultDown
+		return nil, vaultDown, false
+	case err == nil && resp.Code == ipc.CodeLocked:
+		return nil, vaultLocked, false
+	case err == nil && resp.Code == ipc.CodeNotInitialized:
+		return nil, vaultNone, false
+	case err != nil || !resp.OK:
+		// That can be about this text alone: it is large, and the answer came too
+		// late. If it made the vault "down" and the next file made it "open" again,
+		// two files would have each other looked at without an end.
+		if state = s.how().State; state == vaultOpen {
+			state, missed = "", true
+		}
+		return nil, state, missed
 	}
 	names := s.names(resp.Hits)
 	var out []find
@@ -229,7 +239,7 @@ func (s *server) known(text string) ([]find, string) {
 		out = append(out, find{start: h.Start, end: h.End, known: true, name: names[h.ID], with: h.Mask, form: form})
 	}
 	slices.SortStableFunc(out, func(a, b find) int { return a.start - b.start })
-	return out, vaultOpen
+	return out, vaultOpen, false
 }
 
 // names returns the names of the secrets that were found. The list of the
@@ -296,6 +306,10 @@ func (s *server) marks(d *document) []diagnostic {
 	if len(d.text) > maxText {
 		return append(out, diagnostic{first, asInformation, "claimtag.too-large", "claimtag",
 			fmt.Sprintf("This file is larger than %d MiB. claimtag does not look for secrets in it.", maxText>>20)})
+	}
+	if d.missed {
+		out = append(out, diagnostic{first, asInformation, "claimtag.too-large", "claimtag",
+			"The vault could not look through this file, so its secrets are not marked in it. What looks like a secret is. Save or change the file to try again."})
 	}
 	at := d.lines.walk()
 	for i, f := range d.finds {

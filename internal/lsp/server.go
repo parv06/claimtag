@@ -89,6 +89,7 @@ type document struct {
 	turn    int         // grows with every change, and when the same text is to be looked at again
 	seen    int         // the turn that finds belong to
 	finds   []find      // in the order of their places
+	missed  bool        // the vault did not look through this text
 	timer   *time.Timer // runs until the text has rested
 }
 
