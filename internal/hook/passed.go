@@ -126,7 +126,7 @@ func codexTurn(name, turn string, most int) []Event {
 		return nil
 	}
 	var out []Event
-	size := 0
+	size, sizes := 0, []int{}
 	calls, running := map[string]Event{}, map[string]Event{}
 	mark := marshal(turn)
 	eachLine(name, -1, func(line []byte) {
@@ -172,9 +172,9 @@ func codexTurn(name, turn string, most int) []Event {
 			}
 		}
 		call.Kind, call.Output = PostTool, is.Output
-		out, size = append(out, call), size+len(line)
+		out, size, sizes = append(out, call), size+len(line), append(sizes, len(line))
 		for size > most && len(out) > 1 {
-			size, out = size-len(flatten(out[0].Output)), out[1:]
+			size, out, sizes = size-sizes[0], out[1:], sizes[1:]
 		}
 	}, `_call"`, `_call_output"`)
 	return append(out, codexTyped(name, turn)...)

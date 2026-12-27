@@ -275,6 +275,20 @@ func TestHeadingsInAWatch(t *testing.T) {
 	}
 }
 
+// Of a turn that is too long to look at all of it, the last part is taken.
+func TestTheLastPartOfALongTurn(t *testing.T) {
+	s := &codexTurns{}
+	for n := range 100 {
+		s.call("t1", "exec_command", obj{"cmd": "make"}, fmt.Sprint(n)+strings.Repeat("\n", 100))
+	}
+	name := s.file(t)
+	most := 10 * (len(s.lines[len(s.lines)-1]) + 1) // room for ten of the outputs
+	got := codexTurn(name, "t1", most)
+	if len(got) != 10 || !strings.HasPrefix(flatten(got[0].Output), "90\n") {
+		t.Errorf("%d outputs, want the last 10", len(got))
+	}
+}
+
 // The end of a long turn is not held up.
 func TestTimeOfALongTurn(t *testing.T) {
 	_, project, policy := testHome(t)
