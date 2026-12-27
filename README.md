@@ -1,4 +1,4 @@
-# claimtag
+# <picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.svg"><img src="docs/media/logo.svg" alt="claimtag" width="360"></picture>
 
 Languages: **English**
 
@@ -9,9 +9,12 @@ Languages: **English**
 
 **claimtag keeps your real API keys and passwords away from AI tools.**
 
-Your project files hold random **masks** such as `ctag_k3v9x2m7q4w8z1b6n5c0d2f7g9`. The real values, the **originals**, live in a local **vault** on your own machine. An original leaves the vault only for a destination you approved, or when you ask for it yourself with your passphrase.
+Your project files hold random **masks** such as `ctag_k3v7x2m4q5w6z3b6n5c4d2f7g3`. The real values, the **originals**, live in a local **vault** on your own machine. An original leaves the vault only for a destination you approved, or when you ask for it yourself with your passphrase.
 
 So when an AI coding tool reads your `.env`, runs `printenv`, pastes your config into its context or commits it to git, it gets masks. A mask opens nothing.
+
+![Screen recording of a terminal. A .env file shows two made-up secrets. After claimtag import .env, the same file holds two masks that begin with ctag_. Then Claude Code is asked to deploy the project. It reads .env and gets the two masks. It tries to open ~/.aws/credentials, and claimtag refuses.](docs/media/demo.gif)
+*Two secrets become masks. Claude Code reads the file and gets the masks. When it tries a protected file, claimtag refuses. ([The same as a video](docs/media/demo.mp4))*
 
 Secrets that are not in the vault yet are looked for as well: by hooks in eighteen AI coding tools, by a gate in front of the services of AI models, by a browser extension on chat sites, before each commit and push, and in your editor.
 
@@ -23,6 +26,7 @@ Secrets that are not in the vault yet are looked for as well: by hooks in eighte
 - [The problem, in one minute](#the-problem-in-one-minute)
 - [How it works](#how-it-works)
 - [See it in two minutes](#see-it-in-two-minutes)
+- [What it looks like](#what-it-looks-like)
 - [Install](#install): [Linux](#linux) · [macOS](#macos) · [Windows](#windows) · [Remove it](#remove-it)
 - [First steps](#first-steps)
 - [Connect your tools](#connect-your-tools)
@@ -57,16 +61,10 @@ What this protects is **the credential, not the access**. A tool that can run yo
 
 ## How it works
 
-    .env file            STRIPE_KEY=ctag_k3v9…            (a mask)
-          │
-    your app  ──►  http://127.0.0.1:PORT/stripe/v1/charges   Authorization: Bearer ctag_k3v9…
-                          │
-                    claimtagd (the vault)   checks the mask and the binding,
-                          │                 puts the original in
-                          ▼
-                    https://api.stripe.com/v1/charges        Authorization: Bearer sk_live_…
+![How a key travels, in six steps. The key goes from the file .env into the vault, and a mask comes out. The project, the AI tool, git and a chat see only the mask. Your app sends the mask to the vault. The vault checks who asks and where the request goes, puts the key in and calls the approved service.](docs/media/workflow.png)
+*The key goes into the vault, and from there to the service that you approved. Your project, the AI tool, git and a chat get the mask.*
 
-The core logic, step by step:
+The same in more detail:
 
 1. **Store.** `claimtag add NAME` asks for the value on a hidden prompt and gives it to the vault. The vault encrypts it with a key derived from your passphrase (Argon2id, AES-256-GCM; [docs/CRYPTO.md](docs/CRYPTO.md)) and keeps the unlocked key in memory that is locked out of swap.
 2. **Mask.** The vault makes a random mask for the secret. `claimtag mask-file .env` replaces the original in your files with that mask. Nothing in a mask is derived from the secret.
@@ -76,9 +74,14 @@ The core logic, step by step:
 6. **Guard what it sends.** `claimtag run --gate` puts a gate between an AI tool and the service of its model. Every text that the tool sends there is searched, and the secrets in it are taken out on the way ([docs/GATE.md](docs/GATE.md)).
 7. **Find.** A secret from the vault is found for certain, in clear and through ordinary encodings (base64, hex, URL-encoding and others). One that the vault does not know is judged by its looks: the shapes of [117 kinds of keys](docs/FORMATS.md), and values in a place made for a secret ([docs/DETECTION.md](docs/DETECTION.md)).
 8. **Check the caller.** Every request to the vault is checked against the operating system's own answer to "which user is at the other end of this connection". Nothing the caller says about itself is trusted.
-9. **Log.** Each request, with the calling program and the result, goes to an audit log. `claimtag log` shows it. The log holds names and masks, never values.
+9. **Log.** Each request, with the calling program and the result, goes to an audit log. `claimtag log` shows it. The log never holds a value.
 
 Two commands give you an original: `claimtag reveal NAME` prints it, and on Linux `claimtag clipboard copy NAME` hands it to one paste. Both ask for your passphrase again.
+
+![The parts of claimtag on your machine. The service claimtagd holds the broker, the vault, the matcher, the audit log and the gate; in the vault file the originals are encrypted. Your app reaches the broker and an AI tool the gate, over 127.0.0.1. The browser extension goes through claimtag-host; the terminal, git, the editor and the hooks of the AI tool go through the command claimtag; both reach claimtagd over a local socket. Two lines leave the machine: from the broker to approved services, which get the original, and from the gate to AI services, which get masks. With claimtag run --isolated the AI tool is in a container whose only way out is claimtagd.](docs/media/architecture.png)
+*The parts of claimtag on your machine, and its two ways out. The broker calls the services that you approved, with the key. The gate passes text on to an AI service, without the secrets that it found.*
+
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains the parts and the search for secrets, follows one request through the broker and one tool call through a hook, and says where each part is in the code. The same is there as [slides](docs/presentation/claimtag.pdf), also [for PowerPoint](docs/presentation/claimtag.pptx).
 
 ## See it in two minutes
 
@@ -105,9 +108,28 @@ The part that matters:
 
 An AI tool that reads this file, a commit that includes it, or a paste into a chat now carries only masks.
 
+## What it looks like
+
+**In a chat page.** The browser extension looks at a text before the page gets it.
+
+![Screen recording of two windows. Two lines of a .env file are copied and pasted into the message box of a page. The box gets APP_NAME=shop and, in the place of the payment key, a mask that begins with ctag_. Then a line with a mail password is pasted. claimtag asks first, and after a click on Insert masked the box gets a note, hidden by claimtag, in the place of the password.](docs/media/chat.gif)
+*Pasting from a `.env` into a chat page. The vault knows the payment key, so its mask arrives in the box. It does not know the mail password, so claimtag asks first.*
+
+**In an editor.** The plugin marks a secret while you write.
+
+![VS Code with a file config.yml. A mask that begins with ctag_ has no mark. A mail password has a yellow line under it. A payment key has a red line under it and a message that says that its original stands here, that whoever reads this file has it, and that its mask can take its place. The status bar counts two finds.](docs/media/shot-editor.png)
+*Red: an original from the vault. Yellow: a value that looks like a secret and that the vault does not know. The message names the secret, never its value.*
+
+| The popup of the extension | The check of the set-up |
+| --- | --- |
+| ![The popup of claimtag's browser extension, open on a page. It says that the vault is unlocked and that the site is protected. The switch Protect this site is on. Under Last found stand PAYMENT_API_KEY with its mask, and a value that was hidden.](docs/media/shot-popup.png) | ![The output of claimtag doctor. It goes through the vault service, files and folders, the claimtag command, AI tools, this project, browsers and this machine. The last line counts the failures and the warnings.](docs/media/shot-doctor.png) |
+| The state of the vault, the switches for this site, and what was found last. | `claimtag doctor` checks what is set up, and says what is missing and how to add it. |
+
+These are the real programs, recorded in a container without a network, with made-up secrets. Only the model of Claude Code is played by a stand-in, and the chat page is a test page. Waiting is cut. The window frames, the pointer, the key hints and the thin lines round secrets and masks were added afterwards.
+
 ## Install
 
-No package has been published yet, so each install builds from this repository. You need [Go](https://go.dev/dl/) and git: Go 1.27.5 or newer, or an older one from 1.21 on, which fetches that version by itself. None of the installs below asks for admin rights.
+Nothing is in a registry or a store yet, so each install below builds from this repository. You need [Go](https://go.dev/dl/) and git: Go 1.27.5 or newer, or an older one from 1.21 on, which fetches that version by itself. None of them asks for admin rights. When the [releases page](https://github.com/parv06/claimtag/releases) has files, you can take those instead ([which one, and how to check it](docs/INSTALL.md#from-a-release)).
 
 ### Linux
 
@@ -188,9 +210,12 @@ After you sign out or restart, the vault is locked. `claimtag unlock` opens it.
     claimtag agents install all --user   # hooks for each of those, in your own settings
     claimtag doctor                      # says whether everything is in place
 
-Codex runs hooks only after you have approved them there with `/hooks`. Supported are Claude Code, Codex, Gemini CLI, Antigravity, Qwen Code, GitHub Copilot, Grok Build (formerly Cursor), Windsurf and Devin, Kiro, Droid, Trae, Crush, Auggie, goose, OpenCode, Kilo Code, Amp, and Cline on the command line. The hooks for the first three were run in the real programs, with a stand-in for the model. The others are written after each tool's own documentation and were **not run with the real program**. What a hook may do differs a lot from tool to tool; the table is in [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
+Codex runs hooks only after you have approved them there with `/hooks`. Supported are Claude Code, Codex, Gemini CLI, Antigravity, Qwen Code, GitHub Copilot, Grok Build (formerly Cursor), Windsurf and Devin, Kiro, Droid, Trae, Crush, Auggie, goose, OpenCode, Kilo Code, Amp, and Cline on the command line. Six of them were run for real with claimtag, with a stand-in for the model: Claude Code, Codex, Gemini CLI, OpenCode, Kilo Code and Cline. What the others get is written after each tool's own documentation and was **not run with the real program**. What a hook may do differs a lot from tool to tool; the table is in [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
 
-**A gate for what they send.** Some things reach a model without any hook being told: a side question, the output of a command that you type yourself. A gate looks at every request that a tool sends to the service of its model, and takes the secrets out of its text:
+![Claude Code in a terminal, asked to deploy a project. Its command cat .env gets two masks that begin with ctag_. Its command cat ~/.aws/credentials is stopped, with the message of claimtag that ~/.aws is on the protected list and that it should ask the user if the file is really needed.](docs/media/shot-agent.png)
+*Claude Code reads `.env` and gets masks. The command that opens `~/.aws` is refused, and the tool is told why.*
+
+**A gate for what they send.** Tools also make requests that no hook is told of, a side question for example. A gate looks at every request that a tool sends to the service of its model, and takes the secrets out of its text:
 
     claimtag run --gate -- claude        # the same with codex and gemini
 
@@ -207,7 +232,7 @@ Use it together with the hooks. [docs/GATE.md](docs/GATE.md) has the settings fo
     claimtag browser install --extension-id ID        # Chrome, Edge, Brave
     claimtag browser install --browser firefox
 
-It works on the chat sites of the AI services on its list, and on every site if you turn that on. What the vault knows is replaced by its mask as you paste, type, drop or attach it. About what only looks like a secret it asks you, and needs no vault for that. It also asks about an archive or an Office document with a secret inside, because nothing can be masked there.
+It works on the chat sites of the AI services on its list, on any other site after one click ("Protect this site"), and on every site if you turn that on. What the vault knows is replaced by its mask as you paste, type, drop or attach it. About what only looks like a secret it asks you, and needs no vault for that. It also asks about an archive or an Office document with a secret inside, because nothing can be masked there.
 
 **Git and other version control.** `claimtag precommit install` adds three hooks to the repository you are in: for the files of a commit, for its message, and for everything that a push would send. They stop at a secret the vault knows, at the shape of a well-known key, and at a value in a place made for a secret. Every staged file is compared with the vault: also a picture or a database file, a file of any size, and a file that `.claimtagignore` sets aside. `claimtag scan --commits` goes through the history that is there already. Mercurial, Subversion, a server of your own and the [pre-commit](https://pre-commit.com) framework are in [docs/VCS.md](docs/VCS.md).
 
@@ -251,6 +276,9 @@ It also stops your AI tool from running `aws`, `gcloud` or `gh` with your stored
 | `claimtag-guard check` / `status` / `log` | Linux, as root: the file-open guard's settings, state and record of refused opens |
 
 `claimtag` with no arguments lists every command.
+
+![The output of claimtag log -n 5: a table with the time, the operation, the result, the program, the secret and what the program received. In four lines, claimtag masked a text for Claude Code. In one line, the command that names ~/.aws was refused, and nothing was received.](docs/media/shot-log.png)
+*`claimtag log` says which program asked for what, and what it got.*
 
 ## What is in the box
 
@@ -308,7 +336,7 @@ Also not stopped:
 - **A secret that the vault does not know and that looks like nothing**, such as a password made of plain words in the middle of a sentence. Everything outside the vault is only judged by its looks.
 - **A path that a command builds while it runs.** The hook reads a command as a shell would, before it runs. What a script opens it does not see. On Linux the file-open guard closes this for the key files it is told about, when you have turned it on; a job that the tool hands to `cron`, `systemd-run` or a container gets past it.
 - **What a tool does not let a hook do.** Grok Build, Windsurf, Kiro, Droid, Trae, Auggie and goose do not let a hook change what a command prints. A file with a secret in it is not opened there, but a secret that a command prints in another way reaches the model. Crush, Auggie and goose let no hook stop a prompt.
-- **What no hook is told of**, for example `/btw` in Claude Code, what a command in Codex prints before it has ended (`claimtag agents install codex --system` closes that), and what an editor adds to a prompt by itself. A [gate](docs/GATE.md) sees all that is sent. A tool that lets you set no address for the service of its model has no gate.
+- **What no hook is told of**: some side requests of a tool, what a command in Codex prints before it has ended (`claimtag agents install codex --system` closes that), and what an editor adds to a prompt by itself. [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md) has the list for each tool. A [gate](docs/GATE.md) sees all that is sent. A tool that lets you set no address for the service of its model has no gate.
 - **A project that switches the hooks off.** Some tools take a setting for that from the project you have just cloned. `claimtag doctor` shows it. `claimtag run --gate`, a container and the hooks for the whole machine (`--system`, for Claude Code and Codex) are out of a project's reach.
 - **Pictures and PDFs.** Nothing here reads them. Archives and Office documents are looked into, but not 7z, rar or a file with a password.
 - **Desktop apps, and sites the extension has no permission for.**
@@ -319,13 +347,13 @@ Also not stopped:
 
 - `go test -race ./...` and `go test -race -tags e2e ./e2e/` in this repository. The end-to-end tests run the real programs and scan every file and every line of output for an original.
 - The test bench in [`leak-bench/`](leak-bench/) runs the leak routes against the tool and reports which ones leak, including the ones that still do. Run it with `cd leak-bench && python3 run.py --tool claimtag`.
-- `packaging/test-agents.sh` starts the real Claude Code, Codex and Gemini CLI in a container without a network. A stand-in for the model asks them for secrets in every way that is known here, and each request they send is looked at. Each scenario is played without claimtag first, to show that the secret leaves then.
+- `packaging/test-agents.sh` starts the real Claude Code, Codex, Gemini CLI, OpenCode, Kilo Code and Cline in a container without a network. A stand-in for the model asks them for secrets in every way that is known here, and each request they send is looked at. Each scenario is played without claimtag first, to show that the secret leaves then.
 - `packaging/test-isolation.sh` plays a theft from inside the isolated run. `packaging/test-shells.sh` makes random command lines, runs those that the hook allows in real shells, and watches whether a protected file is opened.
 - The browser extension has Playwright tests against a real vault. The editor plugins are run inside VS Code and IntelliJ IDEA, and the version control hooks with real git, Git LFS, Mercurial and Subversion.
 - `packaging/test-deb.sh` and `packaging/test-units.sh` install, use and remove the `.deb` in a container. The second does it under a real systemd, where the vault runs as its own user, and has the owner, another user and a stand-in AI tool ask it for things.
 - Once a week the tests of the matcher and of the mask code are tested themselves: a tool changes the code in small ways and counts how many changes the tests notice ([CONTRIBUTING.md](CONTRIBUTING.md#tests-of-the-tests) has the last count). Every night the matcher and the PostgreSQL broker's reader of SQL are fed odd input for some minutes.
 
-All of the above runs on Linux. On macOS the unit tests and the end-to-end tests are run on GitHub's machines, on Windows the unit tests; [docs/PLATFORMS.md](docs/PLATFORMS.md) keeps what the last run showed and what still fails there. Not checked yet: an outside review; long daily use, on any system; the AI tools other than those three; a real account at an AI service; a real chat site; Firefox and Edge; editors other than those two.
+All of the above runs on Linux. On macOS the unit tests and the end-to-end tests are run on GitHub's machines, on Windows the unit tests; [docs/PLATFORMS.md](docs/PLATFORMS.md) keeps what the last run showed and what still fails there. Not checked yet: an outside review; long daily use, on any system; the AI tools other than those six; a real account at an AI service; a real chat site; Firefox and Edge; editors other than those two.
 
 ## Questions
 
@@ -366,7 +394,7 @@ Yes. It is random and opens nothing without your vault.
 
 ## Documents
 
-[SPEC](docs/SPEC.md) · [CHANNELS](docs/CHANNELS.md) · [THREAT-MODEL](docs/THREAT-MODEL.md) · [DETECTION](docs/DETECTION.md) · [FORMATS](docs/FORMATS.md) · [VCS](docs/VCS.md) · [COMPARISON](docs/COMPARISON.md) · [PLATFORMS](docs/PLATFORMS.md) · [INSTALL](docs/INSTALL.md) · [CRYPTO](docs/CRYPTO.md) · [PROTOCOL](docs/PROTOCOL.md) · [BROKER](docs/BROKER.md) · [CLIPBOARD](docs/CLIPBOARD.md) · [GUARD](docs/GUARD.md) · [INTEGRATIONS](docs/INTEGRATIONS.md) · [GATE](docs/GATE.md) · [ISOLATION](docs/ISOLATION.md) · [EDITORS](docs/EDITORS.md) · [RECIPES](docs/RECIPES.md) · [PERFORMANCE](docs/PERFORMANCE.md) · [RELEASE](docs/RELEASE.md)
+[ARCHITECTURE](docs/ARCHITECTURE.md) · [Slides](docs/presentation/claimtag.pdf) · [SPEC](docs/SPEC.md) · [CHANNELS](docs/CHANNELS.md) · [THREAT-MODEL](docs/THREAT-MODEL.md) · [DETECTION](docs/DETECTION.md) · [FORMATS](docs/FORMATS.md) · [VCS](docs/VCS.md) · [COMPARISON](docs/COMPARISON.md) · [PLATFORMS](docs/PLATFORMS.md) · [INSTALL](docs/INSTALL.md) · [CRYPTO](docs/CRYPTO.md) · [PROTOCOL](docs/PROTOCOL.md) · [BROKER](docs/BROKER.md) · [CLIPBOARD](docs/CLIPBOARD.md) · [GUARD](docs/GUARD.md) · [INTEGRATIONS](docs/INTEGRATIONS.md) · [GATE](docs/GATE.md) · [ISOLATION](docs/ISOLATION.md) · [EDITORS](docs/EDITORS.md) · [RECIPES](docs/RECIPES.md) · [PERFORMANCE](docs/PERFORMANCE.md) · [RELEASE](docs/RELEASE.md)
 
 ## Contributing
 
