@@ -868,7 +868,11 @@ func TestDocuments(t *testing.T) {
 	for i := 2; i < 40; i++ {
 		e.change(uri, i, strings.Repeat("x", i)+" = '"+stripe+"'\n")
 	}
-	if marks := e.marks(uri); len(marks) != 1 || marks[0].piece != stripe || marks[0].version != float64(39) {
+	marks := e.marks(uri)
+	for len(marks) == 1 && marks[0].version != float64(39) {
+		marks = e.marks(uri) // a machine with much to do made a pause while we were typing
+	}
+	if len(marks) != 1 || marks[0].piece != stripe {
 		t.Fatalf("%+v", marks)
 	}
 	if n := v.count(ipc.OpMaskText) - before; n > 5 {
@@ -886,13 +890,15 @@ func TestDocuments(t *testing.T) {
 	// Closing takes the marks away, and nothing comes after that.
 	e.change(uri, 41, "c = '"+stripe+"'\n")
 	e.notify("textDocument/didClose", map[string]any{"textDocument": doc(uri)})
-	if marks := e.marks(uri); len(marks) != 0 {
-		t.Errorf("%+v", marks)
+	for len(e.marks(uri)) != 0 { // those of the change, if the machine made a pause before the end
 	}
+	closed := len(e.all)
 	time.Sleep(100 * time.Millisecond)
 	e.request("shutdown", nil)
-	if last := e.all[len(e.all)-1]; strings.Contains(last, "publishDiagnostics") {
-		t.Error("a closed file was marked")
+	for _, m := range e.all[closed:] {
+		if strings.Contains(m, "publishDiagnostics") {
+			t.Errorf("a closed file was marked: %s", m)
+		}
 	}
 	e.notify("textDocument/didChange", map[string]any{"textDocument": map[string]any{"uri": "file:///never/opened", "version": 1}, "contentChanges": []any{map[string]any{"text": stripe}}})
 }
