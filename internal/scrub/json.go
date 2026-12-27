@@ -80,6 +80,7 @@ type place struct {
 	part   string        // the kind of the part of a message that this is a field of
 	tool   string        // the tool whose answer this is
 	byTool bool          // a text of the user's message that the AI tool put there
+	typed  bool          // inside a call that the user wrote, and not the model
 }
 
 // opaque are the fields of the services' own that are left as they are, unless
@@ -199,7 +200,27 @@ func (w *walker) field(key, name string, p place, in *place) string {
 	case p.part == "" && key == "info" && p.when == conversation:
 		in.when = beside
 	}
+	if p.typed {
+		switch key {
+		case "input", "raw", "args", "arguments":
+			in.is, in.own = detect.Message, false
+		case "function", "state": // they hold the arguments
+		default:
+			in.typed = false
+		}
+	}
 	return name
+}
+
+// ulid is how OpenCode and Kilo Code number a call that they write into the
+// conversation themselves, in the model's name: a command that the user typed
+// with ! or a subagent that the user asked for. What stands in it comes from the
+// user, and the service has not seen it. No service is known to number its calls
+// this way.
+var ulid = regexp.MustCompile(`^[0-7][0-9A-HJKMNP-TV-Z]{25}$`)
+
+func typed(h head) bool {
+	return (h.args > 0 || h.text["type"] == "tool") && slices.ContainsFunc([]string{"id", "call_id", "toolCallId", "toolUseId", "callID"}, func(key string) bool { return ulid.MatchString(h.text[key]) })
 }
 
 // enter reads what an object says about itself, and returns what holds for
@@ -257,6 +278,9 @@ func (w *walker) enter(i int, name string, p place) place {
 	case h.text["role"] != "":
 		p.is = detect.Piece
 	}
+	if p.own && typed(h) {
+		p.own, p.typed = false, true
+	}
 	if h.args > 0 {
 		c := readCall(w.doc[h.args:w.skip(h.args)], h.text["toolName"])
 		for _, key := range []string{"id", "call_id", "toolCallId", "toolUseId"} {
@@ -313,7 +337,7 @@ func (w *walker) head(i int) head {
 		if at < len(w.doc) && w.doc[at] == '"' && next-at < 300 {
 			value := unquote(w.doc[at:next])
 			switch key {
-			case "type", "role", "id", "call_id", "tool_use_id", "tool_call_id", "toolCallId", "toolUseId", "name", "toolName", "tool", "filename":
+			case "type", "role", "id", "call_id", "tool_use_id", "tool_call_id", "toolCallId", "toolUseId", "callID", "name", "toolName", "tool", "filename":
 				h.text[key] = value
 			case "media_type", "mimeType", "mime_type":
 				h.media = h.media || noText(value)
@@ -515,7 +539,7 @@ func (w *walker) text(start, end int, name string, p place) {
 	}
 	opt := w.s.options()
 	opt.Name = p.file
-	if whole[name] && !p.opaque {
+	if (whole[name] || p.typed) && !p.opaque {
 		opt.Is = p.is
 		if !p.own {
 			w.watched(value, p, &opt)

@@ -122,6 +122,27 @@ func TestConversationsOfTools(t *testing.T) {
 			func(text string) any { return said("user", text1("text", text)) },
 			1, []string{signature, "PORT=80", picture, "op://shop/db/password", "/work/README.md", "# Shop"},
 		},
+		// What its plugin asks about where no request can be looked at. The
+		// instructions are the first message, and stand beside it once more.
+		"OpenCode 2, by its messages": {
+			obj{"messages": list{
+				obj{"role": "system", "content": list{obj{"type": "text", "text": "You are a tool. The deploy token is " + shaped + ".",
+					"metadata": obj{"experimental": obj{"instructions": list{obj{"text": "The deploy token is " + shaped + "."}}}}}}, "options": obj{}},
+				obj{"role": "user", "content": list{text1("text", "log in with "+password+" please")}},
+				obj{"role": "assistant", "content": list{
+					obj{"type": "reasoning", "text": "I read the file.", "metadata": obj{"anthropic": obj{"signature": signature}}},
+					obj{"type": "tool-call", "id": "c1", "name": "read", "input": obj{"path": "/work/.env"}},
+					obj{"type": "tool-call", "id": "c2", "name": "shell", "input": obj{"command": "op read op://shop/db/password"}},
+					obj{"type": "tool-call", "id": "c3", "name": "login", "input": obj{"user": "app", "password": password}}}},
+				obj{"role": "tool", "content": list{
+					obj{"type": "tool-result", "id": "c1", "name": "read", "result": obj{"type": "text", "value": env}},
+					obj{"type": "tool-result", "id": "c2", "name": "shell", "result": obj{"type": "content", "value": list{text1("text", lantern)}}},
+					obj{"type": "tool-result", "id": "c3", "name": "login", "result": obj{"type": "json", "value": obj{"message": "welcome"}}}}},
+				obj{"role": "user", "content": list{obj{"type": "media", "mediaType": "image/png", "data": picture}, text1("text", "and "+jsonSecret)}},
+			}},
+			func(text string) any { return obj{"role": "user", "content": list{text1("text", text)}} },
+			1, []string{signature, "PORT=80", picture, "op://shop/db/password"},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := both(m)
@@ -163,6 +184,64 @@ func TestConversationsOfTools(t *testing.T) {
 				t.Errorf("a second pass still finds %+v (%v)", again.Hidden, err)
 			}
 		})
+	}
+}
+
+// What a user types with ! stands in the conversation as a call of the model, and
+// so does the order for a subagent. OpenCode and Kilo Code number these calls
+// themselves. A call that the service numbered is the model's own.
+func TestCallsThatTheUserWrote(t *testing.T) {
+	const byTool = "01MAVVAYT6R7DZ156BTD5M8JEQ"
+	forms := map[string]func(id, tool string, input obj) any{
+		"OpenCode": func(id, tool string, input obj) any {
+			one := ran(tool, input, "done", obj{"output": "done", "description": ""})
+			one["callID"] = id
+			return turn("assistant", part("step-start", obj{}), one)
+		},
+		"Anthropic": func(id, tool string, input obj) any {
+			return obj{"role": "assistant", "content": list{obj{"type": "tool_use", "id": id, "name": tool, "input": input}}}
+		},
+		"OpenAI, Chat Completions": func(id, tool string, input obj) any {
+			return obj{"role": "assistant", "content": "", "tool_calls": list{obj{"id": id, "type": "function", "function": obj{"name": tool, "arguments": string(encode(t, input))}}}}
+		},
+		"OpenAI, Responses": func(id, tool string, input obj) any {
+			return obj{"type": "function_call", "call_id": id, "name": tool, "arguments": string(encode(t, input))}
+		},
+		"Bedrock": func(id, tool string, input obj) any {
+			return obj{"role": "assistant", "content": list{obj{"toolUse": obj{"toolUseId": id, "name": tool, "input": input}}}}
+		},
+	}
+	for name, form := range forms {
+		for _, c := range []struct {
+			tool  string
+			input obj
+			stays string
+		}{
+			{"bash", obj{"command": "DB_PASSWORD=" + password + " ./deploy.sh"}, "./deploy.sh"},
+			{"bash", obj{"command": "mysql --password=" + password + " shop"}, " shop"},
+			{"task", obj{"prompt": "log in with password: " + password, "description": "look", "subagent_type": "general"}, "log in with"},
+			{"bash", obj{"command": "git log --oneline -3; ls /home/dev/shop", "workdir": "/home/dev/shop"}, "git log --oneline -3; ls /home/dev/shop"},
+		} {
+			for _, id := range []string{byTool, "toolu_01FAKE9x8y7z6w5v4u3t2s1r0q", "call_FAKE8Jk2Lm4Np6Qr8St0Uv2W"} {
+				doc := encode(t, obj{"messages": list{form(id, c.tool, c.input), obj{"role": "user", "content": "go on"}}})
+				res, err := both(testMatcher(t)).Body(doc, "application/json")
+				if err != nil {
+					t.Fatal(err)
+				}
+				out, hidden := string(res.Body), 0
+				if id == byTool && strings.Contains(string(doc), password) {
+					hidden = 1
+				}
+				if len(res.Hidden) != hidden || hidden == 1 && strings.Contains(out, password) || hidden == 0 && out != string(doc) {
+					t.Errorf("%s, %s, %v: %d value(s) taken out: %s", name, id, c.input, len(res.Hidden), out)
+				}
+				for _, stays := range []string{id, c.tool, c.stays} {
+					if !strings.Contains(out, stays) {
+						t.Errorf("%s, %s, %v: %q is gone: %s", name, id, c.input, stays, out)
+					}
+				}
+			}
+		}
 	}
 }
 

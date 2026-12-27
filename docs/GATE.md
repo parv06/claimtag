@@ -38,7 +38,7 @@ In this order. Where the answer is no, nothing is sent, the tool shows the reaso
 6. **Files inside the request** (an upload, an attached archive or Office document) are looked into. A file cannot be changed on its way, so one that holds a secret stops the request (`422`), and the reason names what was found. A picture or a PDF is passed on as it is: see [What a gate does not see](#what-a-gate-does-not-see).
 7. **Everything else stays as it was,** byte for byte. The same secret is replaced by the same text each time, so the part of a conversation that the service has already read and kept looks the same with each request. That keeps its lower price for repeated text.
 
-What the model wrote itself is compared with the vault only. The service has read it before anybody else, and a tool that sends it back must not change it: some of it is signed.
+What the model wrote itself is compared with the vault only. The service has read it before anybody else, and a tool that sends it back must not change it: some of it is signed. OpenCode and Kilo Code also write calls in the model's name: for a line that you typed with `!`, and for a subagent that you asked for. They number them in a way of their own, and these are searched like a prompt. Requests to Gemini carry no such number and those to Mistral a shortened one, so there they count as the model's words. The plugin for the two tools does not have this limit.
 
 The answer comes back as the service sends it, piece by piece. Nothing in it is changed, except where the gate had put the tool's key in (next section): then an original that comes back is replaced by its mask. A redirect to another host is refused, since the tool would follow it past the gate.
 
