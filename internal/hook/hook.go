@@ -1661,13 +1661,14 @@ func Run(agent string, raw []byte, hint Hint, v Vault, p Policy) (out Answer) {
 	if !before || ev.Fixed || ev.Rewrite { // there is nothing to refuse
 		return Answer{Failed: fmt.Sprintf("claimtag could not check this in %v", limit)}
 	}
-	what, tool := "this call", ev.Tool
+	what, tool, advice := "this call", ev.Tool, "Do the same in smaller steps."
 	if ev.Kind == Prompt {
 		what, tool = "this prompt", "a prompt"
+		advice = "Send it again, or send less at once. If that does not help, start a new session: this one may have grown too long to be looked through in that time."
 	}
 	v.Note("deny-late", "refused", fmt.Sprintf("%s could not be checked in %v", tool, limit))
 	return a.Render(ev, Decision{Deny: true, Reason: fmt.Sprintf(
-		"claimtag: %s could not be checked in %v, so it is refused. Do the same in smaller steps.", what, limit)})
+		"claimtag: %s could not be checked in %v, so it is refused. %s", what, limit, advice)})
 }
 
 // The time that a decision may take. The set-ups give a hook 10 seconds before

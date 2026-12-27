@@ -382,6 +382,9 @@ func TestTooLateIsRefused(t *testing.T) {
 		if notes != c.note {
 			t.Errorf("%s %.60s: log %q", c.agent, c.event, notes)
 		}
+		if prompt := strings.Contains(c.note, "a prompt"); prompt != strings.Contains(string(out.Stdout), "start a new session") {
+			t.Errorf("%s %.60s: the advice does not fit: %s", c.agent, c.event, out.Stdout)
+		}
 	}
 }
 
