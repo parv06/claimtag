@@ -22,7 +22,7 @@ describe('key formats, for a browser that does not run the search', () => {
   });
 
   it('leaves ordinary text and claimtag masks alone', () => {
-    for (const text of ['hello world, nothing here', 'ctag_k3v9x2m7q4w8z1b6n5c0d2f7g9', 'const sk = getKey(); // sk_test']) {
+    for (const text of ['hello world, nothing here', 'ctag_k3v9x2m7q4w8z1b6n5c0d2f7g9', 'const sk = getKey(); // sk_test', `GITHUB_TOKEN=ghp_${'x'.repeat(36)}`]) {
       expect(applyRules(text)).toEqual([]);
     }
   });

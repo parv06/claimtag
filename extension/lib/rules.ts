@@ -48,6 +48,7 @@ export function applyRules(text: string): Edit[] {
         f.re.lastIndex++;
         continue;
       }
+      if (/x{8}$/i.test(m[0])) continue; // ghp_xxxxxxxxxxxx: the real one belongs there
       let end = m.index + m[0].length;
       if (f.id === 'private-key') end = blockEnd(text, m.index, end);
       spans.push({ start: m.index, end, name: f.name });
