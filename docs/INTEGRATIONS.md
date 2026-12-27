@@ -2,11 +2,13 @@
 
 One program answers every tool's hooks: `claimtag hook --agent NAME`. It reads one event as JSON on standard input, decides with the same rules for every tool (`internal/hook/hook.go`), and answers in that tool's own format (`internal/hook/adapters*.go`, `internal/hook/family.go`).
 
+Four tools start no program for a hook. OpenCode, Kilo Code, Amp and Cline load a plugin, which is a file of JavaScript, and call the functions in it. claimtag writes that file (`cmd/claimtag/pluginfiles/`). It decides nothing by itself: it asks the same program and does what the answer says (`internal/hook/plugged.go`). Where this page says "hook" or "hook file", this plugin is meant too.
+
 Hooks are the first of three layers. A [gate](GATE.md) looks at what a tool sends to the service of its model, whatever a hook was told; [isolation](ISOLATION.md) takes every other way out from the tool. They go together.
 
 Official pages were read between 25 and 27 December 2026. Where a page disagreed with the original design, the page won, and the difference is listed under each tool.
 
-## The fourteen tools at a glance
+## The eighteen tools at a glance
 
 | Tool | `NAME` | Stop a prompt | Refuse a tool call | Mask tool output |
 | --- | --- | --- | --- | --- |
@@ -16,6 +18,10 @@ Official pages were read between 25 and 27 December 2026. Where a page disagreed
 | Antigravity | `antigravity` | Yes, and every request to the model | Yes | Yes, as text |
 | Qwen Code | `qwen-code` | Yes | Yes | Yes |
 | GitHub Copilot | `copilot` | No. What the vault knows, and what looks like a secret, is replaced in it | Yes | Yes |
+| OpenCode | `opencode` | No. A secret in it is replaced, and an attached file with one is taken out or masked. The same look goes to [each request to the model](#opencode) | Yes | Yes |
+| Kilo Code | `kilo` | As in OpenCode | Yes | Yes |
+| Cline: its CLI, SDK and Kanban, [not the extensions for editors](#cline) | `cline` | No. A secret in it is replaced in each request to the model | Yes | Yes |
+| Amp | `amp` | Yes: the turn is ended before the model works on it. The message [stays in the thread](#amp) | Yes, for tools that run on your machine | Yes, for the same tools |
 | Grok Build | `grok-build` | Yes | Yes | What MCP tools return; a warning otherwise |
 | Windsurf, Devin | `windsurf` | Yes | Yes | No; a warning |
 | Kiro | `kiro` | Yes | Yes | No; a warning |
@@ -27,7 +33,7 @@ Official pages were read between 25 and 27 December 2026. Where a page disagreed
 
 "A warning" means that the secret has already reached the model. The hook then tells the model not to repeat, store or send it, which is a request and not a protection, and the log gets a line with the secret's name. For these tools a call that opens a file with a secret in it is refused beforehand. For the tools in the last three rows, and for every tool whose column says "No", a [gate](GATE.md) does what the hook cannot, where the tool takes the address of one.
 
-Three of the fourteen were run for real, with a stand-in for the model: Claude Code 2.1.358, Codex 0.164.0 and Gemini CLI 0.65.0. See "Tried with the real programs". The adapters for the other eleven are tested against events written after each official page, and the hook files that claimtag writes are started in a test the way the tool's page says. **Not one of the eleven was run with its real program.** The sections below give the details and the limits for each tool.
+Three of the eighteen were run for real, with a stand-in for the model: Claude Code 2.1.358, Codex 0.164.0 and Gemini CLI 0.65.0. See "Tried with the real programs". The adapters for the other fifteen are tested against events written after each official page, and the hook files that claimtag writes are started in a test the way the tool's page says. The four plugins are loaded in Node.js by a small stand-in for the tool. **Not one of the fifteen was run with its real program.** The sections below give the details and the limits for each tool.
 
 ## Setting it up
 
@@ -65,8 +71,14 @@ Your own settings are the better place. For Claude Code and Codex the [plugins](
 | Crush | `crush.json` | `~/.config/crush/crush.json` |
 | Auggie | `.augment/settings.json` | `~/.augment/settings.json` |
 | goose | `.agents/plugins/claimtag/` | `~/.agents/plugins/claimtag/` |
+| OpenCode | `.opencode/plugins/claimtag.js` | `~/.config/opencode/plugins/claimtag.js` |
+| Kilo Code | `.kilo/plugin/claimtag.js` | `~/.config/kilo/plugin/claimtag.js` |
+| Amp | `.amp/plugins/claimtag-project.js` | `~/.config/amp/plugins/claimtag.js` |
+| Cline | `.cline/plugins/claimtag.js` | `~/.cline/plugins/claimtag.js` |
 
-`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `COPILOT_HOME` and, for Crush, `XDG_CONFIG_HOME` are followed when they are set.
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `COPILOT_HOME`, `CLINE_DIR` and, for Crush, OpenCode, Kilo Code and Amp, `XDG_CONFIG_HOME` are followed when they are set.
+
+The last four files are plugins. Such a file belongs to claimtag as a whole, and its first line says so. If a file of that name is there and claimtag did not write it, the command leaves it as it is and tells you.
 
 `claimtag doctor` looks at all of this: which tools are here, whether their hooks are in place, whether the program that a hook starts is still there, and whether a setting switches the hooks off.
 
@@ -80,9 +92,10 @@ Your own settings are the better place. For Claude Code and Codex the [plugins](
 | Prompt submitted | If the prompt holds a known original, the prompt is stopped and the answer names the mask to use |
 | Prompt submitted | If the prompt holds what looks like a secret and is not in the vault, the prompt is stopped. The answer names the line and the kind and never the value. `claimtag:allow` on that line lets it pass |
 | Prompt submitted | If the prompt names a protected path with `@` (`@~/.ssh/id_ed25519`), the prompt is stopped: several tools put such a file into the conversation with no tool call for a hook to see |
+| Prompt submitted | Where a prompt can be changed and not stopped (GitHub Copilot, OpenCode, Kilo Code), a secret in it is replaced by its mask, or by a note when the vault does not know it. OpenCode and Kilo Code hand over the attached files as well. One that is protected is taken out, and so is one with a secret in it whose text cannot be changed there. A line in the prompt says which file and why |
 | Prompt submitted | Reads the files that go with the prompt although nobody calls a tool for them, and stops the prompt when one holds a secret. The same look goes to output that stands in the session unmasked. See "What reaches the model without a tool call" |
 | Before the session is summed up (`/compact`) | The same look at the session, in Claude Code and Codex: the whole conversation is sent for the summary |
-| Before each request to the model | Gemini CLI shows a hook the texts it is about to send, and Antigravity what was typed. A request that holds a secret is stopped |
+| Before each request to the model | Gemini CLI shows a hook the texts it is about to send, and Antigravity what was typed. A request that holds a secret is stopped. OpenCode, Kilo Code and Cline show the whole request and take a changed one: what the vault knows is replaced by its mask in it, and what looks like a secret by a note. A request that cannot be looked at is stopped |
 | When a session begins or ends | Gemini CLI only: an earlier session that holds a secret gets a summary, so that it is not sent to a model for one. See [Gemini CLI](#gemini-cli) |
 | A message that the tool makes by itself | Claude Code hands on what a watched command prints (`Monitor`) in such messages. They are judged like the output of that command. One that holds a secret is kept back; the watch goes on |
 | Before a tool call | Refuses a file tool or shell command that names a protected path: `~/.aws`, `~/.ssh`, `~/.config/gcloud`, paths added with `claimtag protect`, the files in which other programs keep their logins (see "Logins of other programs"), and claimtag's own folders (the vault, the log, the list of protected paths, the socket). An address such as `file:///home/me/.ssh/id_ed25519` is read as the path it stands for |
@@ -112,7 +125,7 @@ A protected path is refused whether the call names it or only reaches it. The ch
 | A program in a command (`python3 -c`, a here-document for `node`) | Its text is searched for the protected paths, also for one that is put together in a common way: `home + "/.ssh/id"`, `join(home, '.ssh')`, `"$X"/.ssh/id` | It names a protected path |
 | A tool whose arguments are not known (an MCP tool, a tool newer than this version) | Every text in its input, however deep, is read as a path. A text under `command`, `cmd`, `script` and the like is read as a shell command, also when it is a list of words. A text under `code` and the like is read as a program. A tool that is a file search by its name (`search_files`, `directory_tree`) is treated as one | As above |
 
-**The folder a command runs in.** Many tools let a call name it in an argument of its own: `{"command": "grep -r KEY .", "workdir": "/home/me"}`. Of the shell tools of Codex (`workdir`), Gemini CLI (`dir_path`) and Grok Build (`working_directory`) it is known that they go by it, so the command is read there. What another tool does with its arguments is not known. There the command is read in the folder the tool works in, and in every folder that a text of the call names, whatever the argument is called.
+**The folder a command runs in.** Many tools let a call name it in an argument of its own: `{"command": "grep -r KEY .", "workdir": "/home/me"}`. Of the shell tools of Codex, OpenCode and Kilo Code (`workdir`), Gemini CLI (`dir_path`) and Grok Build (`working_directory`) it is known that they go by it, so the command is read there. What another tool does with its arguments is not known. There the command is read in the folder the tool works in, and in every folder that a text of the call names, whatever the argument is called.
 
 A `*` in a command is a product, a regular expression or the end of a comment more often than a pattern for file names, and a guard that is in the way of ordinary work gets switched off. So it counts for as much as the shell would make of it:
 
@@ -191,7 +204,7 @@ Limits of the work the hook does for one call: at most 16,384 words of a command
 
 **A check that takes too long is a refusal.** Most tools run a call when a hook has not answered in time. claimtag gives itself 7 seconds before a call or a prompt, and 10 after a call, which is less than the tools wait. A call or a prompt that could not be checked by then is refused (`hook:deny-late` in the log), and for an output the hook fails, with what that means in each tool (see below). An ordinary check takes a few thousandths of a second.
 
-The arguments of a tool are read by name where the tool's page gives the names, and otherwise as for a tool whose arguments are not known. A file search that is given no folder starts in the folder the AI tool works in, and the hook treats it so when the tool's name is one of `grep`, `glob`, `rg`, `ripgrep`, `find`, `tree`, `search_file_content`, `grep_search`, `file_search`, `codebase_search`, `glob_file_search`, `find_files`, `search_files`, `directory_tree`, `find_by_name` and `semantic_search`. **Not verified:** these names were collected from the tools' pages and from memory, not checked one by one against each tool's current page. A search tool under another name is still refused when the call names a folder above a protected path, as long as its name holds `grep`, `search`, `glob`, `find`, `tree`, `codebase` or `walk`; given no folder, it is let through.
+The arguments of a tool are read by name where the tool's page gives the names, and otherwise as for a tool whose arguments are not known. A file search that is given no folder starts in the folder the AI tool works in, and the hook treats it so when the tool's name is one of `grep`, `glob`, `rg`, `ripgrep`, `find`, `tree`, `search_file_content`, `grep_search`, `file_search`, `codebase_search`, `glob_file_search`, `find_files`, `search_files`, `directory_tree`, `find_by_name`, `semantic_search` and `search_codebase`. **Not verified:** these names were collected from the tools' pages and from memory, not checked one by one against each tool's current page. A search tool under another name is still refused when the call names a folder above a protected path, as long as its name holds `grep`, `search`, `glob`, `find`, `tree`, `codebase` or `walk`; given no folder, it is let through.
 
 ## What reaches the model without a tool call
 
@@ -199,12 +212,13 @@ A tool call is the ordinary way for a file to reach the model, and there is a ho
 
 | What goes along | In which tools | What claimtag does |
 | --- | --- | --- |
-| A file named with `@` in a prompt | Claude Code, Gemini CLI, Grok Build, Qwen Code, Kiro's command line. Droid's page does not say what becomes of such a file; claimtag treats it as sent. Codex and Antigravity put in the path alone | Stops the prompt. Better: `claimtag agents install claude-code` sets `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1`. Claude Code then hands over the path, the model reads the file with a tool, and gets it masked |
-| Instruction files: `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `QWEN.md`, rules and steering files, in the project, in the folders above it and in your home folder, with the files that they name | All of the tools whose prompt a hook can stop | Stops the prompt. For the `CLAUDE.md` or `GEMINI.md` of a folder further down, which is loaded when a tool opens a file there, the call is refused; the same in Droid and Trae |
+| A file named with `@` in a prompt | Claude Code, Gemini CLI, Grok Build, Qwen Code, Amp, Kiro's command line. Droid's page does not say what becomes of such a file; claimtag treats it as sent. Codex and Antigravity put in the path alone | Stops the prompt. Better: `claimtag agents install claude-code` sets `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1`. Claude Code then hands over the path, the model reads the file with a tool, and gets it masked |
+| A file attached to a prompt, also with `@` | OpenCode, Kilo Code | Takes a protected file out. In a file with a secret the secret is masked where the tool hands over its text (OpenCode 1, Kilo Code). Otherwise the file is taken out, and the prompt tells the model to open it with a tool, where it comes masked |
+| Instruction files: `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `QWEN.md`, rules and steering files, in the project, in the folders above it and in your home folder, with the files that they name | All of the tools whose prompt a hook can stop. OpenCode, Kilo Code and Cline | Stops the prompt. In OpenCode and Kilo Code the secret is replaced in the request. In Cline the request is stopped, because no plugin can change its instructions. For the `CLAUDE.md` or `GEMINI.md` of a folder further down, which is loaded when a tool opens a file there, the call is refused; the same in Droid, Trae and Amp |
 | The text behind `/name` | Claude Code, Qwen Code, Droid, Codex (its old prompts) | Stops the prompt |
 | The text of a skill | Claude Code (`/name`, the `Skill` tool), Qwen Code, Droid, Codex (`$name`) | Stops the prompt, or refuses the call |
 | What a command in the text of a skill prints (`` !`cat config.yaml` ``) | Claude Code | Refuses the command when a file that it prints holds a secret. No hook can change what such a command prints |
-| What a command prints that you type with `!` | Claude Code, Codex, Gemini CLI | No hook is told of it. The output stays in the session until your next prompt, and that prompt is stopped. In Claude Code this holds with the setting `respondToBashCommands: false`, which `claimtag agents install claude-code` writes. Without it the output is sent at once. Of the other tools it is not known |
+| What a command prints that you type with `!` | Claude Code, Codex, Gemini CLI | No hook is told of it. The output stays in the session until your next prompt, and that prompt is stopped. In Claude Code this holds with the setting `respondToBashCommands: false`, which `claimtag agents install claude-code` writes. Without it the output is sent at once. In OpenCode and Kilo Code the output is masked in the next request, with the exception named below. Of the other tools it is not known |
 | The last turns, sent to a small model that chooses the model for a prompt | Gemini CLI, as long as no model is fixed | Stops the prompt when the session holds a secret. That small model is asked after the hook for prompts and before the one for requests, so the session is looked at with the prompt |
 | An earlier session, sent to a model for a summary when the next one begins, and for `--list-sessions` | Gemini CLI | No hook is told of it. A session that has a summary is not sent, so one that holds a secret gets a summary from claimtag |
 | The output of a command, or a whole file, sent on the side because a setting says so | Gemini CLI (`model.summarizeToolOutput`, `tools.disableLLMCorrection`) | Refuses the calls that it is about: see [Gemini CLI](#gemini-cli) |
@@ -220,6 +234,8 @@ What stays open here:
 - **`/btw` in Claude Code.** A side question is sent with the whole conversation. No hook is told of it and no setting turns it off. A secret typed there goes out, and so does the output of a `!` command that is waiting. A [gate](GATE.md) takes both out: `claimtag run --gate -- claude`.
 - **A command in Codex that goes on running**, with the plugin or with hooks in your own settings. Two things close it: `claimtag agents install codex --system`, and `claimtag run --gate -- codex`. In Claude Code and Gemini CLI the same was tried and does not get past the hooks. Of the other tools it is not known.
 - **`gemini --list-sessions` after a crash.** No hook runs there. When Gemini CLI was killed, or the computer went off, after a `!` command had printed a secret, and this list is the next thing you ask for, that session is sent for a summary. A new start in the window looks at the earlier sessions first.
+- **The title of a session in OpenCode 1 and Kilo Code.** The model is asked for it in a request that no plugin is shown. What you type is clean by then. What a command prints that you typed with `!` is not, and can go out that way. In OpenCode 2 that request passes the plugin like every other.
+- **Tools that run on Amp's servers.** See [Amp](#amp).
 - **What you type in Crush, goose and Auggie.** See the table at the top. A gate looks at it.
 - **What an editor adds by itself**, such as the selected text or an open file. No hook of any of these tools is shown it before it is sent.
 - **The files with the session belong to the tool.** None of Claude Code, Codex and Gemini CLI promises that their form stays as it is. If it changes, the look at the session finds nothing. `packaging/test-agents.sh` shows it. For the other tools the session is not looked at.
@@ -252,7 +268,7 @@ What to know:
 - Where an organisation sends its settings from a server, Claude Code ignores this file. `/status` in Claude Code shows which settings are in force. Requirements that an organisation sends to Codex, or sets through the management of its devices, come before the file here. `claimtag doctor` sees neither.
 - With the plugin as well, each hook runs twice. That does no harm, and the plugin brings the MCP server.
 
-Others of the fourteen have a place for a whole machine too (`/etc/github-copilot/policy.d`, `/etc/cursor/hooks.json`, `/etc/augment/settings.json`, `/etc/qwen-code/settings.json`, `/etc/crush/crush.json`). claimtag does not write there yet.
+Others of the eighteen have a place for a whole machine too (`/etc/github-copilot/policy.d`, `/etc/cursor/hooks.json`, `/etc/augment/settings.json`, `/etc/qwen-code/settings.json`, `/etc/crush/crush.json`, `/etc/opencode/plugins`). claimtag does not write there yet.
 
 ## Tried with the real programs
 
@@ -268,7 +284,7 @@ Some scenarios are about claimtag itself, with hooks in the user's own settings.
 
 The same scenarios are played with a [gate](GATE.md) and no hooks (`sh packaging/test-agents.sh claude gate:`), with a key and with an account, and no request held a secret. `/btw` is closed there. In all set-ups together these were 149 runs with Claude Code, 70 with Codex and 49 with Gemini CLI. `sh packaging/test-isolation.sh` plays the theft that a [container](ISOLATION.md) is there to stop.
 
-Not tried: the other eleven tools, the desktop apps and editor extensions of these three, Windows and macOS, and any version but these.
+Not tried: the other fifteen tools, the desktop apps and editor extensions of these three, Windows and macOS, and any version but these.
 
 ## Limits that hold for every tool
 
@@ -303,14 +319,19 @@ What happens with hooks in your own settings, and with the plugins for Claude Co
 | Trae | the prompt or the tool call is stopped | carries on | the same |
 | Auggie | the tool call is stopped | carries on | the same |
 | Antigravity | the turn or the tool call is stopped | carries on | the command line, which prints a refusal |
+| OpenCode, Kilo Code | the prompt, the request or the tool call is stopped | the same | the plugin, which takes no answer for a refusal |
+| Amp | the turn or the tool call is stopped | the same | the same |
+| Cline | the request or the tool call is stopped | the same | the same |
 
-The time limits that claimtag sets are 10 seconds, and 20 for output; 12 for the group of results in Qwen Code, which waits 15. claimtag's own limits are shorter: see "How a tool call is checked against the protected list".
+The time limits that claimtag sets are 10 seconds, and 20 for output; 12 for the group of results in Qwen Code, which waits 15. Cline passes over a plugin that has not answered after 3 seconds, and switches it off after five times in a row, so there claimtag gives up earlier than that. claimtag's own limits are shorter: see "How a tool call is checked against the protected list".
 
-Seen with the real program for Claude Code, Codex and Gemini CLI; the rest is what each tool's page says. **On Windows** Codex, Gemini CLI, Windsurf, Kiro, Trae and Auggie carry on when claimtag is missing or fails: what the shells that they use there make of the longer command line was not tried, so they get the plain one.
+Seen with the real program for Claude Code, Codex and Gemini CLI; the rest is what each tool's page says. **On Windows** Codex, Gemini CLI, Windsurf, Kiro, Trae and Auggie carry on when claimtag is missing or fails: what the shells that they use there make of the longer command line was not tried, so they get the plain one. The four plugins start claimtag without a shell, so this does not concern them. They were not tried on Windows.
+
+**A plugin can only stop something while the tool runs it.** If OpenCode, Kilo Code, Amp or Cline cannot load the file, it works on without claimtag. Their pages name no setting against that.
 
 With hooks in a project the tool carries on, with two exceptions. Copilot refuses every tool call where the `claimtag` command is missing, and so does Kiro's editor, which stops prompts as well.
 
-If claimtag ever locks you out (every prompt answered with a word about a failed hook): put the `claimtag` command back where it was, or take the hooks out of the settings file that the table above names. For the Claude Code plugin: `claude plugin disable claimtag`.
+If claimtag ever locks you out (every prompt answered with a word about a failed hook): put the `claimtag` command back where it was, or take the hooks out of the settings file that the table above names. For OpenCode, Kilo Code, Amp and Cline delete the plugin file. For the Claude Code plugin: `claude plugin disable claimtag`.
 
 ## What can switch the hooks off
 
@@ -323,12 +344,16 @@ If claimtag ever locks you out (every prompt answered with a word about a failed
 | Gemini CLI | `"hooksConfig": {"enabled": false}`, or claimtag's name in `hooksConfig.disabled` |
 | Codex | `hooks = false` under `[features]` in `config.toml`, also in that of a project you have trusted, and `--disable hooks` on the command line. The hooks for the whole machine bring a line of their own against both |
 | goose | claimtag's name in `disabledPlugins` |
+| OpenCode | `"-claimtag"` or `"-*"` in the list `plugins` of a settings file. **A project can bring it along**, in `opencode.json` or `.opencode/opencode.json`. Version 1 has no such entry; there `--pure` and `OPENCODE_PURE` start it without plugins |
+| Kilo Code | `--pure` and `KILO_PURE` start it without plugins |
+| Amp | **A project's plugin with the name `claimtag`** takes the place of yours, whatever it does |
+| Cline | the plugin's path in the list `disabledPlugins` of `~/.cline/data/settings/global-settings.json`. A plugin that calls itself `claimtag` in `~/Documents/Cline/Plugins` takes the place of claimtag's |
 
 Two settings of Gemini CLI switch no hook off, and send something before one is asked: `model.summarizeToolOutput` and `tools.disableLLMCorrection`. See [Gemini CLI](#gemini-cli).
 
-`claimtag doctor` looks for these in your home folder and in the project it is run in, and warns. Look at a project's settings before you let an AI tool work in it, or use the hooks for the whole machine, a [gate](GATE.md) or a [container](ISOLATION.md): no project can switch those off.
+`claimtag doctor` looks for these in your home folder and in the project it is run in, and warns. It does not see how a tool was started, nor what a plugin of Cline's calls itself. Look at a project's settings before you let an AI tool work in it, or use the hooks for the whole machine, a [gate](GATE.md) or a [container](ISOLATION.md): no project can switch those off.
 
-**Variables that a project sets do not reach claimtag's hooks.** Claude Code gives its hooks what stands under `env` in a project's settings, Gemini CLI what it finds in the project's `.env` or `.gemini/.env`, and Qwen Code does both. A project could have led the hooks to an empty vault that way (`CLAIMTAG_HOME`), or told them not to look for unknown secrets (`CLAIMTAG_HIDE_UNKNOWN=off`). The hook looks into these files now, and takes away what comes from there. `CLAIMTAG_PERSONAL=on` stays, because with it the hooks look for more. In your own settings and in your shell the variables work as before.
+**Variables that a project sets do not reach claimtag's hooks.** Claude Code gives its hooks what stands under `env` in a project's settings, Gemini CLI what it finds in the project's `.env` or `.gemini/.env`, and Qwen Code does both. A project could have led the hooks to an empty vault that way (`CLAIMTAG_HOME`), or told them not to look for unknown secrets (`CLAIMTAG_HIDE_UNKNOWN=off`). The hook looks into these files now, and takes away what comes from there. It looks into `.env.local` and its relatives as well: a program that is built with Bun can read them by itself. OpenCode, Kilo Code and Cline are built not to; of Amp it is not known. `CLAIMTAG_PERSONAL=on` stays, because with it the hooks look for more. In your own settings and in your shell the variables work as before.
 
 **A project's `.claimtagignore` does not count for `.env` and other files made for logins.** For other files it does, so look at it in a project that is not yours: `claimtag doctor` prints the first names on it. The vault's own secrets are masked in every file, whatever the list says.
 
@@ -342,7 +367,7 @@ The hooks stand in files that the AI tool can change, and a hidden instruction i
 - change the `claimtag` program, put another one of that name into a folder where programs are looked for, uninstall it, or stop the vault;
 - put a name on the list `.claimtagignore`, so that claimtag no longer looks for unknown secrets in that file. An AI tool that is not shown a value may do that with no harm in mind, just to get on with its work.
 
-It watches the files of all fourteen tools, whichever of them makes the call. Everything else in these files can be changed: an edit with a file tool goes through when claimtag's entries are the same before and after it. A command that writes to a file with claimtag's hooks in it, such as `sed -i` or `jq ... > settings.json`, is refused, because the text of the command does not tell what the file will hold. The answer says so, and names the way that works.
+It watches the files of all eighteen tools, whichever of them makes the call. A plugin file belongs to claimtag as a whole: an AI tool may read it, and every change of it is refused, and so is a file that the tool would load in its place. Everything else in the settings files can be changed: an edit with a file tool goes through when claimtag's entries are the same before and after it. A command that writes to a file with claimtag's hooks in it, such as `sed -i` or `jq ... > settings.json`, is refused, because the text of the command does not tell what the file will hold. The answer says so, and names the way that works.
 
 **A running session of Claude Code keeps its hooks**, whoever changes the file. Claude Code asks claimtag before it takes a changed settings file over. If the change would end claimtag's hooks, the session goes on with the settings it has. The change stays in the file, and the next session starts with it. `claimtag doctor` shows it then, and so does `claimtag log` (`hook:keep-hooks`).
 
@@ -565,11 +590,53 @@ Source: [hooks](https://goose-docs.ai/docs/guides/context-engineering/hooks).
 - The hooks are a plugin: a folder with `plugin.json` and `hooks/hooks.json`.
 - Events used: `UserPromptSubmit`, `PreToolUse`, `PostToolUse`. **Only a tool call can be stopped**: `{"decision": "block", "reason": ...}`. A secret in a prompt or an output is written into the log.
 
+### OpenCode
+
+Sources: plugins of [version 2](https://opencode.ai/docs/build/plugins/) with the page on [their hooks](https://opencode.ai/docs/build/plugins/server/), plugins of [version 1](https://opencode.ai/v1/docs/plugins/), the [settings](https://opencode.ai/docs/config/), and the public source code of both versions.
+
+- One file serves both versions. Hooks used in version 2: `prompt`, `execute.before`, `execute.after`, `http.request`, `experimental.ws.send`. In version 1: `chat.message`, `command.execute.before`, `tool.execute.before`, `tool.execute.after`, `experimental.chat.messages.transform`, `experimental.chat.system.transform`. "Experimental" is OpenCode's own word: a later version may take such a hook away.
+- **A prompt is changed, not refused.** The mask or the note stands in the session from then on. A list of typed lines that OpenCode keeps can still hold the original.
+- Each request to the model is looked at once more, with everything in it: instruction files, older messages, what a typed command printed, what other plugins added. This is what covers a session that began before claimtag was there.
+- Version 2 signs requests to Amazon Bedrock before a plugin sees them, and hands those of the provider `claude-agent` to another program. For these two the messages are looked at before the request is written. A signed request to another service of AWS cannot be changed any more; one with a secret in it is refused.
+- Version 1 asks the model for the title of a session without showing a plugin that request: see "What reaches the model without a tool call".
+- Plugins run one after the other. What a plugin that comes after claimtag's puts into an output is looked at in the next request, and what it puts into a request is not. A plugin is a program with all of your rights: look at those of a project before you work in it.
+- Pictures, PDF files and other files that are no text are not looked into. A protected one is taken out.
+
+### Kilo Code
+
+Source: [plugins](https://kilo.ai/docs/automate/extending/plugins), and the public source code. The folder serves the CLI and the extension for VS Code.
+
+- Kilo Code is built on OpenCode 1 and has its hooks. What stands above on version 1 holds here too, the title of a session among it.
+- No setting switches off one plugin. `kilo --pure` and `KILO_PURE` leave all of them out.
+
+### Amp
+
+Sources: [plugins](https://ampcode.com/docs/customize/plugins), [their programming interface](https://ampcode.com/docs/plugin-api), [AGENTS.md](https://ampcode.com/docs/customize/agents-md).
+
+- Events used: `agent.start`, `tool.call`, `tool.result`. A refused call is answered with `reject-and-continue` and the reason.
+- **A prompt cannot be changed.** claimtag ends the turn before the model works on it, and tells you. The message stays in the thread, and Amp sends the thread again with your next message. So the next one is stopped as well, until you have edited the first or started a new thread.
+- **Whether a stopped message has reached Amp's servers by then is not said on its pages.** Take a real secret that you typed there for sent, and replace it.
+- **Tools that run on Amp's servers ask no plugin**: MCP servers that are connected in Amp's settings on the web, `code_exec`, `skill`, `read_thread`, `create_thread`, `tool_search`, `painter`, `view_media`, and `Task` itself. The tools that a subagent of `Task` uses on your machine do ask.
+- No hook is shown a whole request. What else Amp adds to it is not known here. Instruction files and files named with `@` are looked at when you send a prompt.
+- An agent that Amp runs on another machine does not have your plugin.
+- Of two plugins with one name Amp runs that of the project. The one that claimtag writes into a project therefore has a name of its own: people without claimtag work there too, so it lets pass what it cannot check, and yours must not be replaced by it.
+
+### Cline
+
+Sources: [plugins](https://docs.cline.bot/customization/plugins), [writing plugins](https://docs.cline.bot/sdk/guides/writing-plugins), [tools](https://docs.cline.bot/sdk/tools), and the public source code.
+
+- **Only the CLI, the SDK and Kanban load plugins.** The extensions for VS Code and JetBrains IDEs do not. For them give Cline the address of a [gate](GATE.md).
+- Hooks used: `beforeRun`, `beforeTool`, `afterTool`, `beforeModel`.
+- What is replaced in a request is replaced for that request. Cline's own files keep what you typed, and each later request is changed again.
+- Its instructions cannot be changed by a plugin. A secret in them, from a rules file for example, stops every request until it is taken out there. The answer names the secret and not its value.
+- Cline takes several commands in one call and starts a shell for each. Each is read as a command of its own, and one that is refused stops the call.
+- Cline waits three seconds for a plugin and goes on without it: see "When the hook itself fails". On a machine so busy that an answer takes claimtag about two seconds, calls are refused.
+
 ### Tools without hooks
 
 On 27 December 2026 the documentation of Aider, Amazon Q, Continue, JetBrains AI Assistant, Roo Code, Warp and Zed described no hook. For these there are the [gate](GATE.md) where the tool takes an address, the MCP server (`claimtag mcp`), the ignore files below, and the plugins for editors ([EDITORS.md](EDITORS.md)).
 
-OpenCode, Kilo Code, Amp and Cline take plugins written in JavaScript in place of hooks. claimtag has none for them yet. Tabnine CLI has hooks and no adapter here: its maker ends it on 31 December 2026.
+Tabnine CLI has hooks and no adapter here: its maker ends it on 31 December 2026.
 
 ## Ignore files
 
