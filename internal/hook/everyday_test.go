@@ -502,6 +502,9 @@ mv *.log logs/
 mkdir -p a/{b,c}/d
 tar czf out.tgz src/* README.md
 tar -xzf pkg.tgz -C /tmp/x --strip-components=1
+tar -xzf node.tgz -C ~/.local --strip-components=1
+curl -fsSL https://example.com/x.tar.gz | tar xz -C "$HOME/.local"
+for f in *.tgz; do tar xzf "$f" -C ~; done
 zip -r out.zip . -x '*.git*'
 chmod +x scripts/*.sh
 chmod 644 *.txt

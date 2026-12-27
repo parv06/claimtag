@@ -998,7 +998,7 @@ func walks(cmd []string) (walk bool, operands []string, here bool) {
 		}
 	}
 	w, ok := walkers[name]
-	if !ok {
+	if !ok || strings.HasSuffix(name, "tar") && unpacks(args) {
 		return false, nil, false
 	}
 	walk = w.letters == ""
@@ -1075,6 +1075,71 @@ func walks(cmd []string) (walk bool, operands []string, here bool) {
 		operands = append(operands, arg)
 	}
 	return true, operands, w.here
+}
+
+// unpacks reports whether a call of tar takes files out of an archive or lists
+// it. It reads no folder then: the one behind -C is where it writes. tar
+// refuses to do two such things at once, so one x or t is enough, as long as
+// it is an option for certain: not what the word before it may take as its
+// value ("--file -x"), and not behind a file name, where BSD's tar reads no
+// options any more.
+func unpacks(args []string) bool {
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") && !strings.ContainsAny(args[0], "$`") {
+		return strings.ContainsAny(args[0], "xt") // the old form: tar xzf FILE
+	}
+	const (
+		no = iota
+		maybe
+		yes
+	)
+	value := no // whether this word is the value of the one before it
+	for _, arg := range args {
+		next, sure := no, value == no
+		switch {
+		case arg == "--" || strings.ContainsAny(arg, "$`"):
+			return false
+		case strings.HasPrefix(arg, "--"):
+			switch {
+			case strings.Contains(arg, "="):
+			case !sure:
+				next = maybe
+			case arg == "--extract" || arg == "--get" || arg == "--list":
+				return true
+			case arg == "--file" || arg == "--directory":
+				next = yes
+			default:
+				next = maybe
+			}
+		case len(arg) > 1 && arg[0] == '-':
+			for i, c := range shortOptions(arg) {
+				if sure && (c == 'x' || c == 't') {
+					return true
+				}
+				last := i == len(arg)-2
+				if strings.ContainsRune("bCfITX", c) { // the rest of the word is its value, or the next word
+					if last && sure {
+						next = yes
+					} else if last {
+						next = maybe
+					}
+					break
+				}
+				if strings.ContainsRune("FgHKLNsVW", c) { // with a value for GNU's tar or for BSD's, but not for both
+					sure = false
+					if last {
+						next = maybe
+					}
+				}
+			}
+		case value != yes:
+			return false // a file name, for all that is known
+		}
+		if value == yes {
+			next = no
+		}
+		value = next
+	}
+	return false
 }
 
 // grepValues and rgValues are the short options of grep and of rg that are
