@@ -48,7 +48,7 @@ var (
 	rootFields   = []string{"workspacePaths", "workspace_roots", "workspaceRoots"}
 	toolFields   = []string{"tool_name", "toolName"}
 	inputFields  = []string{"tool_input", "toolInput"}
-	outputFields = []string{"tool_response", "toolResponse", "tool_output", "toolOutput", "toolResult", "result"}
+	outputFields = []string{"tool_response", "toolResponse", "tool_output", "toolOutput", "toolResult", "result", "tool_error"}
 	promptFields = []string{"prompt", "user_prompt", "userPrompt", "lastUserInput", "message"}
 )
 

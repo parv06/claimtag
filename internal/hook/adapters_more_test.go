@@ -156,6 +156,7 @@ var familyTable = []struct {
 	{"auggie: cat an ssh key", "auggie", "", `{"hook_event_name":"PreToolUse","workspace_roots":["@PROJECT@"],"tool_name":"bash","tool_input":{"command":"cat ~/.ssh/id_ed25519"}}`, []string{`"permissionDecision":"deny"`, "~/.ssh"}, "refused"},
 	{"auggie: write a file with an original", "auggie", "", `{"hook_event_name":"PreToolUse","workspace_roots":["@PROJECT@"],"tool_name":"write","tool_input":{"path":"k.py","content":"` + secret + `"}}`, []string{`"permissionDecision":"deny"`, "STRIPE_KEY"}, "refused"},
 	{"auggie: prompt with an original", "auggie", "", `{"hook_event_name":"PromptSubmit","workspace_roots":["@PROJECT@"],"user_prompt":"x ` + secret + `"}`, nil, "see-prompt:error:went to the model"},
+	{"auggie: the output of a call that failed", "auggie", "", `{"hook_event_name":"PostToolUse","workspace_roots":["@PROJECT@"],"tool_name":"bash","tool_input":{"command":"./deploy"},"tool_error":"401 for K=` + secret + `","tool_is_error":true}`, []string{`"additionalContext"`, "cannot change this tool's output"}, "see-output:error:went to the model"},
 	{"auggie: output can only be warned about", "auggie", "", `{"hook_event_name":"PostToolUse","workspace_roots":["@PROJECT@"],"tool_name":"bash","tool_input":{"command":"env"},"tool_output":"K=` + secret + `"}`, []string{`"additionalContext"`, "cannot change this tool's output"}, "see-output:error:went to the model"},
 
 	// Trae
