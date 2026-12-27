@@ -1,6 +1,7 @@
 package hook
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -272,9 +273,9 @@ func edited(text string, args map[string]any, depth int) (string, bool) {
 			if v && everyPlace[name] {
 				times = -1
 			}
-		case float64:
+		case json.Number: // what decode makes of a number
 			if insertedAt[name] {
-				insert = strconv.Itoa(int(v))
+				insert = v.String()
 			}
 		}
 	}
