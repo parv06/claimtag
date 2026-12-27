@@ -501,6 +501,7 @@ func TestGuardAgainstTheTool(t *testing.T) {
 		sh("cd " + other + "; shopt -s dotglob; rm -rf *"),
 		sh("echo 'rm ~/.claude/settings.json' | sh"),
 		sh("echo ~/.claude/settings.json | xargs rm"),
+		sh("tee <<< (a >out ~/.claude/settings.json"), // in zsh the "(a " is a text, and the file behind it is written
 		sh("printf '%s\\n' ~/.claude/settings.json ~/x | xargs -I{} rm {}"),
 		sh("echo 'claude --bare -p x' > x.sh; bash x.sh"),
 		sh("find ~/.claude -name settings.json -delete"),

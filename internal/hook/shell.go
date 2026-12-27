@@ -1,6 +1,7 @@
 package hook
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -40,8 +41,9 @@ type simple struct {
 	words []word
 	// cut says that the command goes on behind the output of another one: what
 	// follows in "cat $(ls) x" is read as a command of its own. piped says that
-	// it is given the output of the one before.
-	cut, piped bool
+	// it is given the output of the one before, and grouped that this one is the
+	// last of several in "(...)", which all print to it.
+	cut, piped, grouped bool
 }
 
 func (c simple) texts() []string {
@@ -57,7 +59,8 @@ type word struct {
 	text string
 	// written: it follows a ">", so the shell itself writes to that file,
 	// whatever the program does. given: it follows a "<", and the shell opens it.
-	written, given bool
+	// typed: it follows a "<<<", and the program reads it.
+	written, given, typed bool
 	// quoted: every wildcard in it is in quotes. The shell leaves such a word
 	// as it is, and the program is given the pattern.
 	quoted bool
@@ -74,6 +77,9 @@ const maxGroups = 8
 
 func simpleCommands(text string, depth int) []simple { return new(lexer).commands(text, depth) }
 
+// maxStarts is how many places are looked at where a shell may begin anew.
+const maxStarts = 16
+
 // lexer cuts a command line into its simple commands.
 type lexer struct {
 	// comments: a "#" begins a comment. That is so in every shell but a zsh that
@@ -85,15 +91,28 @@ type lexer struct {
 	// it: "grep -r $(cat x) ~" is one command then. What it runs itself is seen
 	// in the other reading.
 	whole bool
+	// zsh: a "(" where an argument stands is a part of a word, as in zsh. That
+	// word goes on over blanks and "|", and ends at the next ";", "&", "<" or
+	// ">", whether a ")" came or not. What follows belongs to the command again:
+	// "grep -r x <<< (a b >out ~" searches the home folder. The other shells
+	// find an error in such a line. The "$" before a '"' is one, which bash
+	// takes off: it counts when the word is read again, by eval. And braces round
+	// commands need no blanks.
+	zsh bool
 
 	// What it comes across. remark: a comment that the two would read in
 	// different ways ("# don't"). unclosed: a quote or a group that never ends.
 	// unsure: something that not every shell reads the way it is done here, or
 	// an error, after which a shell that somebody types into runs the next line,
-	// be it the text of a here-document.
-	remark, unclosed, unsure bool
+	// be it the text of a here-document. loose: something that zsh reads in a way
+	// of its own: a "(" where an argument stands, in a line where not every "("
+	// has its ")", or $"...", or "{ls}".
+	remark, unclosed, unsure, loose bool
 	// openAt is where that quote or group begins.
 	openAt int
+	// starts are the places behind the first line break in each quote and
+	// here-document: there a shell goes on that has found an error before it.
+	starts []int
 	// code is the text without its comments, if they are left out.
 	code strings.Builder
 	from int
@@ -107,6 +126,7 @@ func (l *lexer) commands(text string, depth int) []simple {
 		open   bool            // a word is being read, even if it is empty so far ("")
 		target bool            // the next word follows a ">"
 		source bool            // or a "<"
+		typed  bool            // which is a "<<<"
 		// Wildcards of the word that are in quotes, and that are not.
 		quoted, bare bool
 		varies, runs bool
@@ -118,13 +138,32 @@ func (l *lexer) commands(text string, depth int) []simple {
 		level, ticks int
 		group        int // where the outermost of them begins
 		idle         = true
+		// called: the command has a word that is more than "then", "do" or "!",
+		// so a "(" behind it is no subshell. parens: how many are open in the
+		// word, as zsh reads it. grouped, stray: there is such a "(", and a ")"
+		// that ends nothing.
+		called, grouped, stray bool
+		parens                 int
+		shut                   bool // a ")" ends here, with blanks behind it at most
+		// goesOn says of each group that is open whether it stands in a command,
+		// as "$(...)" does: that one goes on behind it.
+		goesOn []bool
 	)
 	esc := escapeByte()
+	breaks := func(from, to int) {
+		if to = min(to, len(text)); depth == 0 && from < to && len(l.starts) < maxStarts {
+			if i := strings.IndexByte(text[from:to], '\n'); i >= 0 {
+				l.starts = append(l.starts, from+i+1)
+			}
+		}
+	}
 	endWord := func() {
 		if open {
-			cmd.words = append(cmd.words, word{text: read.String(), written: target, given: source, quoted: quoted && !bare, varies: varies, runs: runs})
+			shut = false
+			called = called || !target && !source && !keywords[read.String()]
+			cmd.words = append(cmd.words, word{text: read.String(), written: target, given: source, typed: source && typed, quoted: quoted && !bare, varies: varies, runs: runs})
 			read.Reset()
-			open, target, source, quoted, bare, varies, runs = false, false, false, false, false, false, false
+			open, target, source, typed, quoted, bare, varies, runs = false, false, false, false, false, false, false, false
 			idle = false
 		}
 	}
@@ -150,15 +189,51 @@ func (l *lexer) commands(text string, depth int) []simple {
 			}
 		}
 	}
+	// behindDollar is how long a variable at i is, when a "$" out of quotes
+	// stands before it. Read again, "$"$@"X" is $X if there is nothing in $@, and
+	// otherwise some variable with another name.
+	behindDollar := func(i int) int {
+		if text[i] != '$' || i == 0 || !strings.HasSuffix(read.String(), "$") {
+			return 0
+		}
+		if before := text[:i-1]; text[i-1] == '$' && (len(before)-len(strings.TrimRight(before, `\`)))%2 == 0 {
+			return 0 // "$$", the number of the shell
+		}
+		return len(variable.FindString(text[i:min(len(text), i+64)]))
+	}
 	endCmd := func() {
 		endWord()
 		if len(cmd.words) > 0 {
 			cmds = append(cmds, cmd)
 			cmd = simple{}
 		}
+		called = false
 	}
 	for i := 0; i < len(text); i++ {
 		c := text[i]
+		if argument := open || called || target || source; c == '(' && argument && !runsGroup(text[:i]) {
+			grouped = true
+			if l.zsh {
+				parens++
+				read.WriteByte(c)
+				open, bare = true, true
+				continue
+			}
+		}
+		if parens > 0 {
+			switch c {
+			case ';', '&', '<', '>':
+				parens = 0
+			case '(', ')', '|', ' ', '\t', '\r', '\n':
+				if c == '(' {
+					parens++
+				} else if c == ')' {
+					parens--
+				}
+				read.WriteByte(c)
+				continue
+			}
+		}
 		if backslashes && doubtful(text[i:]) {
 			// Git Bash runs what stands between two backticks.
 			l.unsure, runs, cmd.cut = true, runs || c == '`', cmd.cut || c == '`'
@@ -213,15 +288,24 @@ func (l *lexer) commands(text string, depth int) []simple {
 			end := strings.IndexByte(text[i+1:], '\'')
 			if end < 0 {
 				l.unclosed, l.openAt = true, i
+				breaks(i, len(text))
 				inQuotes(text[i+1:])
 				i = len(text)
 				break
 			}
+			breaks(i, i+1+end)
 			inQuotes(text[i+1 : i+1+end])
 			i += end + 1
 			l.unsure = l.unsure || backslashes || text[i-1] == '\\' // cmd.exe has no such quotes, and in fish \' does not end them
+		case c == '$' && open && behindDollar(i) > 0:
+			varies = true
+			i += behindDollar(i) - 1
 		case c == '$' && i+1 < len(text) && text[i+1] == '"': // $"..." is "..." in bash
-			l.unsure = true
+			l.unsure, l.loose = true, true
+			if l.zsh {
+				read.WriteByte(c)
+				open = true
+			}
 		case c == '$' && i+1 < len(text) && text[i+1] == '\'' && !backslashes:
 			// $'...': the escapes of C, which a shell undoes.
 			open = true
@@ -237,6 +321,7 @@ func (l *lexer) commands(text string, depth int) []simple {
 				l.unclosed, l.openAt = true, i
 			}
 			l.unsure = l.unsure || strings.Contains(raw, `\'`) // the first of them ends the quotes in dash
+			breaks(i, end)
 			inQuotes(ansiC(raw))
 			i = end
 		case c == '"':
@@ -254,6 +339,10 @@ func (l *lexer) commands(text string, depth int) []simple {
 					continue
 				}
 				varies = varies || expands(text[i:])
+				if n := behindDollar(i); n > 0 {
+					i += n - 1
+					continue
+				}
 				l.unsure = l.unsure || text[i] == '!' && varies // no such line: an error
 				runs = runs || text[i] == '`'
 				if strings.HasPrefix(text[i:], "$(") {
@@ -266,6 +355,7 @@ func (l *lexer) commands(text string, depth int) []simple {
 				}
 				inQuotes(text[i : i+1])
 			}
+			breaks(from, i)
 			if i < len(text) {
 				atQuote(i)
 			} else {
@@ -289,16 +379,17 @@ func (l *lexer) commands(text string, depth int) []simple {
 			endWord()
 			l.unsure = l.unsure || target || source
 			var doc hereDoc
-			doc, i = hereDocAt(text, i+2)
+			doc, i = hereDocAt(text, i+2, l.zsh)
 			doc.of = len(cmds)
 			docs = append(docs, doc)
 		case c == '<' && strings.HasPrefix(text[i:], "<<<"):
 			endWord()
 			l.unsure = l.unsure || target || source
 			i += 2
-			target, source = false, true
+			target, source, typed = false, true, true
 		case c == '\n' && len(docs) > 0:
 			endWord()
+			breaks(i, i+1)
 			for _, doc := range docs {
 				w, closed := word{doc: true, quoted: true}, false
 				w.text, i, closed = doc.read(text, i)
@@ -369,7 +460,7 @@ func (l *lexer) commands(text string, depth int) []simple {
 				idle = true
 			case ')':
 				level--
-				l.unsure = l.unsure || level < 0
+				l.unsure, stray = l.unsure || level < 0, stray || level < 0
 				idle = false
 			case '`':
 				cmd.cut = true
@@ -384,14 +475,23 @@ func (l *lexer) commands(text string, depth int) []simple {
 				idle = true
 			}
 			endCmd()
+			switch last := len(goesOn) - 1; {
+			case c == '(':
+				goesOn = append(goesOn, runsGroup(text[:i]))
+			case c == ')' && last >= 0:
+				called, goesOn = goesOn[last], goesOn[:last]
+			case c == '`':
+				called = ticks%2 == 0
+			}
 			if both := text[i:min(i+2, len(text))]; both == "&&" || both == "||" {
 				i++
 			} else if c == '|' {
-				cmd.piped = true
+				cmd.piped, cmd.grouped = true, shut
 				if both == "|&" {
 					i++
 				}
 			}
+			shut = c == ')'
 		case c == '<' || c == '>':
 			if digits(read.String()) { // "2>": the number of a stream
 				read.Reset()
@@ -415,6 +515,20 @@ func (l *lexer) commands(text string, depth int) []simple {
 			if target && i+1 < len(text) && (text[i+1] == '!' || text[i+1] == '|') {
 				l.unsure = true // ">!" is ">" in zsh, and the file "!" in the others
 			}
+		case c == '{' && !open && !called && !target && !source && i+1 < len(text) && strings.IndexByte(" \t\r\n", text[i+1]) < 0:
+			// "{ls ~}" is "{ ls ~; }" in zsh.
+			l.loose = true
+			read.WriteByte(c)
+			open = true
+			if l.zsh {
+				endWord()
+			}
+		case c == '}' && l.zsh && open && strings.Count(read.String(), "{") <= strings.Count(read.String(), "}") &&
+			(i+1 == len(text) || strings.IndexByte(" \t\r\n;|&)}<>", text[i+1]) >= 0):
+			endCmd()
+			read.WriteByte(c)
+			open = true
+			endWord()
 		default:
 			read.WriteByte(c)
 			open = true
@@ -428,10 +542,20 @@ func (l *lexer) commands(text string, depth int) []simple {
 	if !l.unclosed && (level > 0 || ticks%2 > 0) {
 		l.unclosed, l.openAt = true, group
 	}
+	l.loose = l.loose || grouped && (l.unclosed || stray)
 	if depth == 0 && l.comments {
 		l.code.WriteString(text[min(l.from, len(text)):])
 	}
 	return cmds
+}
+
+// runsGroup reports whether a "(" behind before begins commands and not a part
+// of a word, wherever it stands: "$(ls)", "<(ls)" and ">(ls)".
+func runsGroup(before string) bool {
+	if strings.HasSuffix(before, "<<") || strings.HasSuffix(before, ">>") {
+		return false
+	}
+	return before != "" && strings.IndexByte("$<>", before[len(before)-1]) >= 0
 }
 
 // expands reports whether a shell puts something else in the place of what s
@@ -448,6 +572,9 @@ func doubtful(s string) bool {
 	return s[0] == '`' || len(s) > 1 && (s[0] == '\\' && (s[1] == '"' || s[1] == '\'') || s[0] == '^' && s[1] == '"') ||
 		len(s) > 2 && s[:2] == "\xe2\x80" && s[2] >= 0x98 && s[2] <= 0x9f
 }
+
+// variable is one that can be empty, at the beginning of a text.
+var variable = regexp.MustCompile(`^\$(?:[@*!1-9]|[A-Za-z_][A-Za-z0-9_]*|\{[^{}]*\})`)
 
 func digits(s string) bool { return s != "" && strings.Trim(s, "0123456789") == "" }
 
@@ -515,7 +642,7 @@ func groupEnd(text string, i, depth int) int {
 			i += 2
 		case strings.HasPrefix(text[i:], "<<"):
 			var doc hereDoc
-			doc, i = hereDocAt(text, i+2)
+			doc, i = hereDocAt(text, i+2, false)
 			docs = append(docs, doc)
 		case c == '\n':
 			for _, doc := range docs {
@@ -538,8 +665,8 @@ type hereDoc struct {
 }
 
 // hereDocAt reads the word after "<<" and returns the place of its last
-// character.
-func hereDocAt(text string, i int) (hereDoc, int) {
+// character. In zsh a "(" is a part of it, with the blanks and "|" behind it.
+func hereDocAt(text string, i int, zsh bool) (hereDoc, int) {
 	var doc hereDoc
 	if i < len(text) && text[i] == '-' {
 		doc.tabs = true
@@ -549,11 +676,22 @@ func hereDocAt(text string, i int) (hereDoc, int) {
 		i++
 	}
 	var end strings.Builder
-	quote := byte(0)
-	for ; i < len(text) && text[i] != '\n'; i++ {
+	quote, parens := byte(0), 0
+	for ; i < len(text) && (text[i] != '\n' || parens > 0); i++ {
 		c := text[i]
-		if quote == 0 && strings.IndexByte(" \t;|&<>()", c) >= 0 {
+		if quote == 0 && strings.IndexByte(";&<>", c) >= 0 {
 			break
+		}
+		if quote == 0 && strings.IndexByte(" \t\n()|", c) >= 0 {
+			if c == '(' && zsh {
+				parens++
+			} else if parens == 0 {
+				break
+			} else if c == ')' {
+				parens--
+			}
+			end.WriteByte(c)
+			continue
 		}
 		switch {
 		case c == quote:
@@ -1085,7 +1223,9 @@ func walks(cmd []string) (walk bool, operands []string, here bool) {
 // options any more.
 func unpacks(args []string) bool {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") && !strings.ContainsAny(args[0], "$`") {
-		return strings.ContainsAny(args[0], "xt") // the old form: tar xzf FILE
+		// The old form: tar xzf FILE. GNU's tar reads no letter behind a dash in it,
+		// so "tar cf-x - ~" packs.
+		return strings.ContainsAny(args[0], "xt") && !strings.ContainsAny(args[0], "Acdru")
 	}
 	const (
 		no = iota
@@ -1200,8 +1340,13 @@ func assignment(word string) (name, value string, ok bool) {
 	return word[:i], word[i+1:], true
 }
 
+// places are the names of what stands behind a command line that a shell is
+// given: sh -c '... "$1"' _ ~
+const places = "@*0123456789"
+
 // substitute writes the values of the variables it knows into a word:
-// $NAME and ${NAME}. What it does not know stays as written.
+// $NAME and ${NAME}, and in the same way $1 and $@. What it does not know stays
+// as written.
 func substitute(word string, vars map[string]string) string {
 	if !strings.Contains(word, "$") {
 		return word
@@ -1222,6 +1367,9 @@ func substitute(word string, vars map[string]string) string {
 			n := 0
 			for n < len(rest) && isName(rest[:n+1]) {
 				n++
+			}
+			if n == 0 && strings.IndexByte(places, rest[0]) >= 0 {
+				n = 1
 			}
 			name, used = rest[:n], n
 		}

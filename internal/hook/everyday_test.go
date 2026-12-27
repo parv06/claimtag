@@ -856,4 +856,54 @@ sed "s/$A.*/$B/" a
 node -e 'console.log("a.b".replace(/.\s*/g, "x"))'
 node -e "const m = /.*s.*/.exec('x'); console.log(m)"
 echo "~5 minutes, ~10 MB"
+files=(a.txt b.txt); cat "${files[@]}" > out
+(cd docs && ls) > out 2>&1
+if (cd docs && ls) > out; then cat README.md; fi
+if ! (cd docs; ls) >/dev/null; then echo no; fi
+case $1 in a) ls > out;; b) ls < README.md;; esac
+case $1 in (a) ls > out;; (b) ls;; esac
+build() { npm run build > out; }; build
+diff <(ls src) <(ls docs) > out
+ls *.(js|ts) > out
+cat <<< (a b) > out
+echo $((2 * (3 + 4))) > out
+echo (a > out
+git branch --merged | grep -v main | xargs -n 1 git branch -d
+find src -name '*.go' | while read f; do wc -l "$f"; done
+find . -name '*.go' -print0 | while IFS= read -r -d '' f; do gofmt -l "$f"; done
+git ls-files | xargs -I{} sh -c 'head -n 1 {}'
+git ls-files '*.sh' | xargs -I % sh -c 'echo %; bash -n %'
+ls -d src/*/ | while read d; do (cd "$d" && git status -s); done
+find ~/src -maxdepth 2 -name package.json | while read f; do grep -H version "$f"; done
+find ~/src -maxdepth 1 -type d | while read d; do grep -rn TODO "$d"; done
+echo src test | xargs -n1 -I{} sh -c 'grep -rn TODO {}'
+printf '%s\n' src test | xargs -I{} sh -c 'cd {} && ls'
+bash -c 'cd "$1" && grep -rn TODO .' _ ~/src
+sh -c 'grep -rn "$1" src' _ TODO
+while read -r line; do echo "$line"; done < README.md
+while IFS= read -r f; do grep -c x "$f"; done <<'EOF'\nsrc/a.go\nsrc/b.go\nEOF
+cat hosts.txt | while read h; do ping -c 1 $h; done
+find ~/src -type f -name '*.log' | while read f; do rm "$f"; done
+realpath src | xargs ls
+{ echo a; echo b; } | sort
+{ls -la src} | head
+(cd src && ls) | xargs grep -n foo
+{ echo '# Keys are in ~/.ssh'; cat README.md; } | tee docs/notes.md
+(echo "~/.aws is not touched"; git log --oneline) | head
+for f in src/*.go; do echo $f; done | xargs grep -rn foo
+cd ~/src && for i in a b; do echo $i; done | xargs -I{} grep -rn foo app
+for d in src docs; do echo $d; done | while read -r d; do grep -rn foo "$d"; done
+git diff --name-only | while read -r f; do grep -rn foo "$f"; done
+if [ -d src ]; then echo src; fi | xargs grep -rn foo
+{ echo "$HOME is home"; ls; } | grep home
+echo "src docs" | tr ' ' '\n' | while read -r d; do (cd "$d" && grep -rn foo .); done
+find src -name '*.go' | while read -r f; do cat "$f"; done
+read -r -p "Go on? " answer; [ "$answer" = y ] && grep -rn foo src
+read -p "Go on? " answer; [ "$answer" = y ] && npm publish --dry-run
+echo "v1.2.3" | read tag; git tag "$tag"
+curl -s https://example.com/list | while read u; do curl -sO "$u"; done
+docker ps -q | xargs -I{} sh -c 'docker inspect {} | grep IPAddress'
+npm ls --depth=0 | tail -n +2 | while read l; do echo "${l#* }"; done
+echo wow!\ngit commit -m "it's\nfine" && ls src
+echo "a) one\nb) two" > out; grep -rn 'x y' src
 `

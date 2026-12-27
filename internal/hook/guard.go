@@ -87,10 +87,7 @@ func unguards(ev Event, v Vault, policy Policy) Decision {
 	folders := p.runsIn(ev)
 	g, lost := p.lossByFile(ev)
 	if g == nil && lost == "" && ev.Command != "" {
-		text := ev.Command
-		for _, name := range homeVariables() {
-			text = strings.ReplaceAll(text, name, p.Home)
-		}
+		text := withHome(ev.Command, p.Home)
 		for _, folder := range folders {
 			if g == nil && lost == "" {
 				g, lost = p.lossByCommand(text, folder, 0)
@@ -473,10 +470,14 @@ func (p *watch) lossByCommand(command, at string, depth int) (g *Guarded, lost s
 	if !l.unsure && !l.unclosed {
 		markTexts(cmds) // what no program opens or runs
 	}
-	if g, lost = p.lossByCommands(cmds, command, at, depth); g == nil && lost == "" &&
-		slices.ContainsFunc(cmds, func(c simple) bool { return c.cut }) { // kill $(pgrep x)
+	g, lost = p.lossByCommands(cmds, command, at, depth)
+	if g == nil && lost == "" && slices.ContainsFunc(cmds, func(c simple) bool { return c.cut }) { // kill $(pgrep x)
 		whole := lexer{whole: true}
-		return p.lossByCommands(whole.commands(command, 0), command, at, depth)
+		g, lost = p.lossByCommands(whole.commands(command, 0), command, at, depth)
+	}
+	if g == nil && lost == "" && l.loose {
+		zsh := lexer{whole: true, zsh: true}
+		g, lost = p.lossByCommands(zsh.commands(command, 0), command, at, depth)
 	}
 	return g, lost
 }

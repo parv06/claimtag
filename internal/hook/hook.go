@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -441,6 +442,33 @@ func homeVariables() []string {
 	return vars
 }
 
+// withHome puts the home folder in the place of its variables. $HOMEx is another
+// variable.
+func withHome(text, home string) string {
+	for _, v := range homeVariables() {
+		if strings.HasSuffix(v, "}") || strings.HasSuffix(v, "%") {
+			text = strings.ReplaceAll(text, v, home) // it has an end of its own
+			continue
+		}
+		var b strings.Builder
+		for {
+			before, after, found := strings.Cut(text, v)
+			b.WriteString(before)
+			if !found {
+				break
+			}
+			if after != "" && isName("a"+after[:1]) {
+				b.WriteString(v)
+			} else {
+				b.WriteString(home)
+			}
+			text = after
+		}
+		text = b.String()
+	}
+	return text
+}
+
 // commandTouches returns the protected entry a shell command refers to, or "".
 //
 // It is best effort and errs on the side of refusing. A command can reach a
@@ -463,11 +491,7 @@ var maxWords = map[bool]int{false: 16384, true: 4096}[backslashes] // Windows is
 // does not name the protected entry but a folder above it, which a program
 // of the command goes through, from is that folder.
 func (p Policy) commandReaches(command, cwd string) (prot, from string) {
-	// The home folder written as a variable.
-	text := command
-	for _, v := range homeVariables() {
-		text = strings.ReplaceAll(text, v, p.Home)
-	}
+	text := withHome(command, p.Home)
 	// 1. The words of the command as a shell would hand them to its
 	// programs: quotes taken off, escapes undone, {a,b} written out,
 	// variables set on the same line filled in.
@@ -482,12 +506,56 @@ func (p Policy) commandReaches(command, cwd string) (prot, from string) {
 			return prot, from
 		}
 		if l.unclosed { // it has run the lines before that one
+			if l.loose { // and this one too, if it is only a "(" that stays open
+				if prot, from := p.wordsReach(r, zshReadings(text, false), text, cwd); prot != "" {
+					return prot, from
+				}
+			}
 			text = text[:strings.LastIndexByte(text[:l.openAt], '\n')+1]
 			l = new(lexer)
 			cmds = l.commands(text, 0)
 		}
 	}
-	return p.lineReaches(r, l, cmds, text, cwd)
+	if prot, from := p.lineReaches(r, l, cmds, text, cwd); prot != "" {
+		return prot, from
+	}
+	return p.afterMistake(r, l, text, cwd)
+}
+
+// maxAnew is how much text is read once more by afterMistake, in bytes.
+const maxAnew = 1 << 20
+
+// afterMistake reads what a shell that somebody types into makes of a text with a
+// mistake in it. It passes over that line and begins anew with the next one, and
+// for us that one may stand in the middle of a quote or of a here-document.
+func (p Policy) afterMistake(r *reader, l *lexer, text, cwd string) (prot, from string) {
+	type part struct {
+		l  *lexer
+		at int
+	}
+	left, seen := maxAnew, map[int]bool{}
+	for parts := []part{{l, 0}}; len(parts) > 0; parts = parts[1:] {
+		one := parts[0]
+		if !one.l.unsure && !one.l.unclosed {
+			continue
+		}
+		for _, start := range one.l.starts {
+			at := one.at + start
+			if rest := len(text) - at; seen[at] || len(seen) == maxStarts || rest > left {
+				continue
+			} else {
+				left -= rest
+			}
+			seen[at] = true
+			next := new(lexer)
+			cmds := next.commands(text[at:], 0)
+			if prot, from := p.wordsReach(r, append(next.others(text[at:], cmds, false), cmds), text[at:], cwd); prot != "" {
+				return prot, from
+			}
+			parts = append(parts, part{next, at})
+		}
+	}
+	return "", ""
 }
 
 // lineReaches is commandReaches for a line that l has cut into its commands.
@@ -499,26 +567,58 @@ func (p Policy) lineReaches(r *reader, l *lexer, cmds []simple, text, cwd string
 			text = rest
 		}
 	}
-	r.line = handling{sorts: p.portions}
-	r.said, r.how = nil, reading{shell: true, hidden: backslashes || dotGlob(text), away: p.elsewhere(text), code: asksForHome.MatchString(text)}
-	r.next = []inner{{cmds: cmds, at: cwd, how: r.how}}
+	if prot, from := p.wordsReach(r, append([][]simple{cmds}, l.others(all, cmds, true)...), text, cwd); prot != "" {
+		return prot, from
+	}
+	return p.textNames(text, cwd, r), ""
+}
+
+// others reads a line in the other ways in which a shell may read it. l has cut it
+// into cmds. mark leaves the words out that are texts and no names.
+func (l *lexer) others(text string, cmds []simple, mark bool) (readings [][]simple) {
 	again := func(text string, whole bool) {
 		other := lexer{comments: l.comments, whole: whole}
 		cmds := other.commands(text, 0)
-		if !whole && !other.unsure && !other.unclosed {
+		if mark && !whole && !other.unsure && !other.unclosed {
 			markTexts(cmds)
 		}
-		r.next = append(r.next, inner{cmds: cmds, at: cwd, how: r.how})
+		readings = append(readings, cmds)
 	}
 	cut := slices.ContainsFunc(cmds, func(c simple) bool { return c.cut })
 	if cut {
-		again(all, true)
+		again(text, true)
 	}
-	if dash := inDash(all); dash != all {
+	if l.loose {
+		readings = append(readings, zshReadings(text, l.comments)...)
+	}
+	if dash := inDash(text); dash != text {
 		again(dash, false)
 		if cut {
 			again(dash, true)
 		}
+	}
+	return readings
+}
+
+// zshReadings reads a line as zsh does. In one that somebody types into, a "#"
+// begins no comment. A command whose name begins with it is a comment all the
+// same, which that zsh takes for a command: there is no such program.
+func zshReadings(text string, comments bool) (out [][]simple) {
+	for _, whole := range []bool{false, true} {
+		l := lexer{comments: comments, zsh: true, whole: whole}
+		out = append(out, slices.DeleteFunc(l.commands(text, 0), func(c simple) bool { return strings.HasPrefix(c.words[0].text, "#") }))
+	}
+	return out
+}
+
+// wordsReach is the part of lineReaches that goes by the words of the commands,
+// in each way that the line is read.
+func (p Policy) wordsReach(r *reader, readings [][]simple, text, cwd string) (prot, from string) {
+	r.line = handling{sorts: p.portions}
+	r.said, r.how = nil, reading{shell: true, hidden: backslashes || dotGlob(text), away: p.elsewhere(text), code: asksForHome.MatchString(text)}
+	r.next = nil
+	for _, cmds := range readings {
+		r.next = append(r.next, inner{cmds: cmds, at: cwd, how: r.how})
 	}
 	for len(r.next) > 0 {
 		one := r.next[0]
@@ -527,10 +627,7 @@ func (p Policy) lineReaches(r *reader, l *lexer, cmds []simple, text, cwd string
 			return prot, from
 		}
 	}
-	if prot, from := r.line.loses(); prot != "" {
-		return prot, from
-	}
-	return p.textNames(text, cwd, r), ""
+	return r.line.loses()
 }
 
 // inDash writes a line the way dash reads it, where bash and zsh have one
@@ -543,9 +640,7 @@ func inDash(line string) string { return strings.ReplaceAll(line, "&>", "& >") }
 func (p Policy) textNames(text, cwd string, r *reader) string {
 	program := r == nil
 	if program {
-		for _, v := range homeVariables() {
-			text = strings.ReplaceAll(text, v, p.Home)
-		}
+		text = withHome(text, p.Home)
 		r = &reader{p: p, left: maxWords, how: reading{away: p.elsewhere(text), code: asksForHome.MatchString(text)}}
 	}
 	r.how.shell = true
@@ -633,7 +728,13 @@ type inner struct {
 	at    string
 	how   reading
 	depth int
+	vars  map[string]string // what is known of variables that get their value from outside
+	round int               // how often it was read with less in vars
 }
+
+// maxRounds is how often a line is read once more because more is known of what
+// its variables may hold: echo ~ | while read a; do echo $a | while read b; do ...
+const maxRounds = 3
 
 // inFull reports whether a path is written from the top of the file system or
 // from the home folder. Such a pattern in quotes or in a program is meant as
@@ -643,13 +744,18 @@ func inFull(path string) bool { return filepath.IsAbs(path) || strings.HasPrefix
 // read goes through one command line.
 func (r *reader) read(line inner) (prot, from string) {
 	p, at, how := r.p, line.at, line.how
-	vars := map[string]string{"PWD": at}
-	var names []string // the words of a pipe, up to the command that is read
-	var typed []string // and those among them that reach it as they are: echo -r x | xargs grep
+	vars := map[string]string{"PWD": at, "HOME": p.Home}
+	maps.Copy(vars, line.vars)
+	var names []string              // the words of a pipe, up to the command that is read
+	var typed []string              // and those among them that reach it as they are: echo -r x | xargs grep
+	filled := map[string][]string{} // what "read" may put into its variables
+	var all, given []string         // the names and the words that all commands so far may have printed
+	ended := false                  // the command before was the end of a loop or a group
 	if line.cmds == nil {
-		line.cmds = simpleCommands(line.text, 0)
-		if strings.Contains(line.text, "&>") {
-			r.next = append(r.next, inner{text: inDash(line.text), at: at, how: how, depth: line.depth + 1})
+		l := new(lexer)
+		line.cmds = l.commands(line.text, 0)
+		for _, cmds := range l.others(line.text, line.cmds, false) {
+			r.next = append(r.next, inner{cmds: cmds, at: at, how: how, depth: line.depth, vars: line.vars})
 		}
 	}
 	for _, cmd := range line.cmds {
@@ -659,6 +765,19 @@ func (r *reader) read(line inner) (prot, from string) {
 			for _, text := range braces(substitute(w.text, vars)) {
 				words, origin = append(words, text), append(origin, w)
 			}
+		}
+		if !cmd.piped {
+			names, typed = nil, nil
+		} else if cmd.grouped || ended {
+			names, typed = slices.Clone(all), slices.Clone(given)
+		}
+		ended = onlyInput(words, origin)
+		gives := passedAlong(words, origin)
+		if len(names) < maxWords {
+			names, typed = append(names, words...), append(typed, gives...)
+		}
+		if _, moves := goesTo(words, p.Home); !moves && len(all) < maxWords {
+			all, given = append(all, words...), append(given, gives...)
 		}
 		for i, w := range words {
 			if origin[i].plain {
@@ -699,14 +818,10 @@ func (r *reader) read(line inner) (prot, from string) {
 				how := how
 				how.text = how.text || !runsText(words)
 				r.next = append(r.next, inner{text: w, at: at, how: how, depth: line.depth + 1})
+				if text, vars := forTheShell(words, i, typed); vars != nil {
+					r.next = append(r.next, inner{text: text, at: at, how: how, depth: line.depth + 1, vars: vars})
+				}
 			}
-		}
-		if !cmd.piped {
-			names, typed = nil, nil
-		}
-		if len(names) < maxWords {
-			names = append(names, words...)
-			typed = append(typed, passedAlong(words, origin)...)
 		}
 		if prot := r.note(cmd, words, origin, at); prot != "" {
 			return prot, ""
@@ -772,6 +887,14 @@ func (r *reader) read(line inner) (prot, from string) {
 				vars[name] = value
 			}
 		}
+		for _, name := range readInto(empty) {
+			filled[name] = append(filled[name], typed...)
+		}
+		if ended { // while read d; do ...; done <<< ~
+			for name := range filled {
+				filled[name] = append(filled[name], gives...)
+			}
+		}
 		// After "cd DIR" the rest of the line is read from DIR.
 		to, ok := goesTo(words, p.Home)
 		if !ok {
@@ -784,6 +907,22 @@ func (r *reader) read(line inner) (prot, from string) {
 			}
 			r.how.lost = r.how.lost || how.lost
 		}
+	}
+	// What is known of an input is hardly all of it. So the line was read with
+	// such variables as unknown, and is read once more with what is known.
+	known, more := maps.Clone(line.vars), false
+	for name, words := range filled {
+		if list := fromInput(words); list != "" && len(list) <= maxWord && len(known) < 64 && known[name] != list {
+			if known == nil {
+				known = map[string]string{}
+			}
+			known[name], more = list, true
+		}
+	}
+	if more && line.round < maxRounds {
+		line.vars = known
+		line.round++
+		r.next = append(r.next, line)
 	}
 	return "", ""
 }
@@ -806,19 +945,44 @@ func withProgram(words []string, origin []word) ([]string, []word) {
 }
 
 // passedAlong returns the words that a command hands to the next one in a pipe as
-// they are: those that echo prints, and the text of a here-document, which zsh
-// also adds to what comes through the pipe.
+// they are: those that echo prints, the names that ls -d and find give back, and
+// the text of a here-document or behind a "<<<", which zsh also adds to what comes
+// through the pipe.
 func passedAlong(words []string, origin []word) (out []string) {
 	words, origin = withProgram(words, origin)
 	at := programAt(words)
-	says := at >= 0 && slices.Contains([]string{"echo", "printf", "print", "write-output"}, program(words[at]))
+	says := false
+	if at >= 0 {
+		name, args := program(words[at]), words[at+1:]
+		says = slices.Contains([]string{"echo", "printf", "print", "write-output"}, name)
+		if slices.Contains([]string{"realpath", "readlink", "dirname"}, name) || name == "ls" && slices.ContainsFunc(args, func(w string) bool {
+			return w == "--directory" || strings.Contains(shortOptions(w), "d")
+		}) || name == "find" && !slices.ContainsFunc(args, func(w string) bool { return namedOnly[w] }) {
+			for i, w := range args {
+				if o := origin[at+1+i]; pathLike(w) && !o.written && !o.given && !o.doc {
+					out = append(out, w)
+				}
+			}
+		}
+	}
 	for i, w := range words {
-		if says && i > at || origin[i].doc {
-			out = append(out, strings.Fields(anyOption(w, unset(w)))...)
+		if !(says && i > at || origin[i].doc || origin[i].typed) {
+			continue
+		}
+		for _, one := range strings.Fields(anyOption(w, unset(w))) {
+			out = append(out, one)
+			if less := unquoted.Replace(one); less != one && less != "" { // xargs takes quotes off itself
+				out = append(out, less)
+			}
 		}
 	}
 	return out
 }
+
+var unquoted = strings.NewReplacer(`"`, "", "'", "", `\`, "")
+
+// namedOnly are the tests of find that the folder it starts in hardly passes.
+var namedOnly = map[string]bool{"-name": true, "-iname": true, "-path": true, "-ipath": true, "-wholename": true, "-regex": true, "-iregex": true, "-mindepth": true}
 
 // anyOption keeps the "$" in a word that may be any option, and takes a variable
 // away that stands before it: $1-$(echo r)ex. less is the word without both.
@@ -1109,9 +1273,7 @@ func (p Policy) runsIn(ev Event) []string {
 		if text == "" || len(text) > maxFolder || strings.ContainsAny(text, "\n\x00") {
 			continue
 		}
-		for _, name := range homeVariables() {
-			text = strings.ReplaceAll(text, name, p.Home)
-		}
+		text = withHome(text, p.Home)
 		if at := p.absolute(text, ev.Cwd); filepath.IsAbs(at) && !slices.Contains(out, at) {
 			if info, err := os.Stat(at); err == nil && info.IsDir() {
 				out = append(out, at)

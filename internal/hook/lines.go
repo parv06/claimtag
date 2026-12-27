@@ -357,14 +357,129 @@ func loop(words []string, cut bool) (name, list string, ok bool) {
 		return "", "", false
 	}
 	all := words[at+3:]
-	if cut || len(all) == 0 || len(all) > 32 || slices.ContainsFunc(all, func(w string) bool { return w == "" || strings.ContainsAny(w, ",{}$`") }) {
+	if cut || len(all) == 0 || len(all) > maxList || slices.ContainsFunc(all, unlisted) {
 		return words[at+1], "", true
 	}
-	if list = strings.Join(all, ","); len(all) > 1 {
-		list = "{" + list + "}"
-	}
-	return words[at+1], list, true
+	return words[at+1], anyOf(all), true
 }
+
+const maxList = 32 // words that a variable may stand for
+
+func unlisted(w string) bool { return w == "" || strings.ContainsAny(w, ",{}$`") }
+
+// anyOf writes words as {a,b,c}.
+func anyOf(words []string) string {
+	if len(words) == 1 {
+		return words[0]
+	}
+	return "{" + strings.Join(words, ",") + "}"
+}
+
+// fromInput does the same for words that come from another command, or that stand
+// behind a command line for a shell. It is "" when no path and no option is among
+// them, and of a long list it takes only those.
+func fromInput(words []string) string {
+	var all, some []string
+	for _, w := range words {
+		if unlisted(w) {
+			continue
+		}
+		if len(all) <= maxList && !slices.Contains(all, w) {
+			all = append(all, w)
+		}
+		if (w[0] == '-' || pathLike(w)) && len(some) < maxList && !slices.Contains(some, w) {
+			some = append(some, w)
+		}
+	}
+	if len(some) == 0 {
+		return ""
+	}
+	if len(all) <= maxList {
+		return anyOf(all)
+	}
+	return anyOf(some)
+}
+
+// readInto returns the variables that "read" fills from its input.
+func readInto(words []string) (names []string) {
+	at := programAt(words)
+	if at < 0 || words[at] != "read" {
+		return nil
+	}
+	for _, w := range words[at+1:] {
+		if isName(w) {
+			names = append(names, w)
+		}
+	}
+	if names == nil {
+		return []string{"REPLY"}
+	}
+	return names
+}
+
+// onlyInput says whether a command is no more than the end of a loop or a group,
+// with what is said there about its input and output: "done <<< ~".
+func onlyInput(words []string, origin []word) bool {
+	words, _ = ownWords(words, origin)
+	return len(words) == 0 || len(words) == 1 && slices.Contains([]string{"done", "}", "fi", "esac"}, words[0])
+}
+
+// xargs says whether one of these words runs what follows with the words of its
+// input, and which mark it puts them in the place of, if it does so.
+func xargs(words []string) (runs bool, mark string) {
+	for i, w := range words {
+		if name := program(w); name == "parallel" {
+			return true, "{}"
+		} else if name != "xargs" && name != "gxargs" {
+			continue
+		}
+		for i++; i < len(words) && strings.HasPrefix(words[i], "-"); i++ {
+			switch w := words[i]; {
+			case w == "-I" || w == "-J":
+				if i++; i < len(words) {
+					mark = words[i]
+				}
+			case strings.HasPrefix(w, "-I") || strings.HasPrefix(w, "-J"):
+				mark = w[2:]
+			case w == "-i" || w == "--replace":
+				mark = "{}"
+			case strings.HasPrefix(w, "-i"):
+				mark = w[2:]
+			case strings.HasPrefix(w, "--replace="):
+				mark = strings.TrimPrefix(w, "--replace=")
+			case len(w) == 2 && strings.IndexByte("nPLsEda", w[1]) >= 0:
+				i++ // the option's value
+			}
+		}
+		return true, mark
+	}
+	return false, ""
+}
+
+// forTheShell returns a command line that is the word at in a command, and the
+// variables that a shell finds when it runs that line: what stands behind it, and
+// what xargs adds to it or puts in the place of its mark.
+func forTheShell(words []string, at int, typed []string) (text string, vars map[string]string) {
+	text = words[at]
+	behind := words[at+1:]
+	if runs, mark := xargs(words[:at]); runs {
+		behind = append(behind[:len(behind):len(behind)], typed...)
+		if list := fromInput(typed); mark != "" && list != "" && strings.Contains(text, mark) {
+			text, vars = strings.ReplaceAll(text, mark, "${"+theMark+"}"), map[string]string{theMark: list}
+		}
+	}
+	if list := fromInput(behind); list != "" && strings.Contains(text, "$") {
+		if vars == nil {
+			vars = map[string]string{}
+		}
+		for _, name := range places {
+			vars[string(name)] = list
+		}
+	}
+	return text, vars
+}
+
+const theMark = "mark.of.xargs" // no variable has such a name
 
 // loginReason tells the model why a command was stopped that may print or take
 // along a login without saying so, and what to do instead.
