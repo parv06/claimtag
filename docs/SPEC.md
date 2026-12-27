@@ -153,7 +153,7 @@ Known weakness, stated on purpose: `lock` needs no passphrase, and a locked vaul
 | `claimtag hook --agent <name>` | Agent adapter, section 11. `--event` names the event for tools that do not say it on standard input. `--strict` ends with status 1 when an event could not be looked at, so that the tool stops instead of going on |
 | `claimtag lsp [--mask-on-save]` | Language server for editors, on standard input and output: `docs/EDITORS.md` |
 | `claimtag mcp` | MCP server, section 12 |
-| `claimtag filter` | Copies standard input to standard output with known originals masked |
+| `claimtag filter` | Copies standard input to standard output with known originals masked. `--request` reads the body of a request to a model instead and prints, as JSON, what has to change in it: section 11 |
 | `claimtag bind <name> …` | Says where the broker may send a secret: an alias, a host, and either a path prefix, a header and methods, or a PostgreSQL database with `--scheme postgres`. Asks for the passphrase again and says what it is for. Section 9 |
 | `claimtag lock`, `claimtag unlock` | Closes the vault now; opens it with the passphrase |
 | `claimtag passphrase` | Changes the passphrase. The vault gets a new key and every record is encrypted again. [CRYPTO.md](CRYPTO.md) says what an old copy of the file still holds |
@@ -275,6 +275,7 @@ Text that a caller supplies (what it says about itself, and a hook's note) is cu
 | Prompt submitted | If it holds a known secret, block it and name the mask to use. If it holds what looks like a secret and is not in the vault, block it and name the line and the kind |
 | Prompt submitted | Read the files that the tool puts into the conversation by itself: files named with `@`, instruction files, the text of a slash command or skill. Read the output in the session that no hook could mask: of a command typed with `!`, and of a call that failed. Block the prompt if one holds a secret. The list for each tool is in `docs/INTEGRATIONS.md`, "What reaches the model without a tool call" |
 | Before the session is summed up, and before each request where a tool shows it | The same, because the conversation is sent |
+| Before a request leaves (Claude Code, which shows it to a module) | `claimtag filter --request --agent claude-code` searches the body as a gate does (section 9) and prints `{"length", "edits": [{"start", "end", "text"}], "gates", "warn"}`. Positions count UTF-16 units, as JavaScript does. The module makes the changes. It refuses the request when the program fails, takes longer than 30 seconds, or names a length or places that are not those of the body. `gates` are the addresses of claimtag's gate when the tool runs behind one; what goes there is left to the gate. `warn` is told to the person once |
 | After a tool call | Where the tool allows it, replace known secrets in the output with masks, and what looks like a secret and is not in the vault with a note: `[hidden by claimtag: GitHub token (1)]`. A line that comes from a file on the protected list is hidden as a whole, whatever stands in it |
 | Session start | Add a short note: `ctag_` strings are masks, originals are not available, APIs are called through the broker |
 

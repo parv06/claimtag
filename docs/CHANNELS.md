@@ -38,16 +38,18 @@ One thing holds for all of them. **What the vault knows is compared; what it doe
 
 ## What an AI coding tool sends to its model
 
-This is the way that is used most, since it is what the tool is for. Two layers stand in it.
+This is the way that is used most, since it is what the tool is for. Two layers stand in it, and a third one in Claude Code.
 
 **Hooks** see what the tool shows them: a prompt before it is sent, a tool call before it runs, its output before the model reads it. They stop a prompt with a secret in it, refuse a protected file, and put masks into output. How much of this a tool allows differs: the table in [INTEGRATIONS.md](INTEGRATIONS.md) has a row for each.
 
+**A module** goes with the hooks in Claude Code. The tool shows it every request that it sends itself, also those about which it asks no hook, and the module takes the secrets out. [INTEGRATIONS.md](INTEGRATIONS.md#the-module) says when it does not run.
+
 **A gate** stands in front of the service of the model. The tool is given its address in place of the service's, and every text it sends is searched on the way. For a gate it does not matter whether a hook was told.
 
-- **Closed, with hooks:** the ordinary ways a file, a command's output or a prompt reaches the model. That was seen with the real Claude Code, Codex and Gemini CLI and a stand-in for the model. For the other tools it is tested against what their pages say, and not with the program.
+- **Closed, with hooks:** the ordinary ways a file, a command's output or a prompt reaches the model. In Claude Code, with the module, also a side question, a recap and a name for the session. That was seen with the real Claude Code, Codex and Gemini CLI and a stand-in for the model. For the other tools it is tested against what their pages say, and not with the program.
 - **Closed, with a gate:** everything the tool sends as text to the address that the gate stands in front of. That includes a side question, a summary, a title, a question to a smaller model about which model to use, and the other requests that a tool makes by itself and tells no hook about.
 - **Open:**
-  - **What no hook is told of, when there is no gate:** a side question in Claude Code, what a command in Codex prints before it has ended, what an editor adds to a prompt. Several tools do not let a hook change output either: claimtag refuses to have a file with a secret in it opened there, and a secret that a command prints in another way goes out.
+  - **What no hook is told of, when there is no gate:** a side question in Claude Code where its module does not run, what a command in Codex prints before it has ended, what an editor adds to a prompt. Several tools do not let a hook change output either: claimtag refuses to have a file with a secret in it opened there, and a secret that a command prints in another way goes out.
   - **A project that switches the hooks off.** Some tools take that setting from the folder you have just cloned. `claimtag doctor` shows it. The hooks for the whole machine are out of a project's reach, and `claimtag run --gate` does not start a tool that the project's settings would lead past the gate.
   - **A tool that lets you set no address** for the service of its model has no gate.
   - **Pictures and PDFs** go out unread. A screenshot of a terminal is the usual case.

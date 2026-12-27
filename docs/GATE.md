@@ -18,7 +18,7 @@ Use both. They do different things.
 | --- | --- | --- |
 | A secret in your prompt | The prompt is stopped, and you are told why | The prompt goes on without the secret |
 | The output of a command, a file, a tool of an MCP server | Secrets are replaced before the tool has them | Secrets are replaced when the tool sends them |
-| A side question, a command typed with `!`, a summary, a command in Codex that is still running | Some of it is shown to no hook | Everything is looked at |
+| A side question, a command typed with `!`, a summary, a command in Codex that is still running | Some of it is shown to no hook. In Claude Code a [module](INTEGRATIONS.md#the-module) that goes with the hooks looks at it | Everything is looked at |
 | A protected file such as `~/.ssh/id_ed25519` | The tool may not open it | It is opened. A key in it is taken out, the rest of the text goes out |
 | The conversation that the tool keeps on your disk | Mostly holds masks | Holds what the tool saw, the secrets too |
 | A mask that would be written over a real value | The write is stopped | Not seen |

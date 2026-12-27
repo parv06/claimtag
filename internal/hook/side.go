@@ -26,6 +26,9 @@ import (
 //   - The other commands are named to the user where they would send a secret:
 //     when a prompt is refused for what stands in the session, and when a
 //     session that holds such output is taken up again.
+//   - Claude Code shows each of these requests to a module, and the one of
+//     claimtag takes the secrets out of them. A hook is not told whether that
+//     module runs, so the texts here do not promise it.
 //
 // Seen with Claude Code 2.1.358 and Codex 0.164.0. "claimtag run --gate" looks
 // at each of these requests itself.
@@ -33,7 +36,7 @@ import (
 const (
 	// What sends the session and asks no hook.
 	claudeUnasked = "/rename without a name, /recap, /btw and /subtask"
-	claudeUntil   = " Until then, " + claudeUnasked + " would send it too, and none of them asks a hook."
+	claudeUntil   = " Until then, " + claudeUnasked + " may send it too: none of them asks a hook, and only claimtag's module can take it out there. 'claimtag doctor' says whether that runs."
 	codexUntil    = " Until then, /goal would send it too: Codex starts to work on a goal without asking a hook."
 
 	// Codex makes its recaps out of what stands in its window, and a prompt that
@@ -64,7 +67,7 @@ func takenUp(ev Event, v Vault, p Policy) string {
 		return ""
 	}
 	v.Note("session-start", "error", "output in this session that no hook could mask held "+batchLog(d))
-	return fmt.Sprintf("claimtag: the output of %s stands in this session as it came, and it holds %s. Your next prompt will be stopped because of it. %s would send it, and none of them asks a hook. %s", tools[0], d.what(), ev.Unasked, ev.Session.Back)
+	return fmt.Sprintf("claimtag: the output of %s stands in this session as it came, and it holds %s. Your next prompt will be stopped because of it. %s may send it: none of them asks a hook, and only claimtag's module can take it out there. 'claimtag doctor' says whether that runs. %s", tools[0], d.what(), ev.Unasked, ev.Session.Back)
 }
 
 // ---- Codex

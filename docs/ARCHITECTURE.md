@@ -70,6 +70,8 @@ An AI tool is about to run a command.
 
 While the vault is locked, its secrets are not recognised, and the rest still works. A gate sees what no hook is shown; use both.
 
+In Claude Code a module goes with the hooks. It is shown each request just before it leaves, has `claimtag filter --request` search the body by the rules of the gate, and changes what that names. A request that could not be searched does not leave.
+
 ## How text is searched
 
 ![A line of text runs through two searches, told below](media/engine.png)
