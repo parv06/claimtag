@@ -36,6 +36,9 @@ type change struct {
 	public bool
 	// gone is set for a file that is deleted.
 	gone bool
+	// was is what the file held when the change was worked out: nothing when
+	// it was not there. The change is made only if the file still holds that.
+	was *[]byte
 	// refused says why this change cannot be made.
 	refused error
 }
@@ -449,6 +452,7 @@ func claudeChanges(opts installOpts, program string, at scope) (changes []change
 	}
 	c := change{path: f.path, mode: 0o600}
 	doc, raw, err := f.open()
+	c.was = &raw
 	if err == nil {
 		c.summary, more, err = f.claude(doc, opts.user)
 	}

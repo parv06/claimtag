@@ -287,6 +287,69 @@ func TestAFileThatCannotBeWrittenStopsNoOther(t *testing.T) {
 	}
 }
 
+// An AI tool writes its own settings while it runs, for example after "always
+// allow", and that can happen between claimtag's question and the yes. The file
+// was then replaced with a text made from the older content, or deleted.
+func TestAFileThatChangedAfterItWasReadIsLeftAlone(t *testing.T) {
+	home := scope{user: true, dir: atHome(t)}
+	dir := t.TempDir()
+	at(t, "claude-code", filepath.Join(dir, "50-claimtag.json"))
+	at(t, "codex", filepath.Join(dir, "hooks.json"))
+	user := installOpts{user: true}
+	system := func(name string) ([]change, error) { return systemChanges(name, "/opt/claimtag") }
+	type step struct {
+		what string
+		plan func() ([]change, error)
+	}
+	var steps []step
+	for _, name := range toolNames() {
+		steps = append(steps,
+			step{"set up " + name, func() ([]change, error) { c, _, err := toolChanges(name, user); return c, err }},
+			step{"take out " + name, func() ([]change, error) { return removals(name, user) }})
+	}
+	for name := range systemSetups {
+		steps = append(steps,
+			step{"set up " + name + " for everybody", func() ([]change, error) { return system(name) }},
+			step{"take out " + name + " for everybody", func() ([]change, error) { return systemRemovals([]string{name}), nil }})
+	}
+	for _, s := range steps {
+		changes, err := s.plan()
+		if err != nil || len(changes) == 0 {
+			t.Fatalf("%s: %v %v", s.what, changes, err)
+		}
+		before := map[string]string{}
+		for _, c := range changes {
+			raw, err := os.ReadFile(c.path)
+			if err == nil {
+				before[c.path] = string(raw)
+			}
+			os.MkdirAll(filepath.Dir(c.path), 0o755)
+			os.WriteFile(c.path, append(raw, "\n# written by the tool"...), 0o600)
+		}
+		out, err := quiet(t, func() error { return applyChanges(changes, true) })
+		if err == nil || strings.Contains(out, "wrote ") || strings.Contains(out, "deleted ") {
+			t.Errorf("%s: %v\n%s", s.what, err, out)
+		}
+		for _, c := range changes {
+			if raw, _ := os.ReadFile(c.path); string(raw) != before[c.path]+"\n# written by the tool" {
+				t.Errorf("%s: %s now holds\n%s", s.what, c.path, raw)
+			}
+			if old, was := before[c.path]; was {
+				os.WriteFile(c.path, []byte(old), 0o600)
+			} else {
+				os.Remove(c.path)
+			}
+		}
+		// When nobody was in between, it goes on as agreed.
+		if out, err := quiet(t, func() error { return applyChanges(changes, true) }); err != nil {
+			t.Errorf("%s: %v\n%s", s.what, err, out)
+		}
+	}
+	if left := filesIn(t, home.dir); len(left) != 1 { // the rules of Claude Code stay
+		t.Errorf("left behind: %v", left)
+	}
+}
+
 // Without a yes nothing is written, whatever the files are.
 func TestApplyChangesWithoutAYes(t *testing.T) {
 	f := newFiles(t)

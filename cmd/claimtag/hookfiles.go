@@ -940,6 +940,7 @@ func pluginProgram(raw []byte) (program string, ours bool) {
 func (f hookFile) pluginChange(at scope) (c change, needed bool) {
 	c = f.newChange(at)
 	raw, err := os.ReadFile(f.path)
+	c.was = &raw
 	if os.IsNotExist(err) {
 		err = nil
 	}
@@ -975,6 +976,7 @@ func changesFor(files []hookFile, at scope) []change {
 		}
 		c := f.newChange(at)
 		doc, raw, err := f.open()
+		c.was = &raw
 		var added, renewed []string
 		if err == nil {
 			added, renewed, err = f.into(doc)
@@ -1019,7 +1021,7 @@ func removalsFor(files []hookFile, at scope) []change {
 			if _, ours := pluginProgram(raw); err != nil || !ours {
 				continue
 			}
-			c.gone, c.summary = true, []string{"delete this file: it is claimtag's plugin"}
+			c.was, c.gone, c.summary = &raw, true, []string{"delete this file: it is claimtag's plugin"}
 			if info, err := os.Lstat(f.path); err != nil || !info.Mode().IsRegular() {
 				c.refused = fmt.Errorf("%s was left alone: it is a link. Delete it by hand", f.path)
 			}
@@ -1027,6 +1029,7 @@ func removalsFor(files []hookFile, at scope) []change {
 			continue
 		}
 		doc, raw, err := f.open()
+		c.was = &raw
 		if err != nil {
 			if looksOurs(raw) {
 				c.refused = fmt.Errorf("%s was left alone: %w. Take the hooks that start claimtag out by hand", f.path, err)

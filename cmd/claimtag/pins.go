@@ -192,7 +192,7 @@ func (s systemSetup) pinChanges() (changes []change, note string) {
 	if len(added) == 0 {
 		return nil, note
 	}
-	return []change{{path: path, summary: append([]string{"add to " + pinTable + ":"}, below(added)...), content: out}}, note
+	return []change{{path: path, summary: append([]string{"add to " + pinTable + ":"}, below(added)...), content: out, was: &raw}}, note
 }
 
 // unpinChanges takes the switches out again.
@@ -207,9 +207,9 @@ func (s systemSetup) unpinChanges() []change {
 	case len(took) == 0:
 		return nil
 	case len(bytes.TrimSpace(out)) == 0:
-		return []change{{path: path, gone: true, summary: []string{"delete this file: it holds the switches that claimtag fixed for every user of this machine, and nothing else"}}}
+		return []change{{path: path, gone: true, was: &raw, summary: []string{"delete this file: it holds the switches that claimtag fixed for every user of this machine, and nothing else"}}}
 	}
-	return []change{{path: path, summary: append([]string{"take out:"}, below(took)...), content: out, public: true, mode: 0o644}}
+	return []change{{path: path, summary: append([]string{"take out:"}, below(took)...), content: out, was: &raw, public: true, mode: 0o644}}
 }
 
 // below returns lines set in under the one before them.

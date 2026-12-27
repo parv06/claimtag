@@ -151,7 +151,7 @@ func systemChanges(name, program string) ([]change, error) {
 		if err == nil {
 			what = "bring claimtag's file up to date"
 		}
-		changes = []change{{path: f.path, summary: []string{what}, content: content}}
+		changes = []change{{path: f.path, summary: []string{what}, content: content, was: &old}}
 	}
 	for i := range changes {
 		changes[i].summary = append(changes[i].summary, below(strings.Split(strings.TrimRight(string(changes[i].content), "\n"), "\n"))...)
@@ -235,8 +235,8 @@ func systemRemovals(names []string) (changes []change) {
 		if s.whole == nil {
 			f := hookFile{path: s.file(), key: "hooks", hooks: s.hooks(runner{agent: name, program: "claimtag"})}
 			changes = append(changes, removalsFor([]hookFile{f}, scope{user: true})...)
-		} else if _, err := os.Lstat(s.file()); err == nil {
-			changes = append(changes, change{path: s.file(), gone: true, summary: []string{"delete this file: it holds the hooks for every user of this machine, and nothing else"}})
+		} else if old, err := os.ReadFile(s.file()); !os.IsNotExist(err) {
+			changes = append(changes, change{path: s.file(), gone: true, was: &old, refused: err, summary: []string{"delete this file: it holds the hooks for every user of this machine, and nothing else"}})
 		}
 		changes = append(changes, s.unpinChanges()...)
 	}

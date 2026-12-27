@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -117,6 +118,17 @@ func writeChanges(changes []change, targets []string) (done int, err error) {
 }
 
 func writeChange(c change, target string) error {
+	// Between the question and the yes an AI tool may have written its own
+	// settings, and the new content was made from the older ones.
+	if c.was != nil {
+		now, err := os.ReadFile(target)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if !bytes.Equal(now, *c.was) {
+			return errors.New("it changed after claimtag had read it. Run the command again")
+		}
+	}
 	var made []string
 	if c.public {
 		for dir := filepath.Dir(target); ; dir = filepath.Dir(dir) {
