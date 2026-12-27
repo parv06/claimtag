@@ -286,12 +286,13 @@ If the vault is locked or not running, the hook still enforces the protected lis
 
 ## 13. Browser extension
 
-Chrome, Manifest V3, built with WXT.
+Chrome, Edge and Firefox, Manifest V3, built with WXT.
 
 - Host access at install: a short list of AI chat sites, kept in one file (`extension/lib/sites.ts`). Each entry is a whole host, because a permission covers no less. A host that is much more than a chat, and where people enter keys that have to work, is not on it.
 - Host access after that: "Protect this site" in the popup asks the browser for the one host of the open page, "Protect every site" for all. Both are optional permissions. Where the page scripts run beyond the list follows from what the browser grants (`permissions.getAll`), at every change of it, at every start and after an update; there is no list of the sites that were added. One registration serves both switches and excludes the built-in list, so no page gets the scripts twice.
 - After a yes for one site its open pages get the page scripts, too. When a permission is taken away, in the popup or in the browser's settings, the registration goes, and the script in an open page is told to stop.
 - What is pasted, dropped, attached or typed (`textarea`, `input`, `contenteditable`, also in a shadow root or a frame) is held back until it was checked. The page then gets an event of the same kind with the checked content. Fields for a password or a number are left alone.
+  - Enter, and a click outside a field, wait until a changed text and everything that is on its way into the page has been checked. While a question is open, they do nothing.
   - What the page leaves to the browser, the page script inserts: the plain text or, in a field for formatted text, elements that it makes anew from a short list, with no attribute but the address of a link (`extension/lib/clean-html.ts`). The formatted text of the clipboard is never inserted as it is: the page that it was copied from can put a script in it, and `insertHTML` runs what the browser's own paste takes out.
   - Secrets in the vault: `claimtag-host` answers with places and masks over native messaging, and the text is changed without a question. The text itself is not sent back.
   - What looks like a secret: the search of `docs/DETECTION.md` runs in the extension as WebAssembly (`cmd/claimtag-engine`). The user is asked.

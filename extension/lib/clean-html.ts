@@ -87,6 +87,14 @@ function madeAnew(html: string): string {
   return spacesLost || !top.textContent!.trim() ? '' : top.innerHTML;
 }
 
+// textAsHtml is a text as HTML that holds nothing else. The sign at its end is
+// the one that the browser itself makes for a line break there. Without it,
+// what the user types next would stand on the line before.
+export function textAsHtml(text: string): string {
+  const safe = text.replace(/\r\n?/g, '\n').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  return safe.endsWith('\n') ? `${safe}<br class="Apple-interchange-newline">` : safe;
+}
+
 // cleanHtml returns formatted text that holds nothing but what is on the list
 // above, or nothing: then the plain text is the one to take. What it returns,
 // it has read again and made to the very same text, so that is all that the

@@ -25,16 +25,30 @@ export default defineBackground(() => {
     return got.personal === true;
   }
 
+  // inTurn does one thing after the other. The forms of one paste come at the
+  // same time, and whoever reads a note, changes it and writes it back would
+  // write over what was noted meanwhile.
+  let last: Promise<unknown> = Promise.resolve();
+  function inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const mine = last.then(work);
+    last = mine.catch(() => undefined);
+    return mine;
+  }
+
   // remember keeps the last items for the popup: a name and a mask, never
   // the text that was checked. It lives in session storage and is gone when
   // the browser closes.
-  async function remember(site: string, how: How, edits: Edit[]) {
+  async function remember(site: string, { how, group }: CheckRequest | CheckFile, edits: Edit[]) {
     if (edits.length === 0) return;
-    const got = await chrome.storage.session.get('recent');
-    const recent: Recent[] = Array.isArray(got.recent) ? (got.recent as Recent[]) : [];
-    const lines = [...new Set(edits.map((e) => `${e.name} → ${e.with.trimEnd()}`))].slice(0, 20);
-    for (const what of lines) recent.unshift({ at: Date.now(), site, how, what });
-    await chrome.storage.session.set({ recent: recent.slice(0, 20) });
+    await inTurn(async () => {
+      const got = await chrome.storage.session.get('recent');
+      const recent: Recent[] = Array.isArray(got.recent) ? (got.recent as Recent[]) : [];
+      const noted = recent.filter((r) => r.group === group).map((r) => r.what);
+      const lines = new Set(edits.map((e) => `${e.name} → ${e.with.trimEnd()}`));
+      const found = [...lines].filter((what) => !noted.includes(what)).slice(0, 20);
+      for (const what of found) recent.unshift({ at: Date.now(), site, how, what, group });
+      await chrome.storage.session.set({ recent: recent.slice(0, 20) });
+    });
   }
 
   // search looks for what nobody has told the vault about.
@@ -75,10 +89,10 @@ export default defineBackground(() => {
     } else if (answer.ok) {
       out.known = answer.edits ?? [];
       out.open = true;
-      await vaultState(true);
+      await inTurn(() => vaultState(true));
     } else if (answer.code === 'locked' || answer.code === 'not-running') {
       const state = answer.code === 'locked' ? 'locked. Run "claimtag unlock"' : 'not running. Start claimtagd';
-      if (await vaultState(false)) out.tell = `The vault is ${state}, or your own secrets are not recognised in this browser. What looks like a secret is still found.`;
+      if (await inTurn(() => vaultState(false))) out.tell = `The vault is ${state}, or your own secrets are not recognised in this browser. What looks like a secret is still found.`;
     } else {
       out.unsure = answer.code === 'too-large' ? 'It is too large for the vault to look through.' : 'The vault could not look through it.';
     }
@@ -102,8 +116,10 @@ export default defineBackground(() => {
     if (vault.open) edits = await noMasks(edits.map((e) => ({ ...e, value: masked.slice(e.start, e.end) })), site, req.how);
     // In a file the lines behind a secret keep their numbers. In a message
     // the empty lines would only be in the way.
-    out.guesses = before(edits, out.known).map(({ start, end, name, ...e }) => ({ start, end, name, with: req.name ? e.with : e.with.trimEnd() }));
-    await remember(site, req.how, [...out.known, ...out.guesses]);
+    out.guesses = before(edits, out.known)
+      .filter((e) => !req.left.includes(req.text.slice(e.start, e.end)))
+      .map(({ start, end, name, ...e }) => ({ start, end, name, with: req.name ? e.with : e.with.trimEnd() }));
+    await remember(site, req, [...out.known, ...out.guesses]);
     return out;
   }
 
@@ -145,7 +161,7 @@ export default defineBackground(() => {
         if (vault.open) guesses = await noMasks(guesses, site, req.how);
         if (known.length + guesses.length === 0) continue;
         out.found.push((f.path === req.name ? '' : `in ${f.path}: `) + names([...known, ...guesses]));
-        await remember(site, req.how, [...known, ...guesses]);
+        await remember(site, req, [...known, ...guesses]);
       }
     }
     return out;

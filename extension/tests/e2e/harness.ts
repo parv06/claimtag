@@ -274,7 +274,9 @@ export async function start(opts: { vault: boolean; bridge?: 'silent' | 'broken'
     let host = join(bin, 'claimtag-host');
     if (opts.bridge) {
       host = join(work, 'bridge.sh');
-      writeFileSync(host, opts.bridge === 'silent' ? '#!/bin/sh\nexec cat >/dev/null\n' : '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+      // The silent one keeps its output open. Without that the browser takes
+      // it for one that has ended.
+      writeFileSync(host, opts.bridge === 'silent' ? '#!/bin/sh\nexec cat 3>&1 >/dev/null\n' : '#!/bin/sh\nexit 1\n', { mode: 0o700 });
     }
     // The browser looks for the bridge's manifest inside its profile folder,
     // so the test writes nothing outside its own work folder.

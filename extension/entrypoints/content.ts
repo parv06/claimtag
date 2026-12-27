@@ -45,6 +45,7 @@ export default defineContentScript({
     const fields = new Set<Field>(); // fields the user has been in
     const left = new Set<string>(); // values the user said to leave as they are
     const questions = new Map<Field, { text: string; close: () => void }>();
+    const groups = new WeakMap<Field, number>(); // field → the group of what is found in it, until nothing is
 
     // On the window and before the page's own scripts have run: a listener
     // that comes later is not called for an event that is held back here.
@@ -74,30 +75,30 @@ export default defineContentScript({
       return target.dispatchEvent(e);
     }
 
-    async function ask(text: string, how: How, name?: string): Promise<Checked> {
+    async function ask(text: string, how: How, group: number, name?: string): Promise<Checked> {
       const nothing: Checked = { allowed: false, known: [], guesses: [] };
       if (text.length < MIN) return nothing;
       let res: Checked | null = null;
       try {
-        const req: CheckRequest = { kind: 'check', text, how, name };
+        const req: CheckRequest = { kind: 'check', text, how, name, group, left: [...left].filter((v) => text.includes(v)) };
         res = (await chrome.runtime.sendMessage(req)) as Checked | null;
       } catch {
         /* the extension was updated, switched off or removed */
       }
       if (!res) return { ...nothing, unsure: 'claimtag was updated or switched off. Reload this page.' };
       if (res.tell) notices.tell(res.tell);
-      return { ...res, guesses: res.guesses.filter((g) => !left.has(text.slice(g.start, g.end))) };
+      return res;
     }
 
     // askAbout looks into a file that is not plain text. It returns what the
     // user has to know before the file may go.
     const told = new Set<string>(); // files that were said not to be looked through
-    async function askAbout(f: File, data: Uint8Array, how: How): Promise<string> {
+    async function askAbout(f: File, data: Uint8Array, how: How, group: number): Promise<string> {
       let res: CheckedFile | null = null;
       try {
         let letters = '';
         for (let i = 0; i < data.length; i += 0x8000) letters += String.fromCharCode(...data.subarray(i, i + 0x8000));
-        const req: CheckFile = { kind: 'check-file', name: f.name, data: btoa(letters), how };
+        const req: CheckFile = { kind: 'check-file', name: f.name, data: btoa(letters), how, group };
         res = (await chrome.runtime.sendMessage(req)) as CheckedFile | null;
       } catch {
         /* the extension was updated, switched off or removed */
@@ -129,6 +130,7 @@ export default defineContentScript({
     }
 
     async function lookAt(load: Load, how: How): Promise<Looked> {
+      const group = Math.random();
       const out: Looked = { known: [], guesses: [], values: [], unsure: [], asIs: load, safe: load };
       const note = (text: string, res: Checked) => {
         out.known.push(...res.known);
@@ -142,14 +144,14 @@ export default defineContentScript({
       // of them, only the plain text goes on.
       let strings = load.strings;
       let safeStrings = load.strings;
-      const answers = await Promise.all(load.strings.map(([, data]) => ask(data, how)));
+      const answers = await Promise.all(load.strings.map(([, data]) => ask(data, how, group)));
       if (answers.some((a) => a.known.length + a.guesses.length > 0)) {
         let text = load.strings.find(([type]) => type === 'text/plain')?.[1] ?? '';
         let res = answers[load.strings.findIndex(([type]) => type === 'text/plain')];
         if (!res) {
           const html = load.strings.find(([type]) => type === 'text/html')?.[1] ?? '';
           text = new DOMParser().parseFromString(html, 'text/html').body.textContent ?? '';
-          res = await ask(text, how);
+          res = await ask(text, how, group);
         }
         if (answers.some((a) => a.known.length > 0)) strings = [['text/plain', apply(text, res.known)]];
         safeStrings = [['text/plain', apply(text, [...res.known, ...res.guesses])]];
@@ -167,12 +169,12 @@ export default defineContentScript({
         const content = await contentOf(f);
         if (!('text' in content)) {
           asIs.push(f);
-          const why = 'packed' in content ? await askAbout(f, content.packed, how) : `${f.name} is over ${content.tooLarge} and was not looked through.`;
+          const why = 'packed' in content ? await askAbout(f, content.packed, how, group) : `${f.name} is over ${content.tooLarge} and was not looked through.`;
           if (why) out.unsure.push(why);
           else safe.push(f);
           continue;
         }
-        const res = await ask(content.text, how, f.name);
+        const res = await ask(content.text, how, group, f.name);
         note(content.text, res);
         const copy = (edits: Edit[]) => (edits.length === 0 ? f : new File([apply(content.text, edits)], f.name, { type: f.type, lastModified: f.lastModified }));
         asIs.push(copy(res.known));
@@ -182,6 +184,13 @@ export default defineContentScript({
       const nothingLeft = load.files.length > 0 ? safe.length === 0 : out.unsure.length > 0 && out.guesses.length === 0;
       out.safe = nothingLeft ? null : { strings: safeStrings, files: safe };
       return out;
+    }
+
+    // take holds what comes in until it has been looked at.
+    const looking = new Set<Promise<void>>();
+    function take(load: Load, how: How, then: (l: Looked) => void) {
+      const work = lookAt(load, how).then(then).finally(() => looking.delete(work));
+      looking.add(work);
     }
 
     // settle hands a load on, after a question where one is needed.
@@ -221,7 +230,7 @@ export default defineContentScript({
       const target = path[0]!;
       // The answer comes later, so the page and the browser get nothing now.
       hold(e);
-      void lookAt(load, 'paste').then((l) =>
+      take(load, 'paste', (l) =>
         settle(load.files.length > 0 ? 'This file' : 'This paste', 'Insert', l, (ok) => {
           const text = ok.strings.find(([type]) => type === 'text/plain')?.[1] ?? '';
           const html = ok.strings.find(([type]) => type === 'text/html')?.[1];
@@ -253,7 +262,7 @@ export default defineContentScript({
       const target = path[0]!;
       const { clientX, clientY, screenX, screenY } = e;
       hold(e);
-      void lookAt(load, 'drop').then((l) =>
+      take(load, 'drop', (l) =>
         settle(load.files.length > 0 ? 'A dropped file' : 'This drop', 'Insert', l, (ok) => {
           const again = new DragEvent('drop', { bubbles: true, cancelable: true, composed: true, clientX, clientY, screenX, screenY, dataTransfer: transferOf(ok.files, ok.strings) });
           if (!give(target, again)) return;
@@ -294,7 +303,7 @@ export default defineContentScript({
       waiting.add(input);
       // Until then the page finds no file there, however it looks.
       if (!input.webkitdirectory) input.value = '';
-      void lookAt({ strings: [], files }, 'drop').then((l) => {
+      take({ strings: [], files }, 'drop', (l) => {
         if (turns.get(input) !== turn) return; // another file was chosen meanwhile
         waiting.delete(input);
         settle(files.length > 1 ? 'A chosen file' : 'The chosen file', 'Use', l, (ok) => {
@@ -313,6 +322,11 @@ export default defineContentScript({
       return text.length < MIN || checked.get(el) === text;
     }
 
+    function groupOf(el: Field): number {
+      if (!groups.has(el)) groups.set(el, Math.random());
+      return groups.get(el)!;
+    }
+
     // checkField looks at what stands in a field. It says whether the user
     // has to see to something before the text may go.
     async function checkField(el: Field, how: How): Promise<boolean> {
@@ -326,8 +340,10 @@ export default defineContentScript({
           questions.delete(el);
         }
         if (text.length < MIN || checked.get(el) === text) return changed;
-        const res = await ask(text, how);
-        if (textOf(el) !== text) continue; // the user went on typing
+        const res = await ask(text, how, groupOf(el));
+        // The user went on typing, or another look at the same text was
+        // quicker and has asked already.
+        if (textOf(el) !== text || questions.has(el)) continue;
         if (res.known.length > 0) {
           if (!(await change(el, res.known))) {
             notices.tell(`claimtag found ${names(res.known)} in this field and could not replace it here. Take it out before you send.`);
@@ -339,6 +355,7 @@ export default defineContentScript({
         }
         if (res.guesses.length === 0 && !res.unsure) {
           checked.set(el, text);
+          groups.delete(el);
           return changed;
         }
         const over = () => questions.delete(el);
@@ -373,7 +390,7 @@ export default defineContentScript({
     }
 
     async function maskAll(el: Field) {
-      const res = await ask(textOf(el), 'type');
+      const res = await ask(textOf(el), 'type', groupOf(el));
       const done = await change(el, [...res.known, ...res.guesses]);
       if (!done) notices.tell(`claimtag could not replace ${names([...res.known, ...res.guesses])} here. Take it out before you send.`);
       void checkField(el, 'type');
@@ -401,18 +418,36 @@ export default defineContentScript({
 
     // ---- sending -----------------------------------------------------------
 
+    // underWay says whether something still has to get into the page: it is
+    // being looked at, or the user is being asked about it.
+    const underWay = () => looking.size > 0 || notices.asking;
+
+    // mayGo says whether the page may send now. What was pasted, dropped or
+    // chosen before comes first: whoever presses Enter right after a paste
+    // means the message with it, and without this the page would get one half
+    // of it now and the other half into the empty field.
+    async function mayGo(list: () => Field[]): Promise<boolean> {
+      const slow = setTimeout(() => notices.tell('claimtag is still looking through what you put in here. It goes on by itself.'), 1500);
+      while (looking.size > 0) await Promise.allSettled(looking);
+      clearTimeout(slow);
+      const stopped = await Promise.all(list().map((el) => checkField(el, 'send')));
+      if (!stopped.includes(true) && !notices.asking) return true;
+      notices.shake(); // the user sees the question and sends again
+      return false;
+    }
+
     // Enter often sends the message. If the text changed since the last
     // check, Enter is held for the moment the check takes.
     on('keydown', (e) => {
       if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
       const path = e.composedPath();
       const el = editable(path);
-      if (!el || settled(el)) return;
+      if (!el || (settled(el) && !underWay())) return;
       hold(e);
       clearTimeout(timers.get(el));
       const { ctrlKey, metaKey, altKey } = e;
-      void checkField(el, 'send').then((stopped) => {
-        if (stopped) return notices.shake(); // the user sees the notice and sends again
+      void mayGo(() => [el]).then((ok) => {
+        if (!ok) return;
         const again = new KeyboardEvent('keydown', {
           key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true, ctrlKey, metaKey, altKey,
         });
@@ -429,24 +464,17 @@ export default defineContentScript({
       return [...fields].filter((el) => (!within || within.contains(el)) && !settled(el));
     }
 
-    async function allChecked(list: Field[]): Promise<boolean> {
-      const stopped = await Promise.all(list.map((el) => checkField(el, 'send')));
-      if (stopped.includes(true)) notices.shake();
-      return !stopped.includes(true);
-    }
-
     // A click can send, too, and no page says which button does. So while
-    // there is text that has not been checked, every click outside a field
-    // waits for the check.
+    // there is text that has not been checked, or something is under way,
+    // every click outside a field waits.
     on('click', (e) => {
       if (!e.isTrusted) return;
       const path = e.composedPath();
       if (editable(path)) return;
-      const list = open();
-      if (list.length === 0) return;
+      if (open().length === 0 && !underWay()) return;
       hold(e);
       const { button, buttons, clientX, clientY, screenX, screenY, ctrlKey, shiftKey, altKey, metaKey, detail } = e;
-      void allChecked(list).then((ok) => {
+      void mayGo(open).then((ok) => {
         if (!ok) return;
         give(path[0]!, new MouseEvent('click', {
           bubbles: true, cancelable: true, composed: true, view: window, button, buttons, clientX, clientY, screenX, screenY, ctrlKey, shiftKey, altKey, metaKey, detail,
@@ -458,11 +486,10 @@ export default defineContentScript({
     on('submit', (e) => {
       const form = e.composedPath()[0];
       if (!(form instanceof HTMLFormElement) || passing.has(form)) return;
-      const list = open(form);
-      if (list.length === 0) return;
+      if (open(form).length === 0) return;
       hold(e);
       const by = e.submitter;
-      void allChecked(list).then((ok) => {
+      void mayGo(() => open(form)).then((ok) => {
         if (!ok) return;
         passing.add(form);
         form.requestSubmit(by);

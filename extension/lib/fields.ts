@@ -1,6 +1,6 @@
 // The fields of a page: what stands in them, and how to change it so that
 // the page's own editor notices.
-import { cleanHtml } from './clean-html';
+import { cleanHtml, textAsHtml } from './clean-html';
 import { apply, inOrder, type Edit } from './edits';
 
 export type Field = HTMLElement;
@@ -189,30 +189,43 @@ export async function change(el: Field, list: Edit[]): Promise<boolean> {
   });
 }
 
-// plainOnly says whether a field takes no formatted text where the cursor is:
-// by its kind, by contenteditable="plaintext-only", or by a style that says so.
-function plainOnly(el: Field): boolean {
-  if (plain(el)) return true;
+// cursorPlace is the element that the cursor is in.
+function cursorPlace(el: Field): Element {
   const at = selectionIn(el)?.focusNode;
-  const inside = at && el.contains(at) ? (at instanceof Element ? at : at.parentElement) : null;
-  const place = inside ?? el;
+  return (at && el.contains(at) ? (at instanceof Element ? at : at.parentElement) : null) ?? el;
+}
+
+// plainOnly says whether no formatted text belongs in a place: because of
+// contenteditable="plaintext-only", or of a style that says the same.
+function plainOnly(place: Element): boolean {
   if (place.closest<HTMLElement>('[contenteditable]')?.contentEditable === 'plaintext-only') return true;
   return getComputedStyle(place).getPropertyValue('-webkit-user-modify') === 'read-write-plaintext-only';
 }
+
+// linesCount says whether a line break in the text is one on the screen, too.
+const linesCount = (place: Element) => !/^(normal|nowrap)?$/.test(getComputedStyle(place).whiteSpace);
 
 // insert puts text into a field at the cursor. html is the same text with its
 // format, in the words of the page that it was copied from. That page may mean
 // harm, and insertHTML runs what the browser's own paste would take out. So it
 // never gets html itself, only what cleanHtml makes of it.
+//
+// insertText makes a block of every line, and a page that asks for the text of
+// the field then gets all lines in one. The browser's own paste makes blocks
+// only where a line break in the text does not count. So elsewhere, and in
+// every field for plain text, the lines go in as they are.
 export function insert(el: Field, text: string, html?: string) {
   el.focus();
   const doc = el.ownerDocument;
-  if (html && !plainOnly(el)) {
+  if (!plain(el)) {
+    const place = cursorPlace(el);
+    const noFormat = plainOnly(place);
     try {
-      const clean = cleanHtml(html);
-      if (clean && doc.execCommand('insertHTML', false, clean)) return;
+      const formatted = html && !noFormat ? cleanHtml(html) : '';
+      const lines = text.includes('\n') && (noFormat || linesCount(place)) ? textAsHtml(text) : '';
+      if ((formatted || lines) && doc.execCommand('insertHTML', false, formatted || lines)) return;
     } catch {
-      /* a site can forbid it (Trusted Types): it gets the text without its format */
+      /* a site can forbid it (Trusted Types): then the text goes in without */
     }
   }
   if (doc.execCommand('insertText', false, text)) return;

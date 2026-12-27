@@ -8,6 +8,11 @@ export interface CheckRequest {
   text: string;
   how: How;
   name?: string; // the file's name, when the text is a file
+  left: string[]; // what in this text the user said to leave as it is
+  // What is found twice in one group is one find, and is noted once: in the
+  // forms of one paste, in the files of one drop, in a text that is looked at
+  // again while the user goes on typing. The page script draws the number.
+  group: number;
 }
 
 // Checked says what to change in the text that was asked about. The places
@@ -29,6 +34,7 @@ export interface CheckFile {
   name: string;
   data: string; // in base64: a message between the parts of an extension is JSON
   how: How;
+  group: number;
 }
 
 export interface CheckedFile {
@@ -59,6 +65,7 @@ export interface Recent {
   site: string;
   how: How;
   what: string; // a name and a mask or note, never an original
+  group: number;
 }
 
 export interface SetAllowed {

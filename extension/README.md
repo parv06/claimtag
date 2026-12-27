@@ -11,7 +11,9 @@ Keeps secrets out of web pages: it masks them as you paste, type, drop or attach
 | Paste, drop or attach a file of plain text (up to 8 MB) | The page gets a masked copy | You are asked: a masked copy, the file as it is, or neither |
 | The same with a zip or tar archive, a Word, Excel, PowerPoint or OpenDocument file, a database, a program (up to 32 MB) | You are asked: the file as it is, or not at all. Nothing can be masked inside such a file | The same |
 
-Enter, and a click anywhere outside the field, wait while a changed text is checked. While a question is open, neither sends the text.
+Enter, and a click anywhere outside the field, wait while a changed text is checked, and while something that you pasted, dropped or chose is looked at. So a message goes with what you have just put into it. While a question is open, neither sends anything: answer it, then send again.
+
+What claimtag has to say stands at the top right of the page. A notice goes after a few seconds, and a click goes through it to the page. A question stays until you answer it.
 
 The page is given a paste or a file only after the check, and then in a form with the masks in it. The original is in nothing that the page can read. The exceptions are fields for a password or a number: they are left alone.
 
