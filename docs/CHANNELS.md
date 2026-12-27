@@ -74,7 +74,7 @@ An AI tool runs commands with your rights. What it can read it can send, to any 
 ## Chat pages
 
 - **Closed:** the browser extension masks what you paste, type, drop or attach before the page has it, on the chat sites of its list, or on every site if you turn that on. It asks you about what looks like a secret and is not in the vault. It works without a vault as well, and then finds less.
-- **Open:** sites that are not on the list. Pictures, PDFs, archives with a password. A site that reads the keys one by one as you type. A desktop app of the same service: no extension runs there. A browser without the extension, and the one on your phone.
+- **Open:** sites that are not on the list. Fields for a password or a number, which are left alone. Pictures, PDFs, archives with a password. A site that reads the keys one by one as you type. A desktop app of the same service: no extension runs there. A browser without the extension, and the one on your phone.
 - **Do:** paste and do not type. What is pasted is checked before the page gets it.
 
 No test runs against a real chat site, and Firefox and Edge were not tried. The [extension's page](../extension/README.md) says what was.
