@@ -1,9 +1,9 @@
 // Package keyseal wraps the vault's data key.
 //
 // The vault never stores its data key in clear. It hands the key to a Sealer
-// and stores what comes back. Version 1 has one Sealer, which derives a
-// wrapping key from a passphrase. A Sealer bound to a TPM chip can be added
-// later without changing the vault.
+// and stores what comes back. There are two: Passphrase derives a wrapping key
+// from the passphrase, and Chip needs this machine's TPM chip or the recovery
+// key as well.
 //
 // The exact construction is written in docs/CRYPTO.md.
 package keyseal

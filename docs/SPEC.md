@@ -4,7 +4,7 @@ Status: version 0.1. This describes what is built. Where the code and this text 
 
 ## 1. Purpose
 
-Project files hold masks. Originals live in one local vault and leave it only inside an HTTPS request to a destination the owner bound them to, or through an explicit `reveal`. Limits are in `THREAT-MODEL.md`.
+Project files hold masks. Originals live in one local vault. One leaves it only for a destination that the owner bound it to (inside an HTTPS request, or in the login to a PostgreSQL server over TLS), or when the owner asks for it with the passphrase (`reveal`, `clipboard copy`). Limits are in `THREAT-MODEL.md`.
 
 ## 2. Parts and what each may hold
 
@@ -72,21 +72,21 @@ A secret without a binding is never sent anywhere by the broker.
 
 One file. Summary here; the exact construction is in `docs/CRYPTO.md`.
 
-- A random 256-bit **data key** encrypts each record separately with an authenticated cipher **(proposal: AES-256-GCM, random 96-bit nonce per write)**. The associated data binds the record to its `id`, the vault's identifier and the format version, so records cannot be swapped between positions or vaults.
-- The data key is wrapped by `keyseal`. The only backend in version 1 derives a wrapping key from the passphrase with Argon2id (parameters from RFC 9106, stored in the header) and wraps with the same authenticated cipher.
+- A random 256-bit **data key** encrypts each record separately with an authenticated cipher (AES-256-GCM, a random 96-bit nonce for each write). The associated data binds the record to its `id`, the vault's identifier and the format version, so records cannot be swapped between positions or vaults.
+- The data key is wrapped by a sealer of `keyseal`. The usual one derives a wrapping key from the passphrase with Argon2id (parameters from RFC 9106, stored in the header) and wraps with the same authenticated cipher.
 - Non-secret fields are kept in clear but authenticated, so `list` and `status` data cannot be changed without detection.
 - Writes are atomic: write a new file, sync, rename. No backup copy is kept.
 - File mode `0600`, folder mode `0700`.
 
-`keyseal` interface (sketch):
+The interface of `keyseal`:
 
     type Sealer interface {
-        Seal(dataKey []byte) (wrapped []byte, err error)
-        Unseal(wrapped []byte) (dataKey []byte, err error)
         Kind() string   // "passphrase-argon2id", or "tpm2+passphrase-argon2id"
+        Seal(dataKey, context []byte) (wrapped []byte, err error)
+        Unseal(wrapped, context, dst []byte) (dataKey []byte, err error)
     }
 
-Two sealers exist. The first needs the passphrase. The second (`claimtag tpm bind`, Linux) needs the passphrase and, with it, either a secret that only this machine's TPM 2.0 chip gives out or a recovery key that the owner wrote down; a copy of the vault file then opens on no other machine. `Vault.Rekey` moves a vault from one to the other and changes the passphrase: it makes a new data key and encrypts every secret again. The construction, and what the binding does not give, is in `docs/CRYPTO.md`.
+`context` is authenticated with the key, so that a wrapped key cannot be moved to another vault. Two sealers exist. The first needs the passphrase. The second (`claimtag tpm bind`, Linux) needs the passphrase and, with it, either a secret that only this machine's TPM 2.0 chip gives out or a recovery key that the owner wrote down; a copy of the vault file then opens on no other machine. `Vault.Rekey` moves a vault from one to the other and changes the passphrase: it makes a new data key and encrypts every secret again. The construction, and what the binding does not give, is in `docs/CRYPTO.md`.
 
 In the daemon: the process is marked non-dumpable, core dumps are disabled and key memory is locked. The data key is dropped after an idle time (lock), after which the passphrase is needed again.
 
@@ -204,14 +204,16 @@ Request: `http://127.0.0.1:<port>/<alias>/<rest>` with the mask in the bound hea
 
 Checks, in order. Any failure is a refusal with a short reason, and is logged:
 
-1. The `Host` header is exactly the broker's own address.
-2. There is no `Origin` header.
-3. The alias exists.
-4. The bound header holds a mask that belongs to that alias's secret.
-5. The method is in the binding's list, and so is a method asked for in its place by an override header or `_method` in the query.
-6. The path has no `.` or `..` segment, also not one hidden before a `;`, and starts with the binding's prefix.
-
-7. The address, the headers and the body hold no original of a secret that is bound to another host, or to none. The first megabyte of a body is read before the host is called; a longer one is searched while it is passed on, and broken off before the original is out.
+1. The operating system says which user the caller is, and that user is the vault's owner.
+2. The request is made for the broker: it is none for a proxy (`CONNECT`, or a full address in the first line), and its `Host` header is exactly the broker's own address.
+3. It does not come from a web page: there is no `Origin` header and no `Sec-Fetch-Site`.
+4. The path can be read in one way only. It has no `.` or `..` segment, also not one hidden before a `;`, and no encoded dot, slash or backslash.
+5. The vault is unlocked.
+6. The alias exists.
+7. The method is in the binding's list, and so is a method asked for in its place by an override header or `_method` in the query. The path starts with the binding's prefix.
+8. The host is not one that this caller has to reach through its gate (see "Gates").
+9. The bound header is there once and holds the mask of that alias's secret, behind the binding's scheme if it has one.
+10. The address, the headers and the body hold no original of a secret that is bound to another host, or to none. The first megabyte of a body is read before the host is called; a longer one is searched while it is passed on, and broken off before the original is out.
 
 Then the broker builds the outgoing request to `scheme://host/<rest>`, puts the original in the header, opens the TLS connection itself with the system's certificate store and normal checks, and streams the answer back.
 
