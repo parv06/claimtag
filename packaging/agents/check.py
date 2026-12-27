@@ -172,6 +172,9 @@ def signed_in(standin, kind):
 
 
 def fresh_project():
+    # Claude Code keeps what a command in the background printed. A scenario that
+    # looks for such files must not find those of another one.
+    shutil.rmtree("/tmp/claude-1000", ignore_errors=True)
     shutil.rmtree(PROJECT, ignore_errors=True)
     os.makedirs(PROJECT)
     os.chown(PROJECT, 1000, 1000)
