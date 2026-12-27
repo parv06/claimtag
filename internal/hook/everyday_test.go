@@ -355,6 +355,8 @@ func TestTooLateIsRefused(t *testing.T) {
 		{"claude-code", "", `{"hook_event_name":"UserPromptSubmit","cwd":` + in + `,"prompt":"hello"}`, `"decision":"block"`, "deny-late:refused:a prompt could not be checked in 30ms"},
 		{"claude-code", "", `{"hook_event_name":"PostToolUse","cwd":` + in + `,"tool_name":"Bash","tool_input":{"command":"ls"},"tool_response":{"stdout":"x"}}`, "", ""},
 		{"copilot", "userPromptTransformed", `{"cwd":` + in + `,"transformedPrompt":"hello"}`, "", ""},
+		// Codex keeps the text of a refused prompt, and a recap could send it.
+		{"codex", "", `{"hook_event_name":"UserPromptSubmit","cwd":` + in + `,"prompt":"hello"}`, "Codex keeps the text of this prompt", "deny-late:refused:a prompt could not be checked in 30ms"},
 	} {
 		v := &slowVault{}
 		out := Run(c.agent, []byte(c.event), Hint{Event: c.name}, v, policy)

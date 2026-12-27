@@ -8,7 +8,33 @@ import (
 	"testing"
 
 	"claimtag/internal/hook"
+	"claimtag/internal/paths"
 )
+
+// A list that is there and cannot be read protects less than its owner asked
+// for. The owner is told so at the start of a session, and the log says it, too.
+func TestProtectedListThatCannotBeRead(t *testing.T) {
+	home := atHome(t)
+	t.Setenv("CLAIMTAG_HOME", filepath.Join(home, "claimtag"))
+	list := paths.Resolve().Protected
+	if err := os.MkdirAll(list, 0o700); err != nil { // nobody can read a folder as a list, root neither
+		t.Fatal(err)
+	}
+	for _, want := range []bool{true, false} {
+		v := &quietVault{}
+		d := hook.Decide(hook.Event{Kind: hook.SessionStart, Cwd: home}, v, policy())
+		const says = "the list of protected paths could not be read, so the paths in it are not protected now"
+		if got := strings.Contains(d.Warn, says) && strings.Contains(d.Warn, "claimtag doctor"); got != want {
+			t.Errorf("cannot be read: %v, the owner is told %q", want, d.Warn)
+		}
+		if got := strings.Contains(strings.Join(v.notes, "\n"), "session-start error "+says); got != want {
+			t.Errorf("cannot be read: %v, the log says %q", want, v.notes)
+		}
+		if err := os.RemoveAll(list); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
 
 // The owner adds paths to the protected list, takes them off, and does the same
 // with the files in which other programs keep logins.

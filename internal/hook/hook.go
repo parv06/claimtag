@@ -175,6 +175,9 @@ type Vault interface {
 type Policy struct {
 	Home      string
 	Protected []string // absolute paths, with every link in them followed
+	// Unread says why the owner's own list of protected paths could not be
+	// read. Only the paths that are protected for everybody are left then.
+	Unread string
 	// Logins are the files in which other programs keep logins: see logins.go.
 	Logins []string
 	logins *loginIndex
@@ -1172,6 +1175,10 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 			note += fmt.Sprintf("\nStatus: active, %d secret(s) protected.", n)
 		}
 		v.Note("session-start", "ok", ev.Lacks)
+		if p.Unread != "" {
+			v.Note("session-start", "error", p.Unread)
+			ev.Warning = strings.TrimSpace(ev.Warning + " claimtag: " + p.Unread + ". 'claimtag doctor' says what helps.")
+		}
 		quiet(ev, Decision{}, v, p)
 		return Decision{Context: note, Warn: ev.Warning}
 
@@ -1679,8 +1686,8 @@ func Run(agent string, raw []byte, hint Hint, v Vault, p Policy) (out Answer) {
 		advice = "Send it again, or send less at once. If that does not help, start a new session: this one may have grown too long to be looked through in that time."
 	}
 	v.Note("deny-late", "refused", fmt.Sprintf("%s could not be checked in %v", tool, limit))
-	return a.Render(ev, Decision{Deny: true, Reason: fmt.Sprintf(
-		"claimtag: %s could not be checked in %v, so it is refused. %s", what, limit, advice)})
+	return a.Render(ev, ev.stays(Decision{Deny: true, Reason: fmt.Sprintf(
+		"claimtag: %s could not be checked in %v, so it is refused. %s", what, limit, advice)}))
 }
 
 // The time that a decision may take. The set-ups give a hook 10 seconds before

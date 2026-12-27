@@ -162,8 +162,12 @@ func (c *vaultClient) Status() (mcp.Status, error) {
 func policy() hook.Policy {
 	home, _ := os.UserHomeDir()
 	cwd, _ := os.Getwd()
-	registered := hook.ReadRegistered(paths.Resolve().Protected)
-	return hook.NewPolicy(home, append(registered, ownDirs(paths.Resolve(), home, cwd)...))
+	registered, err := registeredIn(paths.Resolve().Protected)
+	p := hook.NewPolicy(home, append(registered, ownDirs(paths.Resolve(), home, cwd)...))
+	if err != nil {
+		p.Unread = err.Error()
+	}
+	return p
 }
 
 // ownDirs are claimtag's own folders: the vault, the log, the list of
