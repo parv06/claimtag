@@ -1216,10 +1216,13 @@ func lasting(program string) error {
 			return errors.New("this claimtag was started from a download folder that is emptied from time to time (" + program + "). " + install)
 		}
 	}
-	project, _, inside := strings.Cut(slashed, "/node_modules/")
-	if _, err := os.Stat(filepath.Join(filepath.FromSlash(project), "package.json")); inside && err == nil && !strings.Contains(project+"/", "/global/") ||
-		strings.Contains(slashed, "/.venv/") {
-		return errors.New("this claimtag belongs to one project (" + program + ") and goes when its folder of packages is made anew. " + install)
+	home, _ := os.UserHomeDir() // what lies there directly is for all projects
+	for _, of := range []struct{ packages, sign string }{{"/node_modules/", "package.json"}, {"/.venv/", ".venv"}} {
+		at, _, inside := strings.Cut(slashed, of.packages)
+		project := filepath.FromSlash(at)
+		if _, err := os.Stat(filepath.Join(project, of.sign)); inside && err == nil && project != home && !strings.Contains(at+"/", "/global/") {
+			return errors.New("this claimtag belongs to one project (" + program + ") and goes when its folder of packages is made anew. " + install)
+		}
 	}
 	if !startsUs.MatchString(program + " hook --agent ") {
 		return errors.New("this program is " + program + ", and claimtag knows its own hooks by a program called claimtag. It could not take them out again. Give the program that name and run this command again")
