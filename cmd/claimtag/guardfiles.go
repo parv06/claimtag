@@ -100,9 +100,15 @@ func (g *guardFiles) build() {
 	g.order = slices.Sorted(maps.Keys(g.exact))
 	for _, dir := range filepath.SplitList(g.getenv("PATH")) {
 		if filepath.IsAbs(dir) {
-			g.path = append(g.path, hook.PathKey(filepath.Clean(dir)))
+			g.path = append(g.path, placeKeys(dir)...)
 		}
 	}
+}
+
+// placeKeys are the names of a folder in the form in which paths are compared:
+// as it is written, and with the links in it followed.
+func placeKeys(dir string) []string {
+	return []string{hook.PathKey(filepath.Clean(dir)), hook.PathKey(hook.Physical(filepath.Clean(dir)))}
 }
 
 // isProgram says whether a file would be started as claimtag: the program that

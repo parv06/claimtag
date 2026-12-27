@@ -38,6 +38,32 @@ func guardedHome(t *testing.T) (project scope, home scope, g *guardFiles) {
 	return project, home, newGuard(home.dir)
 }
 
+// A folder in which programs are looked for may be reached through a link, as
+// all below /tmp and /var is on a Mac.
+func TestProgramFolderBehindALink(t *testing.T) {
+	dir := hook.Physical(t.TempDir())
+	real, link := filepath.Join(dir, "real"), filepath.Join(dir, "bin")
+	if err := os.Mkdir(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip("links cannot be made here")
+	}
+	for _, listed := range []string{real, link} {
+		g := newGuard(dir)
+		g.getenv = func(name string) string { return map[string]string{"PATH": listed}[name] }
+		p := hook.NewPolicy(dir, nil)
+		p.Guard = g
+		for _, folder := range []string{real, link} {
+			ev := hook.Event{Kind: hook.PreTool, Tool: "Write", Cwd: dir, Paths: []string{filepath.Join(folder, "claimtag")}, Texts: []string{"x"}}
+			ev.Input = map[string]any{"file_path": filepath.Join(folder, "claimtag"), "content": "x"}
+			if d := hook.Decide(ev, &quietVault{}, p); !d.Deny && (folder == listed || hook.Physical(link) == real) {
+				t.Errorf("PATH has %s, and %s was written to", filepath.Base(listed), filepath.Base(folder))
+			}
+		}
+	}
+}
+
 // Every file that "claimtag agents install" writes is one that an AI tool may
 // not take claimtag's hooks out of, in the home folder and in a project.
 func TestGuardKnowsEveryHookFile(t *testing.T) {
@@ -385,7 +411,7 @@ func TestGuardAgainstTheTool(t *testing.T) {
 
 	program, _ := os.Executable()
 	folder := t.TempDir()
-	g.path = append(g.path, hook.PathKey(folder))
+	g.path = append(g.path, placeKeys(folder)...)
 	os.WriteFile(filepath.Join(project.dir, "off.json"), []byte(`{"disableAllHooks":true}`), 0o600)
 	refused := []call{
 		{"Write", map[string]any{"file_path": settings, "content": `{"model":"opus"}`}},
