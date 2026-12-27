@@ -403,6 +403,7 @@ func (d *doctor) agents() {
 		if d.hooked(name) {
 			d.switches(name)
 			d.aside(name)
+			d.replaced(name)
 			continue
 		}
 		level := "warn"
@@ -525,6 +526,24 @@ func (d *doctor) switches(name string) {
 				default:
 					d.add("warn", title+": the setting "+one.set+" in "+path+" keeps claimtag's hooks from running", "Take that setting out of the file.")
 				}
+			}
+		}
+	}
+}
+
+// replaced reports a file that takes the place of the plugin in the owner's own
+// settings, because it bears the same name.
+func (d *doctor) replaced(name string) {
+	for _, at := range d.scopes() {
+		for _, rel := range hookSetups[name].replaces {
+			rest, own := strings.CutPrefix(rel, ".config/")
+			path := at.in(rel)
+			if own {
+				path = filepath.Join(at.movable("XDG_CONFIG_HOME", ".config"), filepath.FromSlash(rest))
+			}
+			if own == at.user && d.exists(path) {
+				d.add("warn", installers[name].title+": "+path+" has the name of claimtag's plugin, and "+installers[name].title+" takes it in the place of the one in your own settings",
+					"Look at what is in the file. Give it another name, or take it away.")
 			}
 		}
 	}

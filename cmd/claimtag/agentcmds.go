@@ -214,6 +214,9 @@ func cmdHook(args []string) error {
 			event = rest[:j]
 		}
 	}
+	if event == "" {
+		event = hook.Asked(*agent, raw)
+	}
 	cwd, _ := os.Getwd()
 	dropProjectVariables(cwd)
 	// The answer goes out before anything is written to the audit log. A
@@ -237,6 +240,7 @@ func cmdHook(args []string) error {
 		p.Guard = newGuard(p.Home)
 		p.Setting = settingFile(p.Home)
 		p.Personal = personal
+		p.Clean = cleaner(client, p)
 		out = hook.Run(*agent, raw, hint, client, p)
 	}
 	if len(out.Stdout) > 0 {

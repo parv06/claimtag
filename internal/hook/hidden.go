@@ -22,18 +22,30 @@ import (
 const maxGuess = 8 << 20
 
 func newMasking(ev Event, v Vault, p Policy) *masking {
-	m := &masking{ev: ev, policy: p, vault: v, hider: &detect.Hider{Keep: v.IsMask}, left: maxGuess}
+	m := &masking{ev: ev, policy: p, vault: v, hider: &detect.Hider{Keep: v.IsMask}, left: maxGuess, off: p.KnownOnly || ev.Own}
+	m.opt = detect.Options{Depth: detect.DefaultDepth, Personal: p.Personal}
+	m.comesFrom(ev)
+	return m
+}
+
+// comesFrom says which call the text is from that is looked at next.
+func (m *masking) comesFrom(ev Event) {
 	file := outputFile(ev)
 	where := file
 	if where == "" && len(ev.Paths) == 1 { // the folder of a search
 		where = ev.Paths[0]
 	}
-	m.off, m.aside = p.KnownOnly || ev.Own, setAside(ev, where)
-	m.opt = detect.Options{Name: file, Depth: detect.DefaultDepth, Personal: p.Personal}
+	m.aside, m.opt.Name = setAside(ev, where), file
 	if m.is = detect.Whole; detect.PrintsSecret(ev.Command) {
 		m.is = detect.Secret
 	}
-	return m
+}
+
+// tooMuch writes into the log that a prompt was too large to be checked whole.
+func (m *masking) tooMuch() {
+	if m.unchecked > 0 || m.unguessed > 0 {
+		m.vault.Note("check-prompt", "error", fmt.Sprintf("a prompt of more than %d MiB was not checked in full", maxGuess>>20))
+	}
 }
 
 // wholeField are the names under which AI tools give all of what a command or a
@@ -76,6 +88,14 @@ func (m *masking) look(v any, name string, depth int) {
 		if media(t) {
 			return
 		}
+		if m.ev.Part != nil {
+			if call, ok := m.ev.Part(t); ok {
+				opt, is, aside := m.opt, m.is, m.aside
+				call.Cwd = m.ev.Cwd
+				m.comesFrom(call)
+				defer func() { m.opt, m.is, m.aside = opt, is, aside }()
+			}
+		}
 		pair := pairName(t)
 		keys := make([]string, 0, len(t))
 		for k := range t {
@@ -105,7 +125,9 @@ func media(o map[string]any) bool {
 			return true
 		}
 	}
-	return false
+	// A file that goes with an answer of OpenCode or Kilo Code.
+	kind, address := str(o, "mime"), str(o, "url")
+	return kind != "" && !strings.HasPrefix(kind, "text/") && strings.HasPrefix(address, "data:"+kind)
 }
 
 // pairName returns the name of an object that gives a name in one field and
@@ -257,18 +279,29 @@ func passing(ev Event, v Vault, p Policy) Decision {
 	m := newMasking(ev, v, p)
 	m.is = detect.Message
 	masked, _ := m.all(ev.Prompt).(string)
-	if m.unchecked > 0 || m.unguessed > 0 {
-		v.Note("check-prompt", "error", fmt.Sprintf("a prompt of more than %d MiB was not checked in full", maxGuess>>20))
-	}
+	m.tooMuch()
 	d := Decision{Found: m.found, Hidden: m.hider.Used()}
-	if len(d.Found) == 0 && m.hider.Places == 0 {
-		return Decision{}
-	}
 	if ev.Fixed {
-		v.Note("see-prompt", "error", wentOut("the prompt", d))
+		if len(d.Found) > 0 || m.hider.Places > 0 {
+			v.Note("see-prompt", "error", wentOut("the prompt", d))
+		}
 		return Decision{}
 	}
-	v.Note("mask-prompt", "ok", "the prompt held "+batchLog(d))
+	stay, notes, files := attachments(ev, v, p)
+	if len(d.Found) == 0 && m.hider.Places == 0 && len(notes) == 0 {
+		return Decision{}
+	}
+	if len(d.Found) > 0 || m.hider.Places > 0 {
+		v.Note("mask-prompt", "ok", "the prompt held "+batchLog(d))
+	}
+	if len(notes) > 0 {
+		masked = strings.TrimLeft(strings.Join(append([]string{masked}, notes...), "\n\n"), "\n")
+		d.Stay = stay
+		if held := batchLog(files); held != "" {
+			v.Note("mask-prompt", "ok", "a file was taken out of the prompt that held "+held)
+		}
+		d.Found, d.Hidden = append(d.Found, files.Found...), append(d.Hidden, files.Hidden...)
+	}
 	d.Replaced, d.Output, d.OutputText = true, masked, masked
 	return d
 }

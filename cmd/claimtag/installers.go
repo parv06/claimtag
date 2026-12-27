@@ -20,6 +20,16 @@ func lines(l ...string) func(string) []string { return func(string) []string { r
 // onlyWarned is for the tools that let no hook change what a tool printed.
 const onlyWarned = "tool output cannot be changed: when it holds a secret, the model has it already. claimtag tells the model not to repeat it and writes the secret's name into the log."
 
+// What a plugin cannot do, in the words for a set-up in a project and in the
+// owner's own settings.
+const (
+	pictures   = "claimtag does not look into pictures, PDF files and other files that are no text."
+	ampLimits  = "a plugin cannot change what you typed: a prompt with a secret is stopped before the model works on it. Whether Amp's servers have the message by then is not written on Amp's pages. It stays in the thread, so edit it or start a new one."
+	ampServer  = "tools that run on Amp's servers ask no plugin: MCP servers that are connected in Amp's settings, code_exec, skill, read_thread and a few more. MCP servers in your settings file on this machine do."
+	clineWhere = "Cline loads plugins in its CLI, its SDK and Kanban. The extensions for VS Code and JetBrains IDEs load none: for those give Cline the address of a gate (docs/GATE.md)."
+	clineTime  = "Cline gives a plugin three seconds and then carries on without it, so claimtag gives up before that and refuses. A secret in Cline's instructions, for example from a rules file, stops the request: no plugin can change them."
+)
+
 var installers = map[string]installer{
 	"claude-code": {
 		title: "Claude Code",
@@ -183,6 +193,56 @@ var installers = map[string]installer{
 			"the Augment plugins for VS Code and JetBrains IDEs read these settings too.",
 		},
 	},
+	"opencode": {
+		title: "OpenCode",
+		how:   "a plugin in .opencode/plugins, for versions 1 and 2",
+		notes: []string{
+			pictures,
+			"OpenCode 1 loads the plugin when it starts, so restart it. In OpenCode 1 the request for a session's title can hold the output of a command that you typed with !, because no plugin sees that request in full.",
+			"in a project the plugin does not fail closed: if the claimtag command is missing, crashes or runs out of time, OpenCode carries on. A plugin in your own settings does ('claimtag agents install opencode --user').",
+		},
+		userNotes: []string{
+			pictures,
+			"OpenCode 1 loads the plugin when it starts, so restart it. In OpenCode 1 the request for a session's title can hold the output of a command that you typed with !, because no plugin sees that request in full.",
+			"a project can switch plugins off in its own opencode.json. 'claimtag doctor', run in the project, tells you.",
+		},
+	},
+	"kilo": {
+		title: "Kilo Code",
+		how:   "a plugin in .kilo/plugin, for the CLI and the VS Code extension",
+		notes: []string{
+			pictures,
+			"the request for a session's title can hold the output of a command that you typed with !, because no plugin sees that request in full.",
+			"in a project the plugin does not fail closed: if the claimtag command is missing, crashes or runs out of time, Kilo Code carries on. A plugin in your own settings does ('claimtag agents install kilo --user').",
+		},
+		userNotes: []string{
+			pictures,
+			"the request for a session's title can hold the output of a command that you typed with !, because no plugin sees that request in full.",
+			"with KILO_PURE=1 or --pure Kilo Code starts without any plugin.",
+		},
+	},
+	"amp": {
+		title: "Amp",
+		how:   "a plugin in .amp/plugins",
+		notes: []string{
+			ampLimits, ampServer,
+			"in a project the plugin does not fail closed: if the claimtag command is missing, crashes or runs out of time, Amp carries on. A plugin in your own settings does ('claimtag agents install amp --user').",
+		},
+		userNotes: []string{
+			ampLimits, ampServer,
+			"a project can put a plugin of its own in the place of this one, under the same name. 'claimtag doctor', run in the project, tells you.",
+			"in a thread that Amp runs on another machine (an orb) this plugin is not there.",
+		},
+	},
+	"cline": {
+		title: "Cline",
+		how:   "a plugin in .cline/plugins, for the CLI, the SDK and Kanban",
+		notes: []string{
+			clineWhere, clineTime,
+			"in a project the plugin does not fail closed: if the claimtag command is missing, crashes or runs out of time, Cline carries on. A plugin in your own settings does ('claimtag agents install cline --user').",
+		},
+		userNotes: []string{clineWhere, clineTime},
+	},
 	"trae": {
 		title: "Trae",
 		how:   "hooks in .trae/hooks.json",
@@ -216,6 +276,10 @@ var closing = map[string]struct {
 	"crush":       {"the tool call", true, false},
 	"auggie":      {"the tool call", false, true},
 	"trae":        {"the prompt or the tool call", false, true},
+	"opencode":    {"the prompt, the tool call or the request", true, false},
+	"kilo":        {"the prompt, the tool call or the request", true, false},
+	"amp":         {"the prompt or the tool call", true, false},
+	"cline":       {"the tool call or the request", true, false},
 }
 
 // whenGone says what a tool does when claimtag cannot do its work.

@@ -157,7 +157,7 @@ var localSearch = map[string]bool{
 	"grep": true, "glob": true, "rg": true, "ripgrep": true, "find": true, "tree": true,
 	"search_file_content": true, "grep_search": true, "file_search": true, "codebase_search": true,
 	"glob_file_search": true, "find_files": true, "search_files": true, "directory_tree": true,
-	"findfiles": true, "searchfiles": true, "find_by_name": true, "semantic_search": true,
+	"findfiles": true, "searchfiles": true, "find_by_name": true, "semantic_search": true, "search_codebase": true,
 }
 
 // searches says what a tool's name tells about it. local: it is one of the

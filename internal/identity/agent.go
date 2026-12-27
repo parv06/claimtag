@@ -58,6 +58,7 @@ var aiToolPaths = map[string]string{
 	"/@augmentcode/auggie/":        "Auggie",
 	"/@kilocode/cli/":              "Kilo Code",
 	"/kilocode.kilo-code-":         "Kilo Code",
+	"/node_modules/cline/":         "Cline",
 	"/saoudrizwan.claude-dev-":     "Cline",
 	"/anthropic.claude-code-":      "Claude Code",
 	"/github.copilot-chat-":        "GitHub Copilot",

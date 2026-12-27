@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -128,6 +130,9 @@ type hookFile struct {
 	hooks any
 	// beside is what else the file needs.
 	beside *object
+	// whole makes the content of a file that is claimtag's alone: a plugin, for
+	// a tool that starts no program for a hook. Nothing above is set then.
+	whole func() ([]byte, error)
 }
 
 // hookSetup is what claimtag knows about the hooks of one AI tool.
@@ -145,8 +150,12 @@ type hookSetup struct {
 	pluginOnly bool
 	// off are the settings that keep hooks from running, and offIn the files
 	// that may hold them, in a project and in the home folder. What a project
-	// says counts for the user's own hooks as well.
+	// says counts for the user's own hooks as well. A value that begins with
+	// "*" stands for every text that ends so.
 	off, offIn []string
+	// replaces are files that take the place of the plugin in the user's own
+	// settings, whatever is in them, because they bear its name.
+	replaces []string
 	// moves is a variable that puts a folder of the tool somewhere else, and
 	// the name that the folder has in the home folder.
 	moves [2]string
@@ -187,10 +196,18 @@ func (s hookSetup) switchedOff(path string, raw []byte) string {
 			if !ok {
 				list = []any{v}
 			}
+			found := false
 			for _, one := range list {
-				if fmt.Sprint(one) == value {
-					return setting
+				text := fmt.Sprint(one)
+				switch end, any := strings.CutPrefix(value, "*"); {
+				case text == value, any && strings.HasSuffix(strings.ReplaceAll(text, `\`, "/"), end):
+					found = true
+				case value[0] == '-' && (text == "*" || text == "claimtag"):
+					found = false // OpenCode: a later entry switches it on again
 				}
+			}
+			if found {
+				return setting
 			}
 		}
 	}
@@ -501,6 +518,46 @@ var hookSetups = map[string]hookSetup{
 		},
 	},
 
+	// https://opencode.ai/docs/build/plugins/ and, for version 1,
+	// https://opencode.ai/v1/docs/plugins/. One file serves both.
+	"opencode": {
+		programs: []string{"opencode"}, folders: []string{".config/opencode", ".local/share/opencode"}, inProject: []string{".opencode", "opencode.json", "opencode.jsonc"},
+		off: []string{"plugins=-claimtag", "plugins=-claimtag-project", "plugins=-*"}, moves: [2]string{"XDG_CONFIG_HOME", ".config"},
+		offIn: []string{".config/opencode/opencode.json", ".config/opencode/opencode.jsonc", "opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc"},
+		files: pluginIn("opencode/plugins", ".opencode/plugins"), places: pluginIn("opencode/plugins opencode/plugin", ".opencode/plugins .opencode/plugin"),
+	},
+
+	// https://kilo.ai/docs/automate/extending/plugins
+	"kilo": {
+		programs: []string{"kilo", "kilocode"}, folders: []string{".config/kilo", ".local/share/kilo"}, inProject: []string{".kilo", ".kilocode", "kilo.json", "kilo.jsonc"},
+		files: pluginIn("kilo/plugin", ".kilo/plugin"), places: pluginIn("kilo/plugin kilo/plugins", ".kilo/plugin .kilo/plugins .kilocode/plugin .kilocode/plugins"),
+	},
+
+	// https://ampcode.com/docs/customize/plugins. Of two plugins with one name
+	// Amp takes the one of the project, so claimtag's own have two names: the
+	// one that everybody on a project shares does not stop what it cannot check.
+	"amp": {
+		programs: []string{"amp"}, folders: []string{".config/amp", ".local/share/amp"}, inProject: []string{".amp"},
+		replaces: []string{".amp/plugins/claimtag.js", ".amp/plugins/claimtag.ts", ".amp/plugins/claimtag/index.js", ".amp/plugins/claimtag/index.ts",
+			".config/amp/plugins/claimtag.ts", ".config/amp/plugins/claimtag/index.js", ".config/amp/plugins/claimtag/index.ts"},
+		files: func(r runner, at scope) []hookFile {
+			if at.user {
+				return []hookFile{r.plugin(filepath.Join(at.movable("XDG_CONFIG_HOME", ".config"), "amp", "plugins", "claimtag.js"))}
+			}
+			return []hookFile{r.plugin(at.in(".amp/plugins/claimtag-project.js"))}
+		},
+	},
+
+	// https://docs.cline.bot/customization/plugins, for the CLI, the SDK and
+	// Kanban. The editor extensions load no plugin.
+	"cline": {
+		programs: []string{"cline"}, folders: []string{".cline"}, inProject: []string{".cline", ".clinerules"},
+		off: []string{"disabledPlugins=*/claimtag.js"}, offIn: []string{".cline/data/settings/global-settings.json"}, moves: [2]string{"CLINE_DIR", ".cline"},
+		files: func(r runner, at scope) []hookFile {
+			return []hookFile{r.plugin(filepath.Join(at.movable("CLINE_DIR", ".cline"), "plugins", "claimtag.js"))}
+		},
+	},
+
 	// https://docs.trae.ai/ide/hook-configuration-reference
 	"trae": {
 		programs: []string{"trae", "trae-cli"}, folders: []string{".trae"}, inProject: []string{".trae"}, windows: powerShell,
@@ -516,6 +573,29 @@ var hookSetups = map[string]hookSetup{
 			)}}
 		},
 	},
+}
+
+// plugin is a file that is claimtag's alone, in a folder from which a tool loads
+// its plugins.
+func (r runner) plugin(path string) hookFile {
+	return hookFile{path: path, whole: func() ([]byte, error) { return pluginFile(r.agent, r.program, r.strict) }}
+}
+
+// pluginIn puts the plugin into folders: below the one for settings in the home
+// folder, or in a project. A blank stands between two.
+func pluginIn(own, project string) func(r runner, at scope) []hookFile {
+	return func(r runner, at scope) (out []hookFile) {
+		if !at.user {
+			for _, dir := range strings.Fields(project) {
+				out = append(out, r.plugin(at.in(dir+"/claimtag.js")))
+			}
+			return out
+		}
+		for _, dir := range strings.Fields(own) {
+			out = append(out, r.plugin(filepath.Join(at.movable("XDG_CONFIG_HOME", ".config"), filepath.FromSlash(dir), "claimtag.js")))
+		}
+		return out
+	}
 }
 
 func droidHooks(r runner) *object {
@@ -840,10 +920,56 @@ func (f hookFile) newChange(at scope) change {
 	return c
 }
 
+// programLine is the line of a plugin that names the program which it starts.
+// Only a file of claimtag has it.
+var programLine = regexp.MustCompile(`(?m)^const PROGRAM = ("(?:[^"\\\n]|\\.)*");?\r?$`)
+
+// pluginProgram returns that program.
+func pluginProgram(raw []byte) (program string, ours bool) {
+	m := programLine.FindSubmatch(raw)
+	if m == nil || !bytes.Contains(raw, []byte("claimtag")) {
+		return "", false
+	}
+	return program, json.Unmarshal(m[1], &program) == nil
+}
+
+// pluginChange is what has to be done for a file that is claimtag's alone.
+func (f hookFile) pluginChange(at scope) (c change, needed bool) {
+	c = f.newChange(at)
+	raw, err := os.ReadFile(f.path)
+	if os.IsNotExist(err) {
+		err = nil
+	}
+	is := len(bytes.TrimSpace(raw)) > 0
+	if _, ours := pluginProgram(raw); err == nil && is && !ours {
+		err = errors.New("a file of that name is there already, and it is not claimtag's. Take it away and run this command again")
+	}
+	if err == nil {
+		c.content, err = f.whole()
+	}
+	switch {
+	case err != nil:
+		c.refused = fmt.Errorf("%s was left alone: %w", f.path, err)
+	case !is:
+		c.summary = []string{"new file: claimtag's plugin"}
+	case bytes.Equal(raw, c.content):
+		return c, false
+	default:
+		c.summary = []string{"bring claimtag's own plugin up to date"}
+	}
+	return c, true
+}
+
 // changes are what has to be written for the files.
 func changesFor(files []hookFile, at scope) []change {
 	var out []change
 	for _, f := range files {
+		if f.whole != nil {
+			if c, needed := f.pluginChange(at); needed {
+				out = append(out, c)
+			}
+			continue
+		}
 		c := f.newChange(at)
 		doc, raw, err := f.open()
 		var added, renewed []string
@@ -885,6 +1011,18 @@ func removalsFor(files []hookFile, at scope) []change {
 	var out []change
 	for _, f := range files {
 		c := f.newChange(at)
+		if f.whole != nil {
+			raw, err := os.ReadFile(f.path)
+			if _, ours := pluginProgram(raw); err != nil || !ours {
+				continue
+			}
+			c.gone, c.summary = true, []string{"delete this file: it is claimtag's plugin"}
+			if info, err := os.Lstat(f.path); err != nil || !info.Mode().IsRegular() {
+				c.refused = fmt.Errorf("%s was left alone: it is a link. Delete it by hand", f.path)
+			}
+			out = append(out, c)
+			continue
+		}
 		doc, raw, err := f.open()
 		if err != nil {
 			if looksOurs(raw) {
@@ -931,6 +1069,10 @@ func listed(items []string) string {
 
 // startedBy finds claimtag's hooks in a file, and the program that they start.
 func (f hookFile) startedBy() (program string, found bool) {
+	if f.whole != nil {
+		raw, _ := os.ReadFile(f.path)
+		return pluginProgram(raw)
+	}
 	doc, _, err := f.open()
 	if err != nil {
 		return "", false

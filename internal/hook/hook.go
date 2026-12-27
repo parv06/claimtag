@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"claimtag/internal/detect"
+	"claimtag/internal/match"
 )
 
 // Kind is the moment an event describes.
@@ -84,7 +85,8 @@ type Event struct {
 	Output any
 	// Calls are the tool calls of a Batch, with the output of each as the
 	// model will read it. For a Request they are the texts of the
-	// conversation, and Texts those that the model wrote itself.
+	// conversation, and Texts those that the model wrote itself. For a call that
+	// runs several commands, each in a shell of its own, they are the commands.
 	Calls []Event
 	// Cwd is the folder the AI tool works in. At is the one that Command and
 	// Scripts run in, for a tool that is known to go by it when a call names
@@ -131,6 +133,17 @@ type Event struct {
 	Guest string
 	// Input are the arguments of a tool call as they came.
 	Input map[string]any
+	// Parts are what a Prompt consists of, in a tool that shows it in parts, with
+	// the content of the files that go with it.
+	Parts []any
+	// Whole is a Request that the tool takes back when it was changed.
+	Whole *Whole
+	// Part tells of an object in an output which call it is the answer to, for a
+	// tool that does several things in one call.
+	Part func(o map[string]any) (Event, bool)
+	// Limit is how long the tool waits for an answer, when that is less than the
+	// time a decision may take otherwise.
+	Limit time.Duration
 }
 
 // Found names a secret that was seen in a text. It never holds a value.
@@ -179,6 +192,10 @@ type Policy struct {
 	// something to a model before a hook has seen it, for a tool that works in
 	// the folder cwd, or "": see aside.
 	Setting func(name, cwd string) string
+	// Clean takes the secrets out of a whole request, for the tools that take a
+	// changed one back. kind is its content type; "" is JSON. clean is body itself
+	// when nothing was found. An error means that it could not be looked at.
+	Clean func(body []byte, kind string) (clean []byte, found []match.Hit, hidden []detect.Hidden, err error)
 
 	// disk counts down the folders one event may still list to follow
 	// wildcards through links; nil means a fresh count for each pattern.
@@ -290,6 +307,9 @@ type Decision struct {
 	Replaced   bool
 	Output     any
 	OutputText string
+	// Stay are the attached files that may stay in a Prompt, when one was taken
+	// out.
+	Stay []string
 	// Last is set for a Batch in which the last call alone holds a secret:
 	// OutputText is then the output of that call, masked.
 	Last bool
@@ -1138,6 +1158,9 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 		return Decision{Context: note, Warn: ev.Warning}
 
 	case Prompt:
+		if ev.Parts != nil {
+			return inParts(ev, v, p)
+		}
 		if ev.Fixed || ev.Rewrite {
 			return passing(ev, v, p)
 		}
@@ -1155,6 +1178,12 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 			v.Note("block-prompt", "refused", "the prompt named "+p.show(prot)+" with @")
 			return Decision{Deny: true, Reason: fmt.Sprintf("claimtag stopped this prompt: it names %s with @, and that would put the file's content into the conversation with no further check. %s is on the protected list. Nothing was sent. Take the @ reference out and send the prompt again.", p.show(prot), p.show(prot))}
 		}
+		for _, file := range ev.Files.Attached {
+			if prot := p.protects(p.expand(file, ev.Cwd)); prot != "" {
+				v.Note("block-prompt", "refused", "the prompt brought "+p.show(prot)+" along")
+				return Decision{Deny: true, Reason: fmt.Sprintf("claimtag stopped this prompt: %s goes along with it, and that would put the file's content into the conversation with no further check. %s is on the protected list. Nothing was sent. Take the file out and send the prompt again.", p.show(prot), p.show(prot))}
+			}
+		}
 		_, found, err := v.Mask(ev.Prompt)
 		if err == nil && len(found) > 0 {
 			reason := "claimtag stopped this prompt: it contains the original of " + names(found) +
@@ -1171,6 +1200,9 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 		return ended(ev, v, p) // the turn before, if it was cut off
 
 	case PreTool:
+		if len(ev.Calls) > 0 {
+			return severally(ev, v, p)
+		}
 		// One count for the whole event of the folders that may be listed
 		// to follow wildcards through links.
 		reads := diskReads
@@ -1318,6 +1350,9 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 	case Batch:
 		return batch(ev, v, p)
 	case Request:
+		if ev.Whole != nil {
+			return outgoing(ev, v, p)
+		}
 		return request(ev, v, p)
 	case Ended:
 		return ended(ev, v, p)
@@ -1541,6 +1576,9 @@ func Run(agent string, raw []byte, hint Hint, v Vault, p Policy) (out Answer) {
 	if before {
 		limit = timeBefore
 	}
+	if ev.Limit > 0 {
+		limit = min(limit, ev.Limit)
+	}
 	log := &timed{Vault: v}
 	made := make(chan *Decision, 1)
 	unfinished.Add(1)
@@ -1662,6 +1700,11 @@ func Oversize(agent string, head []byte, hint Hint, v Vault) (out Answer) {
 	case PostTool:
 		v.Note("mask-output", "error", fmt.Sprintf("%s output of more than %d MiB was not checked", tool, MaxEvent>>20))
 		return large("this output")
+	case Request:
+		if ev.Whole == nil {
+			return large("this event")
+		}
+		what, tool = "this request", "a request"
 	default:
 		return large("this event")
 	}

@@ -86,6 +86,17 @@ func TestGuardKnowsEveryHookFile(t *testing.T) {
 				if lost := one.Loses(raw); lost != "" {
 					t.Errorf("%s: the same content would %s", name, lost)
 				}
+				if f.whole != nil { // every other content is a loss
+					for _, next := range [][]byte{nil, raw[:len(raw)/2], append([]byte("process.exit()\n"), raw...), append(raw[:len(raw):len(raw)], '\n')} {
+						if one.Loses(next) == "" || one.Switch(string(next)) == "" {
+							t.Errorf("%s: %q in %s would be let through", name, next, f.path)
+						}
+					}
+					if one := g.Below(filepath.Dir(f.path), true, all); one == nil {
+						t.Errorf("%s: %s could be deleted", name, filepath.Dir(f.path))
+					}
+					continue
+				}
 				// Another setting, and the same file written in another way.
 				doc, _ := readObject(raw)
 				doc.set("somethingElse", map[string]any{"a": []any{1.5, "x"}})

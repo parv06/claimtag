@@ -291,7 +291,7 @@ func TestMoreAdapters(t *testing.T) {
 }
 
 func TestEveryAdapterIsListed(t *testing.T) {
-	want := "antigravity auggie claude-code codex copilot crush droid gemini-cli goose grok-build kiro qwen-code trae windsurf"
+	want := "amp antigravity auggie claude-code cline codex copilot crush droid gemini-cli goose grok-build kilo kiro opencode qwen-code trae windsurf"
 	if got := strings.Join(AdapterNames(), " "); got != want {
 		t.Fatalf("adapters: %s", got)
 	}

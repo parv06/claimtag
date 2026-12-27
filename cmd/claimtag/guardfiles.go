@@ -39,6 +39,8 @@ type guardedFile struct {
 	tools []string
 	// self is set for the claimtag program.
 	self bool
+	// plugin is set for a file that is claimtag's alone, or takes its place.
+	plugin bool
 }
 
 func newGuard(home string) *guardFiles {
@@ -48,7 +50,7 @@ func newGuard(home string) *guardFiles {
 
 func (g *guardFiles) build() {
 	g.exact, g.tools = map[string]*guardedFile{}, map[string][]string{}
-	add := func(path, tool string) {
+	add := func(path, tool string, plugin bool) {
 		if path == "" {
 			return
 		}
@@ -60,7 +62,7 @@ func (g *guardFiles) build() {
 				g.exact[hook.PathKey(at)] = f
 			}
 		}
-		if tool == "" {
+		if f.plugin = f.plugin || plugin; tool == "" {
 			f.self = true
 		} else if !slices.Contains(f.tools, tool) {
 			f.tools = append(f.tools, tool)
@@ -73,32 +75,37 @@ func (g *guardFiles) build() {
 			g.tools[program] = append(g.tools[program], name)
 		}
 		for _, f := range hookPlaces(name, own) {
-			add(f.path, name)
+			add(f.path, name, f.whole != nil)
 		}
-		tails := slices.Clone(s.offIn)
-		for _, f := range hookPlaces(name, project) {
-			tails = append(tails, filepath.ToSlash(strings.TrimPrefix(f.path, filepath.VolumeName(f.path)))[1:])
-		}
-		for _, rel := range tails {
+		tail := func(rel string, plugin bool) {
 			if i := slices.IndexFunc(g.tails, func(f guardedFile) bool { return f.path == rel }); i < 0 {
-				g.tails = append(g.tails, guardedFile{path: rel, tools: []string{name}})
+				g.tails = append(g.tails, guardedFile{path: rel, tools: []string{name}, plugin: plugin})
 			} else if !slices.Contains(g.tails[i].tools, name) {
 				g.tails[i].tools = append(g.tails[i].tools, name)
 			}
 		}
+		for _, rel := range s.offIn {
+			tail(rel, false)
+		}
+		for _, rel := range s.replaces {
+			tail(rel, true)
+		}
+		for _, f := range hookPlaces(name, project) {
+			tail(filepath.ToSlash(strings.TrimPrefix(f.path, filepath.VolumeName(f.path)))[1:], f.whole != nil)
+		}
 		for _, path := range s.switchFiles(own) {
-			add(path, name)
+			add(path, name, false)
 		}
 		if system, ok := systemSetups[name]; ok {
-			add(system.file(), name)
+			add(system.file(), name, false)
 			if pins := system.pins(); pins != "" {
-				add(pins, name)
+				add(pins, name, false)
 			}
 		}
 	}
 	if g.program != "" {
-		add(g.program, "")
-		add(filepath.Join(filepath.Dir(g.program), "claimtagd"+filepath.Ext(g.program)), "")
+		add(g.program, "", false)
+		add(filepath.Join(filepath.Dir(g.program), "claimtagd"+filepath.Ext(g.program)), "", false)
 	}
 	g.order = slices.Sorted(maps.Keys(g.exact))
 	for _, dir := range filepath.SplitList(g.getenv("PATH")) {
@@ -136,7 +143,7 @@ func (g *guardFiles) find(path string) (found guardedFile, ok bool) {
 	}
 	for _, f := range g.tails {
 		if strings.HasSuffix(key, "/"+hook.PathKey(f.path)) {
-			found.tools, ok = append(slices.Clone(found.tools), f.tools...), true
+			found.tools, found.plugin, ok = append(slices.Clone(found.tools), f.tools...), found.plugin || f.plugin, true
 		}
 	}
 	if g.isProgram(path) {
@@ -161,7 +168,19 @@ func (g *guardFiles) File(path string) *hook.Guarded {
 		const any = "change the claimtag program, or put another one in its place"
 		return &hook.Guarded{Path: path, Holds: true, Any: any, Loses: func([]byte) string { return any }}
 	}
-	raw, _ := readSettings(path)
+	raw, err := readSettings(path)
+	if f.plugin {
+		any := "change or take away claimtag's plugin for " + installers[f.tools[0]].title + ", or put another file in its place"
+		return &hook.Guarded{Path: path, Any: any, Holds: err == nil && len(raw) > 0,
+			Loses: func(after []byte) string {
+				if len(raw) > 0 && bytes.Equal(raw, after) {
+					return ""
+				}
+				return any
+			},
+			Switch: func(string) string { return any },
+		}
+	}
 	before, _ := ownEntries(path, raw)
 	return &hook.Guarded{Path: path, Holds: len(before) > 0,
 		Loses: func(after []byte) string { return g.loses(f, path, raw, after) },
@@ -234,7 +253,7 @@ func (f guardedFile) names(text string) string {
 	for _, tool := range f.tools {
 		for _, set := range hookSetups[tool].off {
 			name, value, _ := strings.Cut(set, "=")
-			if strings.Contains(text, name[strings.LastIndexByte(name, '.')+1:]) && (value == "true" || strings.Contains(text, value)) {
+			if strings.Contains(text, name[strings.LastIndexByte(name, '.')+1:]) && (value == "true" || strings.Contains(text, strings.TrimPrefix(value, "*/"))) {
 				return set
 			}
 		}
@@ -329,7 +348,7 @@ type ownEntry struct{ where, matcher, text string }
 // number of times that it is there. It reports whether the file can be read. In
 // one that cannot, a line that names claimtag stands for an entry.
 func ownEntries(path string, raw []byte) (found map[ownEntry]int, readable bool) {
-	if !strings.HasSuffix(path, ".json") {
+	if !strings.HasSuffix(path, ".json") && !strings.HasSuffix(path, ".jsonc") {
 		return ownLines(raw), true
 	}
 	found = map[ownEntry]int{}
@@ -524,7 +543,7 @@ func (g *guardFiles) Named(text, cwd string) *hook.Guarded {
 	if strings.Contains(text, detect.IgnoreFile) {
 		return asideList(filepath.Join(cwd, detect.IgnoreFile))
 	}
-	if !strings.Contains(text, ".json") && !strings.Contains(text, ".toml") {
+	if !strings.Contains(text, ".json") && !strings.Contains(text, ".toml") && !strings.Contains(text, "claimtag") {
 		return nil
 	}
 	g.once.Do(g.build)
@@ -582,8 +601,10 @@ var (
 	hookless = map[string]string{"--bare": "", "--safe-mode": "", "--ignore-user-config": "", "--no-hooks": "", "--disable-hooks": "", "--pure": "", "--disable": "hooks"}
 	// Variables that do the same, or that lead to another settings folder.
 	hooklessVariables = []string{"CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE", "HOME", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR",
-		"CODEX_HOME", "COPILOT_HOME", "GEMINI_CLI_HOME", "CRUSH_GLOBAL_CONFIG"}
+		"CODEX_HOME", "COPILOT_HOME", "GEMINI_CLI_HOME", "CRUSH_GLOBAL_CONFIG", "OPENCODE_PURE", "KILO_PURE", "CLINE_DIR"}
 	settingsOptions = map[string]bool{"-c": true, "--config": true, "--settings": true}
+	// Variables that hold settings, or name a file with some.
+	settingsVariables = map[string]bool{"OPENCODE_CONFIG": true, "OPENCODE_CONFIG_CONTENT": true, "CLINE_GLOBAL_SETTINGS_PATH": true}
 
 	takesAway = map[string]bool{"disable": true, "uninstall": true, "remove": true, "rm": true, "delete": true}
 	// Programs that install others, and how they are told to take one away.
@@ -634,6 +655,11 @@ func (s hookSetup) without(title string, c hook.Started, names bool) string {
 			return started
 		}
 	}
+	for _, name := range slices.Sorted(maps.Keys(settingsVariables)) {
+		if value, set := c.Set[name]; set {
+			words = append([]string{name + "=" + value}, words...)
+		}
+	}
 	for i, w := range words {
 		next, prev := "", ""
 		if i+1 < len(words) {
@@ -656,7 +682,7 @@ func (s hookSetup) without(title string, c hook.Started, names bool) string {
 		}
 		// --settings '{"disableAllHooks":true}', --settings FILE, -c features.hooks=false
 		value := w
-		if option, after, ok := strings.Cut(w, "="); ok && settingsOptions[option] {
+		if option, after, ok := strings.Cut(w, "="); ok && (settingsOptions[option] || settingsVariables[option]) {
 			value = after
 		} else if ok && strings.HasPrefix(w, "-c") {
 			value = w[2:]
@@ -670,7 +696,7 @@ func (s hookSetup) without(title string, c hook.Started, names bool) string {
 		}
 		for _, set := range s.off {
 			name, off, _ := strings.Cut(set, "=")
-			if strings.Contains(value, name[strings.LastIndexByte(name, '.')+1:]) && strings.Contains(value, off) {
+			if strings.Contains(value, name[strings.LastIndexByte(name, '.')+1:]) && strings.Contains(value, strings.TrimPrefix(off, "*/")) {
 				return started
 			}
 		}

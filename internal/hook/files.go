@@ -470,6 +470,12 @@ func (r *fileCheck) file(name string) (what string, d Decision) {
 	if len(raw) == 0 {
 		return "", d
 	}
+	return r.text(raw, name)
+}
+
+// text says what secrets a text holds that comes from the file name, or "". A
+// text that comes from no file has no name.
+func (r *fileCheck) text(raw []byte, name string) (what string, d Decision) {
 	r.left -= len(raw)
 	text, found, err := r.v.Mask(string(raw))
 	if err != nil {

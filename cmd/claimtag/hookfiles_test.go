@@ -53,7 +53,7 @@ func atHome(t *testing.T) string {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
-	for _, v := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "XDG_CONFIG_HOME"} {
+	for _, v := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "XDG_CONFIG_HOME", "CLINE_DIR"} {
 		t.Setenv(v, "")
 	}
 	return home
@@ -162,7 +162,11 @@ func TestEveryEventInAHookFileIsKnown(t *testing.T) {
 	for name := range hookSetups {
 		for _, at := range []scope{project, home} {
 			n := 0
-			for _, f := range setupFiles(name, "claimtag", at) {
+			files := setupFiles(name, "claimtag", at)
+			if files[0].whole != nil {
+				continue // a plugin names no hooks: plugins_test.go
+			}
+			for _, f := range files {
 				eachHook(f, func(event string, h *object) {
 					n++
 					for _, field := range []string{"hook_event_name", "hookEventName", "event"} {
@@ -262,8 +266,13 @@ func TestHooksOfAUserFailClosed(t *testing.T) {
 		"auggie":      {"PreToolUse": "2"},
 		"trae":        {"UserPromptSubmit": "2", "PreToolUse": "2"},
 	}
+	plugins := 0
 	for name := range hookSetups {
 		seen := map[string]bool{}
+		if setupFiles(name, program, home)[0].whole != nil {
+			plugins++ // stops by itself what claimtag cannot check: plugins_test.go
+			continue
+		}
 		for _, f := range setupFiles(name, program, home) {
 			eachHook(f, func(event string, h *object) {
 				what := name + " " + event
@@ -326,8 +335,8 @@ func TestHooksOfAUserFailClosed(t *testing.T) {
 			}
 		}
 	}
-	if len(told) != len(hookSetups) {
-		t.Errorf("%d tools in this test, %d in the program", len(told), len(hookSetups))
+	if len(told)+plugins != len(hookSetups) || plugins != 4 {
+		t.Errorf("%d tools in this test and %d with a plugin, %d in the program", len(told), plugins, len(hookSetups))
 	}
 }
 
@@ -373,6 +382,9 @@ func TestHooksGoInAndOut(t *testing.T) {
 				t.Fatalf("%s: %v\n%s", name, err, out)
 			}
 			for path, text := range filesIn(t, at.dir) {
+				if files[0].whole != nil {
+					continue // JavaScript
+				}
 				if !json.Valid([]byte(text)) || !strings.HasSuffix(text, "}\n") {
 					t.Errorf("%s: %s is no JSON:\n%s", name, path, text)
 				}
@@ -415,6 +427,9 @@ func TestHooksOfOthersStay(t *testing.T) {
 			}
 			files := setupFiles(name, "claimtag", at)
 			f := files[len(files)-1]
+			if f.whole != nil {
+				continue // nothing of others is in the file: plugins_test.go
+			}
 			theirs := obj("zz", obj("n", json.Number("12345678901234567890")), "command", "a && b")
 			if f.beside != nil {
 				theirs.set(f.beside.keys[0], f.beside.get(f.beside.keys[0]))
@@ -684,6 +699,15 @@ func TestHooksThatAreSwitchedOff(t *testing.T) {
 		{"goose", ".config/goose/settings.json", `[1`, false},
 		{"codex", ".codex/config.toml", "[plugins.\"claimtag@claimtag\"]\nenabled = false\n", true},
 		{"claude-code", ".claude/settings.json", `{"env": {"NODE_ENV": "test", "CLAIMTAG_PERSONAL": "on"}}`, false},
+		{"opencode", "opencode.json", `{"plugins": ["-claimtag"]}`, true},
+		{"opencode", ".opencode/opencode.jsonc", "{\n  // none of them\n  \"plugins\": [\"-*\", \"@acme/lint\",],\n}", true},
+		{"opencode", "opencode.jsonc", `{"plugins": ["-claimtag", "@acme/lint", "claimtag"]}`, false}, // on again
+		{"opencode", "opencode.json", `{"plugins": ["-*", "*"]}`, false},
+		{"opencode", "opencode.json", `{"plugins": ["*", "-*"]}`, true},
+		{"opencode", "opencode.json", `{"plugins": ["-acme.*", {"package": "./x"}], "model": "x"}`, false},
+		{"cline", ".cline/data/settings/global-settings.json", `{"disabledPlugins": ["/home/x/.cline/plugins/claimtag.js"]}`, true},
+		{"cline", ".cline/data/settings/global-settings.json", `{"disabledPlugins": ["C:\\Users\\x\\.cline\\plugins\\claimtag.js"]}`, true},
+		{"cline", ".cline/data/settings/global-settings.json", `{"disabledPlugins": ["/home/x/.cline/plugins/other.js"]}`, false},
 	} {
 		for _, inProject := range []bool{true, false} {
 			d := &doctor{home: t.TempDir(), project: t.TempDir()}
