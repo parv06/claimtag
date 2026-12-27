@@ -75,6 +75,9 @@ func switchedOffAt(name string, at scope) (notes []string) {
 				}
 			}
 		}
+		for _, path := range hookSetups[name].replacedBy(place) {
+			notes = append(notes, path+" has the name of claimtag's plugin, and "+installers[name].title+" takes it in the place of the one in your own settings. Look at what is in it, and give it another name or take it away.")
+		}
 	}
 	if set, path := managedOnly(name); set != "" {
 		notes = append(notes, "the setting "+set+" in "+path+" lets only hooks for the whole machine run, and these are none. Set them up there: sudo claimtag agents install "+name+" --system")

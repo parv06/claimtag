@@ -548,16 +548,9 @@ func (d *doctor) switches(name string) {
 // settings, because it bears the same name.
 func (d *doctor) replaced(name string) {
 	for _, at := range d.scopes() {
-		for _, rel := range hookSetups[name].replaces {
-			rest, own := strings.CutPrefix(rel, ".config/")
-			path := at.in(rel)
-			if own {
-				path = filepath.Join(at.movable("XDG_CONFIG_HOME", ".config"), filepath.FromSlash(rest))
-			}
-			if own == at.user && d.exists(path) {
-				d.add("warn", installers[name].title+": "+path+" has the name of claimtag's plugin, and "+installers[name].title+" takes it in the place of the one in your own settings",
-					"Look at what is in the file. Give it another name, or take it away.")
-			}
+		for _, path := range hookSetups[name].replacedBy(at) {
+			d.add("warn", installers[name].title+": "+path+" has the name of claimtag's plugin, and "+installers[name].title+" takes it in the place of the one in your own settings",
+				"Look at what is in the file. Give it another name, or take it away.")
 		}
 	}
 }

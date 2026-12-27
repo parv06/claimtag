@@ -228,4 +228,17 @@ func TestDoctorOnReplacedPlugins(t *testing.T) {
 	if got := look(); len(got) != 4 || !strings.HasPrefix(got[3], "warn Amp: "+project.in(".amp/plugins/claimtag.ts")) {
 		t.Errorf("%q", got)
 	}
+
+	// An install says so as well, for the place that it is about.
+	own := home.in(".config/amp/plugins/claimtag/index.js")
+	os.MkdirAll(filepath.Dir(own), 0o755)
+	os.WriteFile(own, []byte("export default () => {}\n"), 0o600)
+	for at, want := range map[scope]int{project: 2, home: 1} {
+		if got := switchedOffAt("amp", at); len(got) != want || !strings.HasPrefix(got[want-1], own+" has the name of claimtag's plugin") {
+			t.Errorf("%v: %q", at, got)
+		}
+	}
+	if got := switchedOffAt("opencode", project); len(got) != 0 {
+		t.Errorf("%q", got)
+	}
 }

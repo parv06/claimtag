@@ -176,6 +176,22 @@ func (s hookSetup) switchFiles(at scope) (out []string) {
 	return out
 }
 
+// replacedBy returns the files at a place that the tool takes for the plugin in
+// the owner's own settings, because they bear its name.
+func (s hookSetup) replacedBy(at scope) (out []string) {
+	for _, rel := range s.replaces {
+		rest, own := strings.CutPrefix(rel, ".config/")
+		path := at.in(rel)
+		if own {
+			path = filepath.Join(at.movable("XDG_CONFIG_HOME", ".config"), filepath.FromSlash(rest))
+		}
+		if _, err := os.Stat(path); own == at.user && (err == nil || !errors.Is(err, fs.ErrNotExist)) {
+			out = append(out, path)
+		}
+	}
+	return out
+}
+
 // switchedOff returns the setting in a file that keeps claimtag's hooks from
 // running.
 func (s hookSetup) switchedOff(path string, raw []byte) string {
