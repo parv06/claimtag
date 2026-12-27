@@ -319,8 +319,11 @@ func readCall(raw []byte) call {
 	args, _ := v.(map[string]any)
 	var command string
 	var paths []string
+	search := false
 	for key, v := range args {
 		switch key {
+		case "pattern", "regex", "query":
+			search = true
 		case "command", "cmd", "script":
 			switch t := v.(type) {
 			case string:
@@ -338,7 +341,7 @@ func readCall(raw []byte) call {
 			}
 		}
 	}
-	file, is := hook.Source(command, paths)
+	file, is := hook.Source(command, paths, search)
 	return call{file, is}
 }
 
@@ -360,9 +363,6 @@ func (w *walker) text(start, end int, name string, p place) {
 	opt.Name = p.file
 	if whole[name] && !p.opaque {
 		opt.Is = p.is
-	}
-	if opt.Name == "" && p.is != detect.Piece && p.is != detect.Message {
-		opt.Name = hook.Listed(value)
 	}
 	if !p.free {
 		name = "" // a name that the service gave it

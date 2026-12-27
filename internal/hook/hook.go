@@ -431,11 +431,26 @@ func (p Policy) lineReaches(r *reader, l *lexer, cmds []simple, text, cwd string
 			text = rest
 		}
 	}
+	r.line = handling{}
 	r.said, r.how = nil, reading{shell: true, hidden: backslashes || dotGlob(text), away: p.elsewhere(text), code: asksForHome.MatchString(text)}
 	r.next = []inner{{cmds: cmds, at: cwd, how: r.how}}
-	if slices.ContainsFunc(cmds, func(c simple) bool { return c.cut }) {
-		whole := lexer{comments: l.comments, whole: true}
-		r.next = append(r.next, inner{cmds: whole.commands(all, 0), at: cwd, how: r.how})
+	again := func(text string, whole bool) {
+		other := lexer{comments: l.comments, whole: whole}
+		cmds := other.commands(text, 0)
+		if !whole && !other.unsure && !other.unclosed {
+			markTexts(cmds)
+		}
+		r.next = append(r.next, inner{cmds: cmds, at: cwd, how: r.how})
+	}
+	cut := slices.ContainsFunc(cmds, func(c simple) bool { return c.cut })
+	if cut {
+		again(all, true)
+	}
+	if dash := inDash(all); dash != all {
+		again(dash, false)
+		if cut {
+			again(dash, true)
+		}
 	}
 	for len(r.next) > 0 {
 		one := r.next[0]
@@ -444,8 +459,15 @@ func (p Policy) lineReaches(r *reader, l *lexer, cmds []simple, text, cwd string
 			return prot, from
 		}
 	}
+	if prot, from := r.line.loses(); prot != "" {
+		return prot, from
+	}
 	return p.textNames(text, cwd, r), ""
 }
+
+// inDash writes a line the way dash reads it, where bash and zsh have one
+// redirection: "a &>b c" runs a, and then c with its output in b.
+func inDash(line string) string { return strings.ReplaceAll(line, "&>", "& >") }
 
 // textNames returns the protected entry that a text names somewhere in it.
 // It is the part of reading a command that needs no knowledge of the
@@ -532,6 +554,7 @@ type reader struct {
 	left int      // words that may still be looked up on disk
 	how  reading  // for the text as a whole
 	next []inner  // what is still to be read, the outer commands first
+	line handling // what the commands of the line do together: see lines.go
 }
 
 // inner is a command line, or a word of one that may be a command line of its
@@ -554,8 +577,12 @@ func (r *reader) read(line inner) (prot, from string) {
 	p, at, how := r.p, line.at, line.how
 	vars := map[string]string{"PWD": at}
 	var names []string // the words of a pipe, up to the command that is read
+	var typed []string // and those among them that reach it as they are: echo -r x | xargs grep
 	if line.cmds == nil {
 		line.cmds = simpleCommands(line.text, 0)
+		if strings.Contains(line.text, "&>") {
+			r.next = append(r.next, inner{text: inDash(line.text), at: at, how: how, depth: line.depth + 1})
+		}
 	}
 	for _, cmd := range line.cmds {
 		var words []string
@@ -607,15 +634,27 @@ func (r *reader) read(line inner) (prot, from string) {
 			}
 		}
 		if !cmd.piped {
-			names = nil
+			names, typed = nil, nil
 		}
 		if len(names) < maxWords {
 			names = append(names, words...)
+			typed = append(typed, passedAlong(words, origin)...)
+		}
+		if prot := r.note(cmd, words, origin, at); prot != "" {
+			return prot, ""
 		}
 		// The files that the shell opens are no words of the command:
 		// >log grep -r x ~
 		words, origin = ownWords(words, origin)
-		if prot, root := r.tree(words, names, at, true); prot != "" {
+		tree := func(words []string, here bool) (prot, root string) {
+			if len(typed) > 0 && namesFromInput(words) {
+				if prot, root := r.tree(append(words[:len(words):len(words)], typed...), names, at, here); prot != "" {
+					return prot, root
+				}
+			}
+			return r.tree(words, names, at, here)
+		}
+		if prot, root := tree(words, true); prot != "" {
 			return prot, root
 		}
 		// A variable that is not known may be empty, and so may the output of a
@@ -623,16 +662,19 @@ func (r *reader) read(line inner) (prot, from string) {
 		empty := words
 		if joined := strings.Join(words, " "); strings.ContainsAny(joined, "$`") {
 			empty = nil
+			var places, gone []int // of the words that stay, and of those that are not there then
 			for i, w := range words {
 				less := w
 				if len(w) <= maxWord {
 					less = unset(w)
 				}
-				if less == "-" && w != "-" { // -$X may be any option
-					less = w
+				if strings.HasPrefix(less, "-") && less != w {
+					less = anyOption(w, less)
 				}
 				if less != "" || w == "" {
-					empty = append(empty, less)
+					empty, places = append(empty, less), append(places, i)
+				} else {
+					gone = append(gone, i)
 				}
 				if less != w && less != "" && !origin[i].plain && r.disk(at) {
 					if prot := p.wordTouches(less, at, how); prot != "" {
@@ -640,12 +682,22 @@ func (r *reader) read(line inner) (prot, from string) {
 					}
 				}
 			}
-			if prot, root := r.tree(empty, names, at, false); prot != "" {
+			// A word behind the program that is not there may have been the
+			// folder: grep -r x $DIR.
+			first := programAt(empty)
+			here := first >= 0 && !slices.ContainsFunc(gone, func(i int) bool { return i > places[first] })
+			if prot, root := tree(empty, here); prot != "" {
 				return prot, root
 			}
 		}
 		if text, ok := evaluated(empty); ok && line.depth < maxNested {
 			r.next = append(r.next, inner{text: text, at: at, how: how, depth: line.depth + 1})
+		}
+		if name, list, ok := loop(words, cmd.cut); ok {
+			delete(vars, name)
+			if list != "" && len(vars) < 64 && len(list) <= maxWord {
+				vars[name] = list
+			}
 		}
 		for _, w := range words {
 			if name, value, ok := assignment(w); ok && len(vars) < 64 && len(value) <= 4096 {
@@ -668,6 +720,48 @@ func (r *reader) read(line inner) (prot, from string) {
 	return "", ""
 }
 
+// withProgram returns a command without the variables in the name of its program,
+// as if they had no value: print"$X"f, "$X" cat. The words behind it stay.
+func withProgram(words []string, origin []word) ([]string, []word) {
+	for range 8 {
+		at := programAt(words)
+		if at < 0 || !strings.ContainsAny(words[at], "$`") {
+			break
+		}
+		words, origin = slices.Clone(words), slices.Clone(origin)
+		if words[at] = unset(words[at]); words[at] != "" {
+			break
+		}
+		words, origin = slices.Delete(words, at, at+1), slices.Delete(origin, at, at+1)
+	}
+	return words, origin
+}
+
+// passedAlong returns the words that a command hands to the next one in a pipe as
+// they are: those that echo prints, and the text of a here-document, which zsh
+// also adds to what comes through the pipe.
+func passedAlong(words []string, origin []word) (out []string) {
+	words, origin = withProgram(words, origin)
+	at := programAt(words)
+	says := at >= 0 && slices.Contains([]string{"echo", "printf", "print", "write-output"}, program(words[at]))
+	for i, w := range words {
+		if says && i > at || origin[i].doc {
+			out = append(out, strings.Fields(anyOption(w, unset(w)))...)
+		}
+	}
+	return out
+}
+
+// anyOption keeps the "$" in a word that may be any option, and takes a variable
+// away that stands before it: $1-$(echo r)ex. less is the word without both.
+func anyOption(w, less string) string {
+	known := strings.TrimPrefix(filled(w, "$"), "$")
+	if strings.HasPrefix(known, "-") && strings.Contains(known, "$") {
+		return known
+	}
+	return less
+}
+
 // ownWords leaves the files out that the shell opens for a command.
 func ownWords(words []string, origin []word) (own []string, from []word) {
 	for i, w := range words {
@@ -682,8 +776,11 @@ func ownWords(words []string, origin []word) (own []string, from []word) {
 // below the folder it is given, or below the one it runs in. names are words
 // of the commands before it, which may give it the folder.
 func (r *reader) tree(words, names []string, at string, here bool) (prot, root string) {
+	if r.left <= 0 {
+		return "", ""
+	}
 	walk, operands, starts := walks(words)
-	if !walk || r.left <= 0 {
+	if !walk {
 		return "", ""
 	}
 	operands = sources(words, operands)
@@ -709,8 +806,16 @@ func (r *reader) tree(words, names []string, at string, here bool) (prot, root s
 		if prot := r.p.holds(root); prot != "" {
 			return prot, root
 		}
-		if prot := r.p.carries(words, root); prot != "" {
+		prot := r.p.loginBelow(root, words)
+		if prot == "" {
+			continue
+		}
+		if takesAlong(words) {
 			return prot, root
+		}
+		r.line.login, r.line.folder = prot, root
+		if out, ok := listing(words); ok && out.lines {
+			r.line.lines, r.line.headed = true, r.line.headed || out.headed
 		}
 	}
 	return "", ""
@@ -1035,6 +1140,9 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 			if prot, from := p.commandReaches(ev.Command, ev.Cwd); prot != "" {
 				if from != "" {
 					v.Note("deny-search", "refused", ev.Tool+" from above "+p.show(prot))
+					if p.holds(from) == "" {
+						return Decision{Deny: true, Reason: loginReason(p.show(from), p.show(prot))}
+					}
 					return Decision{Deny: true, Reason: searchReason(p.show(from), p.show(prot))}
 				}
 				v.Note("deny-command", "refused", ev.Tool+" names "+p.show(prot))
@@ -1088,7 +1196,7 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 			return Decision{}
 		}
 		if ev.Fixed {
-			d := Decision{Replaced: true, Found: m.found, Hidden: m.hider.Hidden}
+			d := Decision{Replaced: true, Found: m.found, Hidden: m.hider.Used()}
 			v.Note("see-output", "error", wentOut(ev.Tool+" output", d))
 			return d
 		}
@@ -1096,16 +1204,16 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 			v.Note("mask-output", "ok", ev.Tool+" output held an original")
 		}
 		if m.hider.Places > 0 {
-			v.Note("mask-output", "ok", ev.Tool+" output held what looks like a secret and is not in the vault: "+kinds(m.hider.Hidden))
+			v.Note("mask-output", "ok", ev.Tool+" output held "+taken(m.hider.Used(), " and is not in the vault"))
 		}
-		context := replacedNote(Decision{Found: m.found, Hidden: m.hider.Hidden})
+		context := replacedNote(Decision{Found: m.found, Hidden: m.hider.Used()})
 		if m.unchecked > 0 {
 			context += fmt.Sprintf(" %d part(s) of this output were too large to check and are as the tool gave them.", m.unchecked)
 		}
 		if m.unguessed > 0 {
 			context += fmt.Sprintf(" %d part(s) of this output were not searched for secrets that the vault does not know.", m.unguessed)
 		}
-		return Decision{Replaced: true, Output: masked, OutputText: flatten(masked), Found: m.found, Hidden: m.hider.Hidden, Context: context}
+		return Decision{Replaced: true, Output: masked, OutputText: flatten(masked), Found: m.found, Hidden: m.hider.Used(), Context: context}
 
 	case Changed:
 		return settingsChanged(ev, v, p)
@@ -1146,8 +1254,10 @@ const maxDepth = 10000
 // masking masks a decoded JSON value: every string in it, at any depth, and
 // the names of an object's fields as well.
 type masking struct {
-	vault Vault
-	found []Found
+	ev     Event // whose output or prompt it is
+	policy Policy
+	vault  Vault
+	found  []Found
 	// unchecked counts the strings that were too large to check. They are
 	// left as they were, and the caller says so.
 	unchecked int
@@ -1172,10 +1282,12 @@ type masking struct {
 // secret.
 func (m *masking) all(v any) any {
 	v = m.tree(v, m.text)
-	if m.off {
-		return v
+	if m.ev.Kind == PostTool {
+		m.protectedLines(v)
 	}
-	m.look(v, "", 0)
+	if !m.off {
+		m.look(v, "", 0)
+	}
 	if len(m.hider.Hidden) == 0 {
 		return v
 	}

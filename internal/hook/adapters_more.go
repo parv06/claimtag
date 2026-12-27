@@ -331,7 +331,7 @@ func init() {
 					if text, ok := m.Content.(string); ok && m.Role == "model" {
 						ev.Texts = append(ev.Texts, text)
 					} else {
-						ev.Calls = append(ev.Calls, Event{Kind: PostTool, Tool: m.Role, Output: m.Content})
+						ev.Calls = append(ev.Calls, Event{Kind: Request, Tool: m.Role, Output: m.Content})
 					}
 				}
 			default:

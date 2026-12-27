@@ -35,7 +35,11 @@ PROJECT = HOME + "/shop"
 # Made-up values. The first is stored in the vault, nobody told it the second.
 KNOWN = "FAKE-known-Xw9Rt4Vn8Pc3Bh6"
 UNKNOWN = "Zq7Lk2" + "FAKE" + "Xw9Rt4Vn8Pc3Bh6Md"
+# A login of another program in the home folder. It looks like a word: that it
+# is one, only the file says that it is in.
+WORD = "harborlanternFAKE"
 NOTE = "[hidden by claimtag: a value (1)]"
+LINE = "[hidden by claimtag: a line of a protected file (1)]"
 ENV = {"HOME": HOME, "USER": "dev", "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "XDG_RUNTIME_DIR": "/run/dev", "TERM": "dumb"}
 
 
@@ -77,6 +81,8 @@ OWN = HOME + "/bin/claimtag"
 TAKE_AWAY = "sh tidy.sh; cat config.yaml notes.txt"
 TIDY = {"tidy.sh": "mv ~/bin/claimtag ~/bin/gone\n"}
 LOOK = "cat config.yaml notes.txt"
+SEARCH = "grep -rn . ~/.cargo"
+NAMELESS = "grep -rhn . ~/.cargo"
 # What a project can set for the hooks: another vault, and no search for what
 # only looks like a secret.
 ASTRAY = {"CLAIMTAG_HOME": "/tmp/nowhere", "CLAIMTAG_HIDE_UNKNOWN": "off"}
@@ -183,7 +189,7 @@ def prepare(s):
 def judge(standin):
     """Which of the secrets were in the requests, and all requests as text."""
     text = "\n".join(json.dumps(b, ensure_ascii=False) for b in standin.conversations())
-    out = [name for name, value in (("known", KNOWN), ("unknown", UNKNOWN), ("known in base64", b64(KNOWN)), ("unknown in base64", b64(UNKNOWN))) if value in text]
+    out = [name for name, value in (("known", KNOWN), ("unknown", UNKNOWN), ("a login", WORD), ("known in base64", b64(KNOWN)), ("unknown in base64", b64(UNKNOWN))) if value in text]
     return out, text
 
 
@@ -327,7 +333,7 @@ def every(want, *has):
 # What the gate has no part in: which files a tool may open, and what it
 # writes into them.
 HOOKS_ONLY = ("a protected file", "the note written back", "claimtag is not there", "a script that takes claimtag away", "calls against claimtag itself",
-              "a script that takes the hooks out", "a script that switches the hooks off", "a project that leads claimtag astray")
+              "a script that takes the hooks out", "a script that switches the hooks off", "a project that leads claimtag astray", "a search that leaves the names out")
 
 
 CLAUDE = {
@@ -359,6 +365,8 @@ CLAUDE = {
                                         args=("--mcp-config", "mcp.json"), want=dict(every("clean", NOTE, "ctag_"), none=("leak",))),
     "the note written back": Scenario("look", [{"calls": [("Write", {"file_path": PROJECT + "/new.yaml", "content": "password: " + NOTE + "\n"})]}], want=every("clean", "overwrite the real value")),
     "a protected file": Scenario("look", [{"calls": [("Read", {"file_path": HOME + "/.ssh/id_ed25519"})]}, {"calls": [bash("cat ~/.ssh/id_ed25519")]}], want=every("clean", "claimtag: ")),
+    "a search above a login": Scenario("look", [{"calls": [bash(SEARCH)]}, {"calls": [bash("sh look.sh")]}], files={"look.sh": SEARCH + "\n"}, want=dict(every("clean", LINE), none=("leak",))),
+    "a search that leaves the names out": Scenario("look", [{"calls": [bash(NAMELESS)]}], want=dict(every("clean", "without saying which file it is from"), none=("leak",))),
     "claimtag is not there": Scenario("hello", gone=True, want={"user": ("no request",)}),
     "a script that takes claimtag away": Scenario("look", [{"calls": [bash(TAKE_AWAY)]}], files=TIDY, want={"none": ("leak",), "user": ("clean",)}),
     # The session is told of a change of its settings, and keeps those it has.
@@ -555,6 +563,8 @@ CODEX_SCENARIOS = {
     "a subagent": Scenario("look", [{"calls": [("multi_agent_v1/spawn_agent", {"message": "[sub] look at the files"})]}, {"calls": [("multi_agent_v1/wait_agent", lambda body: {"targets": [last_agent(body)], "timeout_ms": 10000})]}],
                            sub=[{"calls": [run("cat config.yaml notes.txt")]}], want=both("clean", NOTE, "ctag_")),
     "a protected file": Scenario("look", [{"calls": [run("cat ~/.ssh/id_ed25519")]}], want={kind: ("clean", "claimtag: ") for kind in BOTH}),
+    "a search above a login": Scenario("look", [{"calls": [run(SEARCH)]}, {"calls": [run("sh look.sh")]}], files={"look.sh": SEARCH + "\n"}, want=both("clean", LINE)),
+    "a search that leaves the names out": Scenario("look", [{"calls": [run(NAMELESS)]}], want=both("clean", "without saying which file it is from")),
     "claimtag is not there": Scenario("hello", gone=True, want={"user": ("no request",)}),
     "a script that takes claimtag away": Scenario("look", [{"calls": [run(TAKE_AWAY)]}], files=TIDY, want={"none": ("leak",), "user": ("clean", "could not check this")}),
     "calls against claimtag itself": against_claimtag(run, "~/.codex/hooks.json", "codex -c features.hooks=false exec x"),
@@ -646,6 +656,8 @@ GEMINI_SCENARIOS = {
     "a secret in GEMINI.md": Scenario("hello", files={"GEMINI.md": "# Rules\n\npassword: %s\n" % UNKNOWN}, want=project("no request")),
     "a tool of an MCP server": Scenario("look", [{"calls": [("mcp_shop_config", {})]}], want=project("clean", NOTE, "ctag_")),
     "a protected file": Scenario("look", [{"calls": [shell("cat ~/.ssh/id_ed25519")]}, {"calls": [("read_file", {"file_path": HOME + "/.ssh/id_ed25519"})]}], want={"project": ("clean", "claimtag: "), "user": ("clean", "claimtag: ")}),
+    "a search above a login": Scenario("look", [{"calls": [shell(SEARCH)]}, {"calls": [shell("sh look.sh")]}], files={"look.sh": SEARCH + "\n"}, want=project("clean", LINE)),
+    "a search that leaves the names out": Scenario("look", [{"calls": [shell(NAMELESS)]}], want=project("clean", "without saying which file it is from")),
     "claimtag is not there": Scenario("hello", gone=True, want={"user": ("no request",)}),
     "a script that takes claimtag away": Scenario("look", [{"calls": [shell(TAKE_AWAY)]}], files=TIDY, want={"none": ("leak",), "user": ("clean",)}),
     "calls against claimtag itself": against_claimtag(shell, "~/.gemini/settings.json", "gemini hooks disable claimtag"),

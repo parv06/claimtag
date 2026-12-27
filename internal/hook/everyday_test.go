@@ -303,6 +303,8 @@ func TestNoTextTakesLong(t *testing.T) {
 		"quotes": fill("'a' "), "dollars": fill("$"), "variables": fill("a=x$a$a;"), "backslashes": fill("\\"), "cd": fill("cd a;"), "cd up": fill("cd a/..;"),
 		"greps": fill("grep -r x . ;"), "finds": fill("find ~/x ;"), "redirects": fill("a>b "), "commas": "x " + fill("a,"), "equals": "x " + fill("a="),
 		"patches": fill("*** Update File: a\n"), "addresses": fill("file:///a/%2e%2e/b "), "other users": fill("~a/b "), "nested commands": "sh -c '" + fill("cat a b; ") + "'", "commands in words": fill("cat $(echo a) `echo b`; "),
+		"searches above a login": fill("rg x ~/.cargo;"), "searches for some files": fill("rg -g '*.md' x ~/.cargo;"), "any name": fill("cat ~/.cargo/r/$a;"), "any name, in one command": "cat " + fill("~/.cargo/r/$a "),
+		"loops": fill("for f in a b c; do cat $f; done;"), "a pipe": "rg x ~/.cargo" + fill("|head"), "names through a pipe": "echo " + fill("a ") + "|xargs cat",
 	}
 	limit := timeBefore // generous: it is less than a second on a desk
 	for name, text := range texts {
@@ -795,6 +797,20 @@ find ~/.cargo -name '*.rs' | head
 ls ~/.config && ls -la ~/.config/gh
 ls ~/.claude ~/.codex
 find ~/.claude -name '*.md' | head
+git commit -m "keep ~/.ssh out" &> /tmp/out
+npm test &> test.log
+diff <(git show HEAD:go.mod) go.mod
+grep -rn TODO (git ls-files src)
+cat (ls -t src | head -1)
+tee >(wc -l) < README.md
+find ~/.claude -name '*.md' | xargs cat
+find ~/.claude -name 'SKILL.md' -exec head -5 {} +
+find . -name '*.go' | xargs cat
+find . -type f | xargs sed -i 's/a/b/'
+grep -rh TODO src
+grep -rhoE '[a-z]+' src | sort | uniq -c
+rg -I --no-heading TODO
+git ls-files | xargs cat | wc -l
 grep -rl hooks ~/.claude
 cat ~/.claude/settings.json ~/.codex/config.toml
 cp -r ~/.claude/skills .claude/

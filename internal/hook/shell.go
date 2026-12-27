@@ -80,9 +80,10 @@ type lexer struct {
 	// somebody types into, which runs what follows. An AI tool that uses the
 	// terminal of an editor types into one.
 	comments bool
-	// whole: a command between two backticks, or in "$(...)", is a part of the
-	// word it stands in, which is how the program gets it: "grep -r $(cat x) ~"
-	// is one command then. What it runs itself is seen in the other reading.
+	// whole: a command between two backticks, or in "$(...)", "<(...)" or
+	// "(...)", is a part of the word it stands in, which is how the program gets
+	// it: "grep -r $(cat x) ~" is one command then. What it runs itself is seen
+	// in the other reading.
 	whole bool
 
 	// What it comes across. remark: a comment that the two would read in
@@ -184,6 +185,18 @@ func (l *lexer) commands(text string, depth int) []simple {
 				end = ticksEnd(text, i)
 			}
 			read.WriteString(text[i:end])
+			open, runs = true, true
+			i = end - 1
+		case l.whole && (c == '<' || c == '>') && strings.HasPrefix(text[i+1:], "("):
+			// "<(...)" and ">(...)": the program gets the name of a pipe.
+			read.WriteString("/dev/fd/63")
+			open = true
+			i = groupEnd(text, i+1, 0) - 1
+		case l.whole && c == '(' && !open && len(cmd.words) > 0:
+			// "(...)" behind a word is "$(...)" in fish and PowerShell, and a
+			// pattern in zsh.
+			end := groupEnd(text, i, 0)
+			read.WriteString("$" + text[i:end])
 			open, runs = true, true
 			i = end - 1
 		case c == esc && i+1 < len(text):
@@ -389,8 +402,11 @@ func (l *lexer) commands(text string, depth int) []simple {
 			l.unsure = l.unsure || (target || source) && !again || strings.HasPrefix(text[i:], "<#")                                // a comment in PowerShell
 			target, source = c == '>', c == '<'
 			if i+1 < len(text) && (text[i+1] == '&' || c == '>' && text[i+1] == '|') { // ">&FILE", ">|FILE"
+				l.unsure = l.unsure || again // ">>|FILE" is an error in bash
 				i++
-				if n := stream(text[i+1:]); n > 0 && text[i] == '&' { // "2>&1" names no file
+				gap := len(text[i+1:]) - len(strings.TrimLeft(text[i+1:], " \t"))
+				if n := stream(text[i+1+gap:]); n > 0 && text[i] == '&' { // "2>&1" names no file
+					i += gap
 					l.unsure = l.unsure || text[i+1] == '-' && i+2 < len(text) && strings.IndexByte(" \t\r\n;|&<>()", text[i+2]) < 0
 					i += n
 					target, source = false, false
@@ -600,20 +616,33 @@ func runsText(words []string) bool {
 // unset returns a text, without its quotes, as it is when no variable in it has
 // a value and no command in it prints anything: "~/.ss$X"h is ~/.ssh then. A
 // value given for that case is put in: ~/.${X:-ssh}.
-func unset(text string) string {
+func unset(text string) string { return filled(text, "") }
+
+// filled is unset with something else in the place of each variable and each
+// command.
+func filled(text, with string) string {
 	if !strings.ContainsAny(text, "$`") {
 		return text
 	}
 	var b strings.Builder
+	last := -1 // two that touch are one
+	fill := func() {
+		if b.Len() != last {
+			b.WriteString(with)
+			last = b.Len()
+		}
+	}
 	for i := 0; i < len(text); i++ {
 		rest := text[i+1:]
 		switch {
 		case text[i] == '"' || text[i] == '\'':
 		case text[i] == '`':
+			fill()
 			i = ticksEnd(text, i) - 1
 		case text[i] != '$' || rest == "":
 			b.WriteByte(text[i])
 		case rest[0] == '(':
+			fill()
 			i = groupEnd(text, i+1, 0) - 1
 		case rest[0] == '{':
 			end := 1
@@ -626,18 +655,21 @@ func unset(text string) string {
 					}
 				}
 			}
-			name := strings.TrimLeft(rest[1:end], "=^~+")   // which zsh has there, as in ${=X}
-			if at := strings.IndexAny(name, "-="); at > 0 { // ${X-a} ${X:-a} ${X=a} ${X:=a}
+			name := strings.TrimLeft(rest[1:end], "=^~+")                 // which zsh has there, as in ${=X}
+			if at := strings.IndexAny(name, "-="); at > 0 && with == "" { // ${X-a} ${X:-a} ${X=a} ${X:=a}
 				b.WriteString(unset(name[at+1:]))
 			}
+			fill()
 			i += end + 1
 		case strings.IndexByte("@*#?!$0123456789", rest[0]) >= 0:
+			fill()
 			i++
 		default:
 			if strings.IndexByte("=^~+", rest[0]) >= 0 { // zsh: $=X
 				i++
 				rest = rest[1:]
 			}
+			fill()
 			for n := 1; n <= len(rest) && isName(rest[:n]); n++ {
 				i++
 			}
@@ -807,6 +839,8 @@ var walkers = map[string]walker{
 // never stands for the letters of a program that has no short option for it.
 const never = "\x00"
 
+var treeOptions = []string{"--recursive", "--recurse-paths", "--archive", "--dereference-recursive", "--directories"}
+
 // asksForTree reports whether an option asks a program to go through a tree.
 // Many take a long name cut short: --rec for --recursive.
 func (w walker) asksForTree(arg, next string) bool {
@@ -818,6 +852,10 @@ func (w walker) asksForTree(arg, next string) bool {
 		return true
 	case w.patternFirst && strings.HasPrefix(long, "--di"): // --directories=recurse
 		return strings.Contains(long, "=rec") || strings.HasPrefix(next, "rec")
+	}
+	// --$X and --rec$X: that may be the long name.
+	if i := strings.IndexAny(long, "$`="); i >= 2 && long[i] != '=' && slices.ContainsFunc(treeOptions, func(name string) bool { return strings.HasPrefix(name, long[:i]) }) {
+		return true
 	}
 	letters := shortOptions(arg)
 	if strings.ContainsAny(letters, w.letters) || w.patternFirst && strings.HasSuffix(letters, "d") && strings.HasPrefix(next, "rec") {
@@ -870,7 +908,8 @@ func sources(cmd, operands []string) []string {
 // them. The value lists their short options that take a value of their own.
 var wrappers = map[string]string{
 	"sudo": "ugpChDRTUrt", "doas": "uC", "env": "uCS", "time": "fo", "nice": "n", "nohup": "", "command": "",
-	"exec": "a", "builtin": "", "eval": "", "coproc": "", "noglob": "", "nocorrect": "", "xargs": "IinPLdEsa", "timeout": "sk", "stdbuf": "ioe", "ionice": "cnp",
+	"exec": "a", "builtin": "", "eval": "", ".": "", "source": "", // ". rgrep x ~" runs that script
+	"coproc": "", "noglob": "", "nocorrect": "", "xargs": "IinPLdEsa", "timeout": "sk", "stdbuf": "ioe", "ionice": "cnp",
 	"chrt": "p", "setsid": "", "strace": "oepsa", "ltrace": "oepsa", "watch": "nd", "parallel": "j",
 	"busybox": "", "unbuffer": "", "then": "", "do": "", "else": "", "elif": "", "if": "", "while": "", "until": "", "!": "", "{": "",
 }

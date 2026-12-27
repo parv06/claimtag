@@ -20,9 +20,13 @@ import (
 const maxGuess = 8 << 20
 
 func newMasking(ev Event, v Vault, p Policy) *masking {
-	m := &masking{vault: v, hider: &detect.Hider{Keep: v.IsMask}, left: maxGuess}
+	m := &masking{ev: ev, policy: p, vault: v, hider: &detect.Hider{Keep: v.IsMask}, left: maxGuess}
 	file := outputFile(ev)
-	m.off, m.aside = p.KnownOnly, setAside(ev, file)
+	where := file
+	if where == "" && len(ev.Paths) == 1 { // the folder of a search
+		where = ev.Paths[0]
+	}
+	m.off, m.aside = p.KnownOnly, setAside(ev, where)
 	m.opt = detect.Options{Name: file, Depth: detect.DefaultDepth, Personal: p.Personal}
 	if m.is = detect.Whole; detect.PrintsSecret(ev.Command) {
 		m.is = detect.Secret
@@ -51,11 +55,8 @@ func (m *masking) look(v any, name string, depth int) {
 			return
 		}
 		opt := m.opt
-		if opt.Name == "" || m.aside {
-			opt.Name = listedFile(t)
-		}
-		if m.aside && opt.Name == "" { // else a search in a folder found a .env
-			return
+		if m.aside { // a search in a folder that is set aside may find a .env
+			opt.Name, opt.Listed = "", true
 		}
 		if wholeField[name] || name == "" && depth == 0 {
 			opt.Is = m.is
@@ -118,56 +119,41 @@ func pairName(o map[string]any) string {
 
 // Source says what the output of a tool's call is, by the command or the paths
 // it was called with: the file it comes from, as far as that can be told, and
-// whether the command prints a secret when it is asked to.
-func Source(command string, paths []string) (file string, is detect.Extent) {
+// whether the command prints a secret when it is asked to. search says that the
+// call looks through the paths, which may be folders then.
+func Source(command string, paths []string, search bool) (file string, is detect.Extent) {
 	is = detect.Whole
 	if detect.PrintsSecret(command) {
 		is = detect.Secret
 	}
-	return outputFile(Event{Command: command, Paths: paths}), is
+	ev := Event{Command: command, Paths: paths}
+	if search {
+		ev.Search = paths
+	}
+	return outputFile(ev), is
 }
-
-// Listed returns the first file made for logins that the lines of a text begin
-// with, or "".
-func Listed(text string) string { return listedFile(text) }
 
 // outputFile returns the file that the output of a tool call comes from, as
 // far as the call says so. A file that is made for logins is judged more
 // strictly, so it is named when it is one of several.
 func outputFile(ev Event) string {
 	for _, p := range ev.Paths {
-		if detect.MadeForLogins(p) {
+		if detect.HoldsLogins(p) {
 			return p
 		}
 	}
 	if ev.Command != "" {
 		for _, w := range crude(ev.Command) {
-			if detect.MadeForLogins(w.text) {
+			if detect.HoldsLogins(w.text) {
 				return w.text
 			}
 		}
 		return ""
 	}
-	if len(ev.Paths) == 1 {
+	if len(ev.Paths) == 1 && (len(ev.Search) == 0 || isFile(ev.Paths[0], ev.Cwd)) {
 		return ev.Paths[0]
 	}
-	return ""
-}
-
-// listedFile returns the first file made for logins that the lines of a
-// search begin with (config/.env:3:DB_PASSWORD=...) or that a diff changes.
-func listedFile(t string) string {
-	for n := 0; n < 200 && t != ""; n++ {
-		line, rest, _ := strings.Cut(t, "\n")
-		if name, ok := strings.CutPrefix(line, "+++ b/"); ok && detect.MadeForLogins(name) { // a diff
-			return name
-		}
-		if name, _, ok := strings.Cut(line, ":"); ok && len(name) < 300 && !strings.ContainsAny(name, " \t=") && detect.MadeForLogins(name) {
-			return name
-		}
-		t = rest
-	}
-	return ""
+	return "" // each line of a search says itself which file it is from: see detect.ShownIn
 }
 
 // setAside says whether the file that a tool read is set aside: it is named in
@@ -211,7 +197,15 @@ func kinds(hidden []detect.Hidden) string {
 }
 
 func hiddenNote(hidden []detect.Hidden) string {
-	return fmt.Sprintf("claimtag took %d value(s) out of this tool output that look like secrets and are not in the vault. A note in brackets stands in the place of each. You do not need them: do not try to read them in another way, and never write such a note into a file. If a value has to be worked with, ask the user to store it with 'claimtag import FILE' or 'claimtag add NAME'.", len(hidden))
+	guessed, files := apart(hidden)
+	var parts []string
+	if len(guessed) > 0 {
+		parts = append(parts, fmt.Sprintf("claimtag took %d value(s) out of this tool output that look like secrets and are not in the vault. A note in brackets stands in the place of each. You do not need them: do not try to read them in another way, and never write such a note into a file. If a value has to be worked with, ask the user to store it with 'claimtag import FILE' or 'claimtag add NAME'.", len(guessed)))
+	}
+	if files > 0 {
+		parts = append(parts, fmt.Sprintf("claimtag took the lines of %d file(s) on the protected list out of this tool output. A note in brackets stands in the place of each line. Do not try to read them in another way; ask the user if they are really needed.", files))
+	}
+	return strings.Join(parts, " ")
 }
 
 // what names everything that was seen in an output that could not be changed.
@@ -221,7 +215,7 @@ func (d Decision) what() string {
 		parts = append(parts, "the original of "+names(d.Found))
 	}
 	if len(d.Hidden) > 0 {
-		parts = append(parts, "what looks like a secret and is not in the vault: "+kinds(d.Hidden))
+		parts = append(parts, taken(d.Hidden, " and is not in the vault"))
 	}
 	return strings.Join(parts, ", and ")
 }
@@ -244,7 +238,7 @@ func wentOut(what string, d Decision) string {
 		parts = append(parts, "the original of "+strings.Join(known, ", "))
 	}
 	if len(d.Hidden) > 0 {
-		parts = append(parts, "what looks like a secret: "+kinds(d.Hidden))
+		parts = append(parts, taken(d.Hidden, ""))
 	}
 	return "went to the model, because this AI tool lets no hook change it: " + what + " held " + strings.Join(parts, " and ")
 }
@@ -259,7 +253,7 @@ func passing(ev Event, v Vault, p Policy) Decision {
 	if m.unchecked > 0 || m.unguessed > 0 {
 		v.Note("check-prompt", "error", fmt.Sprintf("a prompt of more than %d MiB was not checked in full", maxGuess>>20))
 	}
-	d := Decision{Found: m.found, Hidden: m.hider.Hidden}
+	d := Decision{Found: m.found, Hidden: m.hider.Used()}
 	if len(d.Found) == 0 && m.hider.Places == 0 {
 		return Decision{}
 	}
@@ -410,7 +404,7 @@ func leftover(ev Event, v Vault, p Policy) (tools []string, d Decision) {
 			continue
 		}
 		d.Found = append(d.Found, m.found...)
-		d.Hidden = append(d.Hidden, m.hider.Hidden...)
+		d.Hidden = append(d.Hidden, m.hider.Used()...)
 		tools = append(tools, call.Tool)
 	}
 	return tools, d
@@ -426,7 +420,7 @@ func batchLog(d Decision) string {
 		parts = append(parts, "an original")
 	}
 	if len(d.Hidden) > 0 {
-		parts = append(parts, "what looks like a secret: "+kinds(d.Hidden))
+		parts = append(parts, taken(d.Hidden, ""))
 	}
 	return strings.Join(parts, " and ")
 }

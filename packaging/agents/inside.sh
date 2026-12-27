@@ -4,9 +4,11 @@ set -eu
 export PATH=/usr/local/bin:$PATH
 [ ! -d /opt/codex ] || ln -s /opt/codex/bin/codex /usr/local/bin/codex
 usermod -l dev -d /home/dev node 2>/dev/null || true
-mkdir -p /home/dev/.ssh /run/dev
+mkdir -p /home/dev/.ssh /home/dev/.cargo /run/dev
 install -m 755 /ct/claimtag /ct/claimtagd /usr/bin/
 echo "FAKE EXAMPLE key file, not a key" > /home/dev/.ssh/id_ed25519
+printf '[registry]\ntoken = "%s"\n' harborlanternFAKE > /home/dev/.cargo/credentials.toml
+printf '[net]\noffline = true\n' > /home/dev/.cargo/config.toml
 chown -R 1000:1000 /home/dev /run/dev
 chmod 700 /home/dev/.ssh /run/dev
 dev() { setpriv --reuid 1000 --regid 1000 --clear-groups env HOME=/home/dev XDG_RUNTIME_DIR=/run/dev PATH="$PATH" "$@"; }

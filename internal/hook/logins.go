@@ -19,8 +19,10 @@ import (
 //   - a call that names one is refused;
 //   - a search that starts above one is not. "rg x ~/.cargo" is ordinary work,
 //     and what it prints is masked like every output;
-//   - a program that copies or packs everything below a folder is refused when
-//     one of them is in it: that output nobody masks;
+//   - the lines of such a file that a search prints are hidden as a whole: see
+//     shown.go;
+//   - a command that would print them without the name of the file, or copies or
+//     packs everything below a folder, is refused: see lines.go;
 //   - the owner can take one off the list.
 //
 // Left out are files that ordinary commands have to name. For those the masks
@@ -99,6 +101,7 @@ func (p *Policy) addLogins(registered []string) {
 		}
 		p.Logins = append(p.Logins, path)
 		p.logins.byKey[norm(path)] = path
+		p.logins.names = append(p.logins.names, filepath.Base(filepath.FromSlash(name)))
 		p.logins.usual[path] = slices.Contains(usual, name)
 		if rel, ok := p.HomeRel(path); ok {
 			p.logins.below = append(p.logins.below, [2]string{norm(rel), path})
@@ -115,6 +118,7 @@ type loginIndex struct {
 	usual map[string]bool   // those with a name that projects have, too
 	below [][2]string       // the name below the home folder in that form, and the path
 	apart []string          // those that lie somewhere else
+	names []string          // what they are called in the home folder
 }
 
 // covers returns the login that a path is, or lies in, or "".
@@ -186,31 +190,4 @@ func (p Policy) guess(name string, how reading) string {
 		return ""
 	}
 	return prot
-}
-
-// carriers are the programs that take what they find in a folder somewhere
-// else, unlike those that print it.
-var carriers = set("cp", "scp", "rsync", "rclone", "aws", "gsutil", "docker", "podman", "kubectl", "tar", "bsdtar", "gtar", "7z", "7za", "7zz", "rar", "zip",
-	"gzip", "zstd", "python", "python3", "copy-item", "xcopy", "robocopy")
-
-// carries returns a login that a command takes along with the folder it goes
-// through.
-func (p Policy) carries(command []string, dir string) string {
-	at := programAt(command)
-	if at < 0 {
-		return ""
-	}
-	name := program(command[at])
-	runs := (name == "find" || name == "bfs" || name == "fd" || name == "fdfind") && slices.ContainsFunc(command[at:], func(w string) bool {
-		return strings.HasPrefix(w, "-exec") || strings.HasPrefix(w, "-ok") || w == "-x" || w == "-X" || w == "--exec" || w == "--exec-batch"
-	})
-	if !carriers[name] && !runs {
-		return ""
-	}
-	for _, login := range p.Logins {
-		if under(login, dir) {
-			return login
-		}
-	}
-	return ""
 }

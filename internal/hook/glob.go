@@ -534,14 +534,8 @@ func (p Policy) reachFrom(dir string, tail []string, budget *int, how reading) s
 		}
 	}
 	if !how.namesOnly {
-		for _, prot := range p.Logins {
-			if !under(prot, dir) || how.home && p.logins.usual[prot] && !how.code {
-				continue
-			}
-			rel := splitPath(prot[len(dir):])
-			if how.canMatch(tail, rel) && !p.sweeps(dir, tail[:min(len(tail), len(rel))]) {
-				return prot
-			}
+		if prot := p.loginAt(dir, tail, how); prot != "" {
+			return prot
 		}
 	}
 	return p.throughLinks(dir, tail, budget, how)

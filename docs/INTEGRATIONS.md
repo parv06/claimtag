@@ -146,11 +146,23 @@ Git, npm, the command-line programs of the clouds, browsers and the AI tools the
 | What was typed | The histories of bash, zsh, fish and PowerShell, and of the consoles of Python, Node.js, `psql`, `mysql` and `redis-cli` |
 | Browsers | The default profile of Chrome, Chromium, Edge and Brave, and the profiles of Firefox |
 
-They are treated differently from the folders above in three points, because the folders they lie in are worked with every day:
+They are treated differently from the folders above in four points, because the folders they lie in are worked with every day:
 
-- **A search that starts above one goes on.** `rg derive ~/.cargo` and `find ~/.claude -name '*.md'` pass; what they print is masked like every output. A program that copies or packs everything below a folder is refused when one of these files is in it (`cp -r ~/.cargo x`, `tar czf x.tgz ~/.claude`, `find ~/.cargo -exec ...`), because nobody masks what it makes.
+- **A search that starts above one goes on, and the lines of that file are hidden.** `rg derive ~/.cargo` and `find ~/.claude -name '*.md'` pass. A line that comes from such a file is hidden as a whole, whatever stands in it: `[hidden by claimtag: a line of a protected file (1)]`. claimtag goes by the name that a search prints in front of a line, above a group of lines or in a diff, so it does not have to guess whether a word is a password. The same goes for the output of a script and for one that was saved and is read again. There `NAME: TEXT`, which is how programs complain about a file, is left alone.
+- **A command that would print such a line without the name of its file is refused,** and so is one that takes the file along. The answer says what to leave out. The forms are in the table below.
 - **`.npmrc` and `.yarnrc.yml` are names that projects have, too.** They count where they surely lead to the home folder: `~/.npmrc` does, `cd "$DIR" && cat .npmrc` does not.
 - **You can take one off the list:** `claimtag unprotect ~/.npmrc`, or a whole folder with `claimtag unprotect ~/.config/gh`. `claimtag protect` with the same path puts it back. An AI tool cannot do either. `~/.aws`, `~/.ssh` and `~/.config/gcloud` always stay.
+
+| Refused where such a file lies below the folder | Examples |
+| --- | --- |
+| The search leaves the names out, or prints them in a form that is not read | `grep -rh`, `rg -I`, `grep -rZ`, `rg --json` |
+| Another program changes the lines | `grep -rn token ~/.cargo \| cut -d: -f3-`, and the same with `sed`, `awk`, `tr`, `grep -o` or `while read`. `head`, `tail`, `sort`, `uniq`, `wc`, `grep` and `cut -c1-200` leave the names where they are and pass |
+| The files are opened one by one | `find ~/.cargo -type f \| xargs cat`, `cat $(find ~/.cargo -type f)`, `find ~/.cargo -exec ...`, `cat ~/.cargo/$f` |
+| Everything goes along | `cp -r ~/.cargo x`, `tar czf x.tgz ~/.claude`, `diff -r ~/.cargo x` |
+
+A command that says it looks at other names only passes: `find ~/.claude -name '*.md' -exec cat {} +`, `grep -rh --include='*.md' x ~/.claude`.
+
+What this does not see: an output that is saved and cut up afterwards (`grep -rn token ~/.cargo > x; cut -d: -f3- x`), a variable that the shell itself shortens (`${x##*:}`), a search written in a program, what the settings file of a search program says (`RIPGREP_CONFIG_PATH`), and an MCP server that puts the name into one field of its answer and the line into another. What such an output holds is judged by how it looks, like every other.
 
 Some files with logins are left out, because ordinary commands have to name them: `~/.kube/config` (`kubectl --kubeconfig`), `~/.docker/config.json`, `~/.my.cnf` (`mysql --defaults-file`), `~/.m2/settings.xml` and `~/.gradle/gradle.properties`. What a command prints from them is masked; register them with `claimtag protect` if you want them refused. A second browser profile, a place that a variable such as `CARGO_HOME` moves, and programs that are not named here have to be registered, too. **Not verified:** part of these places come from the programs' own documentation, the others from general knowledge; none of the programs was started to see where it writes.
 
@@ -162,6 +174,7 @@ What this reading cannot see, and no reading of a command's text can:
 
 - A path that only exists when the command runs: built by a program in another way than those above, read from a file, or taken from a variable that was set earlier in the session.
 - A program that goes through a tree and is not in the list above.
+- A login of another program whose lines come without its name: see the end of "Logins of other programs".
 - A file that reaches the model without a tool call. That is what the next section is about.
 
 On Linux the file-open guard (`claimtag-guard`) is the check that does not depend on reading text: it sees the file being opened, whoever asks. The hook is the layer in front of it.
