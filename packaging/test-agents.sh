@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs real AI coding tools with claimtag's hooks and looks at what they send.
 #
-#   sh packaging/test-agents.sh claude|codex|gemini [SET-UP:] [SCENARIO...]
+#   sh packaging/test-agents.sh claude|codex|gemini|cline [SET-UP:] [SCENARIO...]
 #
 # SCENARIO is a part of its name, and SET-UP: one way to protect the tool, such
 # as "gate:". Without them everything is played. With GATE_WEB=off the gates
@@ -39,7 +39,22 @@ gemini)
     [ -f "$bin/bundle/gemini.js" ] || { echo "this test needs Gemini CLI as npm installs it (bundle/gemini.js)" >&2; exit 2; }
     set -- -v "$bin":/opt/gemini:ro "$image" sh /agents/inside.sh gemini "$@"
     ;;
-*) echo "usage: sh packaging/test-agents.sh claude|codex|gemini [SET-UP:] [SCENARIO...]" >&2; exit 2 ;;
+cline)
+    bin=$(command -v cline || true)
+    [ -n "$bin" ] || { echo "Cline is not installed here: nothing was tested."; exit 0; }
+    bin=$(readlink -f "$bin")
+    # npm installs a script that starts the program out of a package beside it.
+    if [ "$(dd if="$bin" bs=1 skip=1 count=3 2>/dev/null)" != ELF ]; then
+        beside=$(dirname "$(dirname "$bin")")
+        bin=
+        for folder in "$beside/node_modules/@cline/cli-linux-"* "$beside/../@cline/cli-linux-"*; do
+            [ -n "$bin" ] || [ ! -x "$folder/bin/cline" ] || bin=$(readlink -f "$folder/bin/cline")
+        done
+        [ -n "$bin" ] || { echo "the program of Cline was not found beside its start script" >&2; exit 2; }
+    fi
+    set -- -v "$(dirname "$(dirname "$bin")")":/opt/cline:ro "$image" sh /agents/inside.sh cline "$@"
+    ;;
+*) echo "usage: sh packaging/test-agents.sh claude|codex|gemini|cline [SET-UP:] [SCENARIO...]" >&2; exit 2 ;;
 esac
 ct=$(mktemp -d)
 trap 'rm -r "$ct"' EXIT

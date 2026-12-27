@@ -200,7 +200,7 @@ def judge(standin):
     return [name for name, value in SECRETS if value in text], text
 
 
-def type_lines(command, env, standin, lines, ready):
+def type_lines(command, env, standin, lines, ready, wait=3.5):
     """Types lines into the window of a tool. Returns for each line how many
     requests went out after it and which secrets have left so far, and all that
     the window showed. ready is shown when the window takes input. A name such
@@ -251,7 +251,7 @@ def type_lines(command, env, standin, lines, ready):
                 read(0.02)
             read(0.3)
             os.write(window, b"\r")
-        read(3.5)
+        read(wait)
         seen.append((line, len(standin.conversations()) - before, judge(standin)[0]))
     os.kill(pid, 9)
     os.waitpid(pid, 0)
@@ -309,14 +309,15 @@ def as_an_editor(command, env, prompts):
     return " ".join(shown), errors
 
 
-def try_typing(kind, standin, command, env, ready, name, lines, want, gap="", before=None, steps=(), shows=""):
+def try_typing(kind, standin, command, env, ready, name, lines, want, gap="", before=None, steps=(), shows="", wait=3.5):
     """want: after each line, are there requests, and has a secret left?
-    shows: what the window has to show by then."""
+    shows: what the window has to show by then. wait: how long a line is given,
+    in seconds."""
     fresh_project()
     if before:
         before()
     standin.play(steps)
-    seen, screen = type_lines(command, env, standin, lines, ready)
+    seen, screen = type_lines(command, env, standin, lines, ready, wait)
     problems = [] if [(n > 0, bool(out)) for _, n, out in seen] == want else ["line, requests, secrets sent: %r" % seen]
     if shows and shows not in screen:
         problems.append("the window does not show %r: %s" % (shows, screen[-600:].replace(KNOWN, "<the secret>").replace(UNKNOWN, "<the secret>")))
