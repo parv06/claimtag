@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -227,6 +228,62 @@ func TestApplyChangesFollowsNoLinkInsideAProject(t *testing.T) {
 	}
 	if _, _, err := writeTarget(change{path: f.path("project", "..", "home", "x"), within: project}); err == nil {
 		t.Error("a path that leaves the project with .. was accepted")
+	}
+}
+
+// A file that cannot be written keeps no other from being written. Taking the
+// hooks out of every tool ended at the first such file, and the tools after it
+// went on starting a program that was about to be removed.
+func TestAFileThatCannotBeWrittenStopsNoOther(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may write everywhere")
+	}
+	home := atHome(t)
+	t.Setenv("PATH", t.TempDir())
+	for _, dir := range []string{".codex", ".cursor", ".qwen", ".trae"} {
+		if err := os.MkdirAll(filepath.Join(home, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mode := func(m os.FileMode) {
+		if err := os.Chmod(filepath.Join(home, ".codex"), m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	names := func() string {
+		var out []string
+		for name := range filesIn(t, home) {
+			out = append(out, name)
+		}
+		slices.Sort(out)
+		return strings.Join(out, " ")
+	}
+	defer mode(0o755)
+	all := installOpts{user: true}
+
+	mode(0o555)
+	out, err := quiet(t, func() error { return installAll(all, true) })
+	if !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), filepath.Join(home, ".codex", "hooks.json")) {
+		t.Errorf("setting up: %v\n%s", err, out)
+	}
+	if got := names(); got != ".cursor/hooks.json .qwen/settings.json .trae/hooks.json" {
+		t.Errorf("set up: %s", got)
+	}
+
+	mode(0o755)
+	if out, err := quiet(t, func() error { return installAll(all, true) }); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	mode(0o555)
+	changes, err := removals("all", all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := quiet(t, func() error { return applyChanges(changes, true) }); !errors.Is(err, os.ErrPermission) {
+		t.Errorf("taking out: %v\n%s", err, out)
+	}
+	if got := names(); got != ".codex/hooks.json" {
+		t.Errorf("left behind: %s", got)
 	}
 }
 

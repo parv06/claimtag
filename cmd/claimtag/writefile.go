@@ -99,49 +99,57 @@ func writeFile(target string, content []byte, mode os.FileMode) error {
 }
 
 // writeChanges writes what the owner agreed to. It returns how many
-// changes were made.
-func writeChanges(changes []change, targets []string) (int, error) {
-	done := 0
+// changes were made. A file that cannot be written keeps no other from being
+// written: when hooks are taken out, each one that stays behind goes on
+// starting a program that is about to be removed.
+func writeChanges(changes []change, targets []string) (done int, err error) {
 	for i, c := range changes {
 		if targets[i] == "" {
 			continue
 		}
-		var made []string
-		if c.public {
-			for dir := filepath.Dir(targets[i]); ; dir = filepath.Dir(dir) {
-				if _, err := os.Lstat(dir); err == nil || dir == filepath.Dir(dir) {
-					break
-				}
-				made = append(made, dir)
-			}
-		}
-		if c.gone {
-			if err := os.Remove(targets[i]); err != nil {
-				return done, err
-			}
-			dropEmpty(filepath.Dir(targets[i]))
-			done++
-			fmt.Println("deleted " + c.path)
+		if failed := writeChange(c, targets[i]); failed != nil {
+			err = errors.Join(err, fmt.Errorf("%s was not changed: %w", c.path, failed))
 			continue
 		}
-		if err := writeFile(targets[i], c.content, c.mode); err != nil {
-			return done, err
-		}
-		// The caller's umask may keep others out.
-		if c.public {
-			for _, dir := range made {
-				if err := os.Chmod(dir, 0o755); err != nil {
-					return done, err
-				}
-			}
-			if err := os.Chmod(targets[i], 0o644); err != nil {
-				return done, err
-			}
-		}
 		done++
-		fmt.Println("wrote " + c.path)
 	}
-	return done, nil
+	return done, err
+}
+
+func writeChange(c change, target string) error {
+	var made []string
+	if c.public {
+		for dir := filepath.Dir(target); ; dir = filepath.Dir(dir) {
+			if _, err := os.Lstat(dir); err == nil || dir == filepath.Dir(dir) {
+				break
+			}
+			made = append(made, dir)
+		}
+	}
+	if c.gone {
+		if err := os.Remove(target); err != nil {
+			return err
+		}
+		dropEmpty(filepath.Dir(target))
+		fmt.Println("deleted " + c.path)
+		return nil
+	}
+	if err := writeFile(target, c.content, c.mode); err != nil {
+		return err
+	}
+	// The caller's umask may keep others out.
+	if c.public {
+		for _, dir := range made {
+			if err := os.Chmod(dir, 0o755); err != nil {
+				return err
+			}
+		}
+		if err := os.Chmod(target, 0o644); err != nil {
+			return err
+		}
+	}
+	fmt.Println("wrote " + c.path)
+	return nil
 }
 
 // dropEmpty deletes the folders of a plugin that claimtag made, when they are
