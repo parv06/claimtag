@@ -57,6 +57,11 @@ func TestAgainstShells(t *testing.T) {
 	if n, err := strconv.ParseInt(os.Getenv("CLAIMTAG_SEED"), 10, 64); err == nil {
 		seed = n
 	}
+	if os.Getenv("CLAIMTAG_WINDOWS") != "" {
+		// As the hook reads a line on Windows, where Git Bash may run it.
+		defer func(was bool) { backslashes = was }(backslashes)
+		backslashes = true
+	}
 	// What a line leaves behind when its shell has ended comes to this process,
 	// which can wait for it then.
 	if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {

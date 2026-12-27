@@ -134,6 +134,7 @@ jobs:
           go-version-file: go.mod
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh busybox-static
       - run: sh packaging/test-shells.sh 8000x
+      - run: WINDOWS=1 sh packaging/test-shells.sh 8000x
 
   # The .deb is built, then installed, used, removed and purged in a
   # container, and both services are started by a real systemd in another.
