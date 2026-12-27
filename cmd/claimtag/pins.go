@@ -199,6 +199,9 @@ func (s systemSetup) pinChanges() (changes []change, note string) {
 func (s systemSetup) unpinChanges() []change {
 	path := s.pins()
 	raw, err := os.ReadFile(path)
+	if path != "" && err != nil && cannotTell(err) {
+		return []change{{path: path, refused: fmt.Errorf("claimtag cannot see whether its switches are in this file: %w", err)}}
+	}
 	if path == "" || err != nil {
 		return nil
 	}

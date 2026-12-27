@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 )
 
@@ -1021,11 +1023,13 @@ func removalsFor(files []hookFile, at scope) []change {
 		c := f.newChange(at)
 		if f.whole != nil {
 			raw, err := os.ReadFile(f.path)
-			if _, ours := pluginProgram(raw); err != nil || !ours {
+			if _, ours := pluginProgram(raw); !ours && !cannotTell(err) {
 				continue
 			}
 			c.was, c.gone, c.summary = &raw, true, []string{"delete this file: it is claimtag's plugin"}
-			if info, err := os.Lstat(f.path); err != nil || !info.Mode().IsRegular() {
+			if err != nil {
+				c.refused = fmt.Errorf("claimtag cannot see whether this file is its plugin: %w", err)
+			} else if info, err := os.Lstat(f.path); err != nil || !info.Mode().IsRegular() {
 				c.refused = fmt.Errorf("%s was left alone: it is a link. Delete it by hand", f.path)
 			}
 			out = append(out, c)
@@ -1034,7 +1038,10 @@ func removalsFor(files []hookFile, at scope) []change {
 		doc, raw, err := f.open()
 		c.was = &raw
 		if err != nil {
-			if looksOurs(raw) {
+			if cannotTell(err) {
+				c.refused = fmt.Errorf("claimtag cannot see whether its hooks are in this file: %w", err)
+				out = append(out, c)
+			} else if looksOurs(raw) {
 				c.refused = fmt.Errorf("%s was left alone: %w. Take the hooks that start claimtag out by hand", f.path, err)
 				out = append(out, c)
 			}
@@ -1057,6 +1064,14 @@ func removalsFor(files []hookFile, at scope) []change {
 		out = append(out, c)
 	}
 	return out
+}
+
+// cannotTell says whether an error kept a file that is there from being read.
+// A folder in its place, or a path that leads nowhere, holds no hooks.
+func cannotTell(err error) bool {
+	failed := new(fs.PathError)
+	return errors.As(err, &failed) && !errors.Is(err, fs.ErrNotExist) &&
+		!errors.Is(err, syscall.ENOTDIR) && !errors.Is(err, syscall.EISDIR) && !errors.Is(err, syscall.ELOOP)
 }
 
 // looksOurs is for a file that cannot be read as JSON.

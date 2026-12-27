@@ -351,6 +351,47 @@ func TestAFileThatChangedAfterItWasReadIsLeftAlone(t *testing.T) {
 	}
 }
 
+// Taking the hooks out passed over a file that it could not read, and said that
+// there were none.
+func TestAFileThatCannotBeReadIsNamed(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may read everything")
+	}
+	home := atHome(t)
+	user := installOpts{user: true}
+	unread := map[string]string{"trae": filepath.Join(home, ".trae", "hooks.json"), "kilo": filepath.Join(home, ".config", "kilo", "plugin", "claimtag.js")}
+	for name, file := range unread {
+		changes, _, err := toolChanges(name, user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		quiet(t, func() error { return applyChanges(changes, true) })
+		if err := os.Chmod(file, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// What holds no hooks: a file in the place of a folder, a folder in the
+	// place of a file, links that lead to each other or nowhere.
+	f := files{t, home}
+	f.write(0o600, "", ".kiro")
+	os.MkdirAll(f.path(".cursor", "hooks.json"), 0o755)
+	f.link(f.path(".qwen"), ".qwen")
+	f.link(f.path("nowhere"), ".augment")
+	changes, err := removals("all", user)
+	if err != nil || len(changes) != len(unread) {
+		t.Fatalf("%v %v", changes, err)
+	}
+	out, err := quiet(t, func() error { return applyChanges(changes, true) })
+	if !errors.Is(err, errNotWritten) || !strings.Contains(out, unread["trae"]) || !strings.Contains(out, unread["kilo"]) {
+		t.Errorf("%v\n%s", err, out)
+	}
+	at(t, "codex", f.path("codex", "hooks.json"))
+	pins := f.write(0, "", "codex", "requirements.toml")
+	if changes := systemRemovals([]string{"codex"}); len(changes) != 1 || changes[0].path != pins || changes[0].refused == nil {
+		t.Errorf("the switches of Codex: %v", changes)
+	}
+}
+
 // A file that everybody has to read is made that way. One that was there keeps
 // the permissions that the administrator gave it, since something in it may
 // not be for all: the hooks of somebody else can hold a password.
