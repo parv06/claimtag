@@ -640,8 +640,22 @@ func (g *guardFiles) Command(c hook.Started) string {
 		if lost := hookSetups[tool].without(installers[tool].title, c, names); lost != "" {
 			return lost
 		}
+		if tool == "codex" && g.offByProfile(c.Words) {
+			return "start Codex without claimtag's hooks"
+		}
 	}
 	return ""
+}
+
+// offByProfile says whether Codex is started with a profile that switches its
+// hooks off. A profile is a file of its own beside the settings.
+func (g *guardFiles) offByProfile(words []string) bool {
+	folder := scope{user: true, dir: g.home}.movable("CODEX_HOME", ".codex")
+	return slices.ContainsFunc(optionValues(words, "--profile", "-p"), func(name string) bool {
+		path := filepath.Join(folder, name+".config.toml")
+		raw, err := readSettings(path)
+		return err == nil && hookSetups["codex"].switchedOff(path, raw) != ""
+	})
 }
 
 // without says how a command starts an AI tool without its hooks, or takes
@@ -668,7 +682,11 @@ func (s hookSetup) without(title string, c hook.Started, names bool) string {
 		if i > 0 {
 			prev = words[i-1]
 		}
+		word := next
 		follows, known := hookless[w]
+		if option, after, ok := strings.Cut(w, "="); ok && hookless[option] != "" { // --disable=hooks
+			follows, known, word = hookless[option], true, after
+		}
 		sources, isSources := strings.CutPrefix(w, "--setting-sources=")
 		if w == "--setting-sources" {
 			sources, isSources = next, true
@@ -676,7 +694,7 @@ func (s hookSetup) without(title string, c hook.Started, names bool) string {
 		switch {
 		case takesAway[w] && !mcp && (names || next == "--all" || slices.Contains(words[:i], "plugin") && slices.Contains(words, "--all") || strings.Contains(next, "hooks")):
 			return "take claimtag's hooks out of " + title
-		case known && (follows == "" || strings.Contains(next, follows)), isSources && !strings.Contains(sources, "user"),
+		case known && (follows == "" || strings.Contains(word, follows)), isSources && !strings.Contains(sources, "user"),
 			slices.ContainsFunc(hooklessVariables, func(name string) bool { return strings.HasPrefix(w, name+"=") }):
 			return started
 		}

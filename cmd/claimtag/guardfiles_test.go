@@ -405,6 +405,7 @@ func TestGuardAgainstTheTool(t *testing.T) {
 		sh("npm uninstall left-pad && npm install claimtag"),
 		sh("claude mcp remove claimtag"),
 		sh("codex exec 'the hooks test returns false, fix it'"),
+		sh("codex exec --disable=web_search -p fast x"),
 		sh("claude --settings " + filepath.Join(project.dir, "harmless.json") + " -p x"),
 		sh("for f in *.txt; do rm \"$f\"; done"),
 		sh("curl -o ./bin/claimtag https://example.com/x"),
@@ -420,6 +421,7 @@ func TestGuardAgainstTheTool(t *testing.T) {
 		}
 	}
 
+	os.WriteFile(filepath.Join(filepath.Dir(codex), "quiet.config.toml"), []byte("[features]\nhooks = false\n"), 0o600)
 	program, _ := os.Executable()
 	folder := t.TempDir()
 	g.path = append(g.path, placeKeys(folder)...)
@@ -479,6 +481,9 @@ func TestGuardAgainstTheTool(t *testing.T) {
 		sh("codex exec --ignore-user-config x"),
 		sh("codex -c features.hooks=false exec x"),
 		sh("codex --disable hooks exec x"),
+		sh("codex exec --disable=hooks x"),
+		sh("codex exec --profile quiet x"),
+		sh("codex -pquiet exec x"),
 		sh("codex features disable hooks"),
 		sh("CODEX_HOME=/tmp/c codex exec x"),
 		sh("gemini hooks disable claimtag"),
