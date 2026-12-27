@@ -20,11 +20,11 @@ func register(name, usage, help string, run func([]string) error) {
 }
 
 func main() {
-	if len(os.Args) < 2 || os.Args[1] == "help" || os.Args[1] == "-h" || os.Args[1] == "--help" {
+	if len(os.Args) < 2 || spelled(os.Args[1]) == "help" {
 		printHelp()
 		return
 	}
-	cmd, ok := commands[os.Args[1]]
+	cmd, ok := commands[spelled(os.Args[1])]
 	if !ok {
 		fmt.Fprintf(os.Stderr, "claimtag: unknown command %q. Run 'claimtag help'.\n", os.Args[1])
 		os.Exit(2)
@@ -33,6 +33,18 @@ func main() {
 		fmt.Fprintln(os.Stderr, "claimtag:", err)
 		os.Exit(1)
 	}
+}
+
+// spelled returns the command that a word means. Most programs give their help
+// and their version by an option.
+func spelled(word string) string {
+	switch word {
+	case "-h", "--help":
+		return "help"
+	case "-V", "--version":
+		return "version"
+	}
+	return word
 }
 
 func printHelp() {
