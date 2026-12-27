@@ -1,6 +1,6 @@
 # <picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.svg"><img src="docs/media/logo.svg" alt="claimtag" width="360"></picture>
 
-Languages: **English** / [Русский](i18n/README.ru.md) / [Беларуская](i18n/README.be.md) / [日本語](i18n/README.ja.md)
+Languages: **English** / [Русский](i18n/README.ru.md) / [Беларуская](i18n/README.be.md) / [Հայերեն](i18n/README.hy.md) / [日本語](i18n/README.ja.md)
 
 [![ci](https://github.com/parv06/claimtag/actions/workflows/ci.yml/badge.svg)](https://github.com/parv06/claimtag/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
