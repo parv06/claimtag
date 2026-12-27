@@ -145,7 +145,7 @@ const (
 // claudeModule says whether anything looks at the requests of which Claude Code
 // tells no hook. settings are the user's own; plugin, user and system are the
 // ways in which claimtag is set up here.
-func (d *doctor) claudeModule(settings map[string]any, plugin, user, system bool) {
+func (d *doctor) claudeModule(settings map[string]any, plugin, user, system bool) (looks bool) {
 	const nobody = ". So nobody looks at " + moduleSees
 	const flawed = "Claude Code: claimtag's module is not there, is not the one of this version, or starts a program that is gone ("
 	file := systemSetups["claude-code"].file()
@@ -157,6 +157,7 @@ func (d *doctor) claudeModule(settings map[string]any, plugin, user, system bool
 			d.add("warn", flawed+path+")"+nobody, "Run 'claimtag agents install claude-code --system' again.")
 		} else {
 			d.add("ok", "Claude Code: claimtag's module "+moduleWorks+" ("+systemModuleDir(file)+")", "")
+			return true
 		}
 	case !plugin && !user:
 	case by != "":
@@ -164,6 +165,7 @@ func (d *doctor) claudeModule(settings map[string]any, plugin, user, system bool
 			"Set claimtag up for every user of this machine: claimtag agents install claude-code --system")
 	case plugin:
 		d.add("ok", "Claude Code: the module of the plugin "+moduleWorks+moduleUnless, "")
+		return true
 	case on[userModule] == false:
 		d.add("warn", "Claude Code: claimtag's module is switched off in your settings"+nobody, "Take "+userModule+" out of enabledPlugins in that file.")
 	default:
@@ -171,8 +173,10 @@ func (d *doctor) claudeModule(settings map[string]any, plugin, user, system bool
 			d.add("warn", flawed+path+")"+nobody, "Run 'claimtag agents install claude-code --user' again.")
 		} else {
 			d.add("ok", "Claude Code: claimtag's module "+moduleWorks+moduleUnless, "")
+			return true
 		}
 	}
+	return false
 }
 
 // moduleFlaw names the first file of the module with which something is wrong.

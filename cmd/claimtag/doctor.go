@@ -53,6 +53,7 @@ type doctor struct {
 	run     func(name string, args ...string) string
 	noted   map[string]bool // files already reported as unusable
 	pinned  bool            // hooks of Codex are switched on for this machine: see pins.go
+	module  bool            // Claude Code's requests are shown to claimtag: see module.go
 }
 
 func (d *doctor) add(level, what, fix string) {
@@ -339,7 +340,7 @@ func (d *doctor) agents() {
 			d.switches("claude-code")
 			d.managedOnly("claude-code")
 		}
-		d.claudeModule(settings, plugin, hooks, system)
+		d.module = d.claudeModule(settings, plugin, hooks, system)
 		have := map[string]bool{}
 		if perms, ok := settings["permissions"].(map[string]any); ok {
 			if deny, ok := perms["deny"].([]any); ok {
@@ -451,6 +452,10 @@ func (d *doctor) gates(st *ipc.Status) {
 			is = given{value: s.get("ANTHROPIC_BASE_URL"), from: "ANTHROPIC_BASE_URL in the environment"}
 		}
 		c := w.gateCheck("Claude Code", "claimtag run --gate -- claude", is, err)
+		if is.value == "" && err == nil && d.module {
+			c.What = "Claude Code talks to its service directly, and claimtag's hooks and its module look at what goes there"
+			c.Fix = "A gate looks once more, outside Claude Code: 'claimtag run --gate -- claude', or see docs/GATE.md for a setting that lasts."
+		}
 		d.add(c.Level, c.What, c.Fix)
 	}
 	if d.onPath("codex") || d.exists(d.home, ".codex") {

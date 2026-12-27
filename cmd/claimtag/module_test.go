@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"claimtag/internal/ipc"
+
 	"claimtag/plugins"
 )
 
@@ -107,6 +109,22 @@ func TestModuleBesideFilesOfOthers(t *testing.T) {
 	}
 }
 
+// What doctor says about the way to the service agrees with what it said about
+// the module.
+func TestDoctorOnTheWayToTheService(t *testing.T) {
+	home := atHome(t)
+	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
+	t.Setenv("ANTHROPIC_BASE_URL", "")
+	st := &ipc.Status{Broker: "127.0.0.1:7777", Gates: []ipc.Gate{{Name: "anthropic", Upstream: "https://api.anthropic.com"}}}
+	for module, want := range map[bool]string{true: "its module look at what goes there", false: "goes out unchecked"} {
+		d := &doctor{home: home, project: home, module: module, lookup: func(string) (string, error) { return "", os.ErrNotExist }}
+		d.gates(st)
+		if len(d.checks) != 1 || d.checks[0].Level != "info" || !strings.HasSuffix(d.checks[0].What, want) || !strings.Contains(d.checks[0].Fix, "claimtag run --gate -- claude") {
+			t.Errorf("with the module %v: %v", module, d.checks)
+		}
+	}
+}
+
 // doctor says whether anything looks at the requests that no hook is told of.
 func TestDoctorOnTheModule(t *testing.T) {
 	home, machine := atHome(t), t.TempDir()
@@ -128,7 +146,9 @@ func TestDoctorOnTheModule(t *testing.T) {
 		d := &doctor{home: home, project: home}
 		var doc map[string]any
 		json.Unmarshal([]byte(settings), &doc)
-		d.claudeModule(doc, plugin, user, system)
+		if looks := d.claudeModule(doc, plugin, user, system); looks != (level == "ok") {
+			t.Errorf("%s: doctor goes on as if the module looked: %v", d.checks, looks)
+		}
 		if level == "" && len(d.checks) == 0 {
 			return
 		}
