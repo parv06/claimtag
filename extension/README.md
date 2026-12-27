@@ -54,15 +54,44 @@ On these chat sites, and nowhere else until you say so. The browser names them w
 
 The pages were read on 27 December 2026 to be sure of the addresses. The extension was not tried on any of the real sites.
 
-A permission always covers a whole host. So a host is on the list when it is made for a chat with an AI model, and not when it is much more than that. "Protect every site" covers what is left out:
+A permission always covers a whole host. So a host is on the list when it is made for a chat with an AI model, and not when it is much more than that. You can add a site that is left out yourself, see [below](#a-site-that-is-not-on-the-list):
 
 - **Hosts that are much more than a chat.** On most of them you also enter keys that have to work, and claimtag would put a mask in their place: [GitHub](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets) with its Copilot, [Hugging Face](https://huggingface.co/docs/hub/spaces-overview) with HuggingChat, [OpenRouter](https://openrouter.ai/docs/guides/overview/auth/byok), [Lovable](https://docs.lovable.dev/features/secrets), [Bolt](https://support.bolt.new/bolt-cloud/database/secrets), [v0](https://v0.app/docs/projects) and [Replit](https://docs.replit.com/core-concepts/project-editor/app-setup/secrets). The playgrounds of the OpenAI and Claude platforms share a host with the keys, bills and settings of an organisation.
 - **Copilot inside other programs.** Of Microsoft 365, only the two hosts of the Copilot app are on the list. [Outlook and Teams](https://learn.microsoft.com/en-us/microsoft-365/enterprise/urls-and-ip-address-ranges), for example, have hosts of their own.
-- **More chats,** so that the list you have to agree to stays short: Duck.ai, Doubao, Genspark, Manus, Venice, Arena, Lumo, GigaChat, Alice, Kimi in China (`www.kimi.com`) and others.
+- **More chats,** so that the list you have to agree to stays short. Eleven of them are below.
 
-"Protect every site" in the popup asks the browser for the wider permission. A site you put on the allow list in the popup is left alone. "Also ask about card, bank account and identity numbers" is off until you turn it on.
+"Also ask about card, bank account and identity numbers" in the popup is off until you turn it on.
 
 On a covered site, every text field is covered, and not only the chat. Where you enter a key that the site is to use itself, such as the [secrets of an app](https://aistudio.google.com/docs/aistudio-build-mode) in Google AI Studio, the site would get a mask for a secret from your vault. Tick "Leave this site alone" in the popup for that moment.
+
+### A site that is not on the list
+
+Open it, click on claimtag's button and tick **Protect this site**. The browser then asks you about this one host. From your yes on, a secret from your vault becomes a mask in every text field of the site, and what looks like a secret is held back until you have answered. That is what you want in a chat. It is not what you want where you enter a key that has to work: tick "Leave this site alone" there, or do not add the site.
+
+The site stays covered when the browser is closed and opened again, and after an update of the extension. The same box takes it back, and so does the browser's own page for the extension. claimtag keeps no list of these sites: it asks the browser what is granted, so the popup shows what is true.
+
+These chats are one click away. Their makers name the addresses on these pages, read on 27 December 2026. The extension was not tried on them either.
+
+| Site | Address | Its maker names it on |
+| --- | --- | --- |
+| Duck.ai | `duck.ai` | [duckduckgo.com](https://duckduckgo.com/duckduckgo-help-pages/duckai) |
+| Doubao | `www.doubao.com` | [seed.bytedance.com](https://seed.bytedance.com/en/) |
+| Genspark | `www.genspark.ai` | [mainfunc.ai](https://mainfunc.ai/) |
+| Manus | `manus.im` | [its documentation](https://manus.im/docs/introduction/welcome) |
+| Venice | `venice.ai` | [docs.venice.ai](https://docs.venice.ai/overview/about-venice) |
+| Arena, once LMArena | `arena.ai` | [its blog](https://arena.ai/blog/lmarena-is-now-arena) |
+| Kimi, in China | `www.kimi.com` | [github.com/MoonshotAI](https://github.com/MoonshotAI/Kimi-K2) |
+| Lumo | `lumo.proton.me` | [proton.me](https://proton.me/lumo) |
+| GigaChat | `giga.chat` | [developers.sber.ru](https://developers.sber.ru/docs/ru/gigachat/guides/main) |
+| Alice | `alice.yandex.ru` | [its help pages](https://alice.yandex.ru/support/ru/) |
+| MiniMax | `agent.minimax.io` | [minimax.io](https://www.minimax.io/) |
+
+Good to know:
+
+- **A page that was open before your yes** is covered from then on, but claimtag comes into it after the page's own scripts. A page that listens on its window for what you paste can then see it before claimtag does. Text that you had typed is checked when you send it, if you are still in its field. Load the page again, and claimtag is there first. The popup says when this is needed.
+- The permission is for the host in the address bar. A chat box that a site shows in a frame from another host is not covered by it.
+- "Protect every site" asks the browser for all sites at once, and means the same for each of them. While it is on, the switch for one site is not shown. Pages that are open are covered when they are loaded again.
+- The browser lets no extension into its own pages and its store. The popup has no switch there.
 
 ## What it does not do
 
@@ -90,4 +119,6 @@ The browser tests load the extension into Playwright's own Chromium, start a rea
 
 A unit test builds the extension for the three browsers and compares the hosts in each manifest with the list above.
 
-Not tested: the Firefox and Edge packages are built but were not run in those browsers, and no test runs against a real chat site.
+"Protect this site" and "Protect every site" are tested with the popup that the browser opens for its button, and with a press of the mouse in it. No test can answer the browser's own question for a permission. So the tests first let the site in on the browser's page for extensions. The browser then says yes to the extension without a question, and everything after it is tested: the page that is open, a restart, an extension that is loaded anew, both ways to take it back, and sites that are covered twice.
+
+Not tested: the browser's question itself, and what a no in it does to the popup; the Firefox and Edge packages, which are built but were not run in those browsers; and any real chat site.

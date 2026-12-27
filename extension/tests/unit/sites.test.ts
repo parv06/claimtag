@@ -4,10 +4,15 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'wxt';
-import { AI_SITES } from '../../lib/sites';
+import { AI_SITES, beyond, covers, EVERY_SITE, patternOf } from '../../lib/sites';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const sorted = (list: string[]) => [...list].sort();
+
+// README.md has two tables: the list, and sites that the user can add.
+const [listed, toAdd] = readFileSync(join(root, 'README.md'), 'utf8')
+  .split('### A site that is not on the list')
+  .map((part) => [...part.matchAll(/^\| [^|]+ \| `([^`|]+)` \| \[[^\]]+\]\(https:\/\/[^)\s]+\)[^|]*\|$/gm)].map(([, host]) => `https://${host}/*`)) as [string[], string[]];
 
 // A wrong letter in the list leaves a site without protection, and nothing
 // else would say so.
@@ -26,9 +31,45 @@ describe('the list of chat sites', () => {
   });
 
   it('is the list in README.md, where each site has a page of its maker', () => {
-    const readme = readFileSync(join(root, 'README.md'), 'utf8');
-    const rows = [...readme.matchAll(/^\| [^|]+ \| `([^`|]+)` \| \[[^\]]+\]\(https:\/\/[^)\s]+\)[^|]*\|$/gm)];
-    expect(rows.map(([, host]) => `https://${host}/*`)).toEqual(AI_SITES);
+    expect(listed).toEqual(AI_SITES);
+  });
+
+  it('has none of the sites that README.md calls left out', () => {
+    expect(toAdd).toHaveLength(11);
+    for (const entry of toAdd) expect(patternOf(entry.replace(/\*$/, ''))).toBe(entry);
+    expect(sorted([...new Set([...toAdd, ...AI_SITES])])).toEqual(sorted([...toAdd, ...AI_SITES]));
+  });
+});
+
+describe('a site as a permission', () => {
+  it.each([
+    ['https://www.kimi.com/chat/1?q=2#3', 'https://www.kimi.com/*'],
+    ['http://localhost:3000/', 'http://localhost/*'], // every port of the host
+    ['http://[::1]:3000/', 'http://[::1]/*'],
+    ['https://WWW.Example.com', 'https://www.example.com/*'],
+    ['https://bücher.example/', 'https://xn--bcher-kva.example/*'],
+    ['https://user:FAKE@example.com/', 'https://example.com/*'],
+  ])('%s is %s', (address, pattern) => expect(patternOf(address)).toBe(pattern));
+
+  it.each([undefined, '', 'null', 'about:blank', 'chrome://extensions/', 'file:///tmp/a.html', 'blob:https://example.com/1', 'data:text/html,x'])('%s is no website', (address) =>
+    expect(patternOf(address)).toBe(''));
+
+  it('is covered by its own pattern, by one for its scheme, and by nothing else', () => {
+    const page = 'https://www.kimi.com';
+    for (const p of ['https://www.kimi.com/*', 'https://*/*', '*://*/*', '*://*.kimi.com/*', 'https://*.kimi.com/*', 'https://*.www.kimi.com/*', '<all_urls>']) expect(covers([p], page), p).toBe(true);
+    for (const p of ['http://www.kimi.com/*', 'http://*/*', 'https://kimi.com/*', 'https://imi.com/*', 'https://*.imi.com/*', 'https://www.kimi.com.example/*', 'file:///*']) expect(covers([p], page), p).toBe(false);
+    expect(covers(['https://poe.com/*', 'https://www.kimi.com/*'], page)).toBe(true);
+    expect(covers([], page)).toBe(false);
+    for (const none of ['null', '', 'chrome://extensions']) expect(covers([...EVERY_SITE, '<all_urls>'], none), none).toBe(false);
+  });
+});
+
+describe('where the page scripts have to be registered', () => {
+  it('is what the browser has granted beyond the list', () => {
+    expect(beyond(AI_SITES, AI_SITES)).toEqual([]);
+    expect(beyond([...AI_SITES, 'https://www.kimi.com/*'], AI_SITES)).toEqual(['https://www.kimi.com/*']);
+    // In one order and once, so that two answers of the browser can be compared.
+    expect(beyond([...EVERY_SITE, 'https://a.example/*', ...AI_SITES, 'https://a.example/*'], AI_SITES)).toEqual(['http://*/*', 'https://*/*', 'https://a.example/*']);
   });
 });
 

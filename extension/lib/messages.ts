@@ -73,8 +73,18 @@ export interface SetPersonal {
   site?: string; // the page the popup is open on, for the answer
 }
 
-export interface SyncEverySite {
-  kind: 'sync-every-site';
+// SyncSites is sent by the popup after the browser's permission question.
+export interface SyncSites {
+  kind: 'sync-sites';
+  origins: string[]; // what was asked for or given back
 }
 
-export type Message = CheckRequest | CheckFile | StatusRequest | SetAllowed | SetPersonal | SyncEverySite;
+export type Message = CheckRequest | CheckFile | StatusRequest | SetAllowed | SetPersonal | SyncSites;
+
+// Leave goes the other way, to the page scripts: the user has taken away the
+// permission for these sites.
+export interface Leave {
+  kind: 'leave';
+  gone: string[];
+  still: string[]; // what the browser grants now; one site can be in both
+}

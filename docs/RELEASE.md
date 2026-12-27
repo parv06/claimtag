@@ -12,6 +12,7 @@ No release has been made yet, so the release workflow has never run on GitHub. I
 - [ ] A real contact in place of `maintainers@claimtag.invalid` in `.goreleaser.yaml`.
 - [ ] The Firefox extension id (`claimtag@claimtag.local` in `extension/wxt.config.ts` and `internal/nativehost`) set to an id you control. It cannot change after the first upload.
 - [ ] The list of chat sites in `extension/lib/sites.ts` is the one you want to begin with. Whoever installs the extension is shown every host on it and has to agree. A host that comes later costs more: Chrome [may switch the extension off](https://developer.chrome.com/docs/extensions/develop/concepts/permission-warnings) until its user has agreed again, and Firefox [says nothing](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/host_permissions) about it.
+- [ ] "Protect this site" tried by hand in Chrome, Edge and Firefox, because no test can answer the browser's question for a permission: open a chat that is not on the list, tick the box in the popup, say no once and then yes, paste a made-up secret from a test vault, see its mask, and take the site back.
 - [ ] Private vulnerability reporting switched on in the repository's settings, because `SECURITY.md` points to it.
 - [ ] Someone other than the author has read `docs/CRYPTO.md` and `docs/THREAT-MODEL.md`.
 - [ ] `make test` passes on a clean checkout.

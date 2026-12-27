@@ -10,9 +10,13 @@
     <p id="vault" class="line">Checking the vault…</p>
     <p id="search" class="line"></p>
     <p id="site" class="line"></p>
+    <div id="own-part" hidden>
+      <label class="row"><input type="checkbox" id="own" /> <span>Protect this site</span></label>
+      <p class="hint" id="own-hint"></p>
+    </div>
     <label class="row"><input type="checkbox" id="allow" /> <span>Leave this site alone (originals pass)</span></label>
     <label class="row"><input type="checkbox" id="every" /> <span>Protect every site</span></label>
-    <p class="hint" id="every-hint">Off: only the AI chat sites in the built-in list are protected.</p>
+    <p class="hint" id="every-hint"></p>
     <label class="row"><input type="checkbox" id="personal" /> <span>Also ask about card, bank account and identity numbers</span></label>
     <h2>Last found</h2>
     <ul id="recent"><li class="hint">Nothing yet.</li></ul>

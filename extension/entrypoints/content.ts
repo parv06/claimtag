@@ -1,9 +1,10 @@
 import { apply, names, type Edit } from '../lib/edits';
 import { change, cursorAt, editable, insert, leftAlone, plain, textOf, type Field } from '../lib/fields';
 import { contentOf, hasNoText, transferOf } from '../lib/files';
-import type { Checked, CheckedFile, CheckFile, CheckRequest, How } from '../lib/messages';
+import { arrive } from '../lib/here';
+import type { Checked, CheckedFile, CheckFile, CheckRequest, How, Leave } from '../lib/messages';
 import { Notices } from '../lib/notice';
-import { AI_SITES } from '../lib/sites';
+import { AI_SITES, covers } from '../lib/sites';
 
 // The page script. It holds back what is pasted, dropped, attached or typed,
 // asks the background worker what is a secret in it, and hands on the rest.
@@ -36,6 +37,8 @@ export default defineContentScript({
   matchAboutBlank: true,
   matchOriginAsFallback: true,
   main() {
+    const state = arrive(document.head ? 'late' : 'start'); // without a head no script of the page has run
+    if (!state) return;
     const notices = new Notices();
     const ours = new WeakSet<Event>(); // events this script sent itself
     const checked = new WeakMap<Field, string>(); // field → the text last checked
@@ -46,8 +49,18 @@ export default defineContentScript({
     // On the window and before the page's own scripts have run: a listener
     // that comes later is not called for an event that is held back here.
     function on<K extends keyof WindowEventMap>(type: K, run: (e: WindowEventMap[K]) => void) {
-      window.addEventListener(type, (e) => (ours.has(e) || notices.ours(e) ? undefined : run(e)), true);
+      window.addEventListener(type, (e) => (!state!.on || ours.has(e) || notices.ours(e) ? undefined : run(e)), true);
     }
+
+    // Nobody can take a script out of an open page. When the user takes the
+    // permission for the site away, it has to stop by itself. It keeps its
+    // place before the page's own listeners, for the case that it comes back.
+    chrome.runtime.onMessage.addListener((msg: Leave) => {
+      if (msg.kind !== 'leave' || !covers(msg.gone, self.origin) || covers(msg.still, self.origin)) return;
+      state.on = false;
+      for (const q of questions.values()) q.close();
+      questions.clear();
+    });
 
     function hold(e: Event) {
       e.preventDefault();
@@ -456,5 +469,11 @@ export default defineContentScript({
         passing.delete(form);
       });
     });
+
+    // In a page that was open before, the user can be in a field already.
+    let at = document.activeElement;
+    while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
+    const el = at && editable([at]);
+    if (el) fields.add(el);
   },
 });

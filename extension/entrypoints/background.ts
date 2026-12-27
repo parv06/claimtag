@@ -1,11 +1,13 @@
 import { Bridge } from '../lib/bridge';
 import { apply, before, names, type Edit } from '../lib/edits';
 import { look, open, type Opened } from '../lib/engine';
-import type { Checked, CheckedFile, CheckFile, CheckRequest, How, Message, Recent, Status } from '../lib/messages';
+import { wake } from '../lib/here';
+import type { Checked, CheckedFile, CheckFile, CheckRequest, How, Leave, Message, Recent, Status } from '../lib/messages';
 import { applyRules } from '../lib/rules';
-import { EVERY_SITE } from '../lib/sites';
+import { beyond, builtIn, EVERY_SITE, granted } from '../lib/sites';
 
-const EVERY_SITE_SCRIPTS = ['claimtag-every-site', 'claimtag-every-site-files'];
+const PAGE_SCRIPT = ['content-scripts/content.js'];
+const FILES_SCRIPT = ['content-scripts/files.js'];
 
 export default defineBackground(() => {
   const bridge = new Bridge();
@@ -160,33 +162,84 @@ export default defineBackground(() => {
       vault,
       secrets: typeof answer === 'string' ? 0 : answer.secrets,
       search: searchWorks,
-      everySite: await chrome.permissions.contains({ origins: EVERY_SITE }),
+      everySite: beyond(EVERY_SITE, await granted()).length === 0,
       allowed: site ? (await allowList()).includes(site) : false,
       personal: await personal(),
       recent: Array.isArray(got.recent) ? (got.recent as Recent[]) : [],
     };
   }
 
-  // "Protect every site": once the browser has granted the wider permission,
-  // the same page scripts are registered for every site. When the permission
-  // is taken away, the registration goes too.
-  async function syncEverySite() {
-    const granted = await chrome.permissions.contains({ origins: EVERY_SITE });
-    const registered = await chrome.scripting.getRegisteredContentScripts({ ids: EVERY_SITE_SCRIPTS });
-    if (granted && registered.length < EVERY_SITE_SCRIPTS.length) {
-      if (registered.length > 0) await chrome.scripting.unregisterContentScripts({ ids: registered.map((r) => r.id) });
-      const all = { matches: EVERY_SITE, runAt: 'document_start', allFrames: true, persistAcrossSessions: true } as const;
-      await chrome.scripting.registerContentScripts([
-        { ...all, matches: [...all.matches], id: EVERY_SITE_SCRIPTS[0]!, js: ['content-scripts/content.js'], matchOriginAsFallback: true },
-        { ...all, matches: [...all.matches], id: EVERY_SITE_SCRIPTS[1]!, js: ['content-scripts/files.js'], matchOriginAsFallback: true, world: 'MAIN' },
-      ]);
-    } else if (!granted && registered.length > 0) {
-      await chrome.scripting.unregisterContentScripts({ ids: registered.map((r) => r.id) });
+  // On the built-in list the page scripts run because the manifest says so.
+  // Everywhere else they run where the user has let the browser grant it: one
+  // site by "Protect this site", all by "Protect every site". What is granted
+  // is asked of the browser each time and is written down nowhere, so what is
+  // taken away in the browser's own settings is gone here, too. One
+  // registration serves both switches and leaves the built-in list out: no
+  // page gets the scripts twice.
+  async function register(now: string[]) {
+    const list = builtIn();
+    const matches = beyond(now, list);
+    const all = { matches, excludeMatches: list, runAt: 'document_start', allFrames: true, matchOriginAsFallback: true, persistAcrossSessions: true } as const;
+    const scripts: chrome.scripting.RegisteredContentScript[] = [
+      { ...all, id: 'claimtag-more-sites', js: PAGE_SCRIPT },
+      { ...all, id: 'claimtag-more-sites-files', js: FILES_SCRIPT, world: 'MAIN' },
+    ];
+    const there = await chrome.scripting.getRegisteredContentScripts();
+    if (matches.length === 0) {
+      if (there.length > 0) await chrome.scripting.unregisterContentScripts();
+    } else if (there.length !== scripts.length) {
+      if (there.length > 0) await chrome.scripting.unregisterContentScripts();
+      await chrome.scripting.registerContentScripts(scripts);
+    } else if (there.some((s) => beyond(s.matches ?? [], []).join() !== matches.join())) {
+      await chrome.scripting.updateContentScripts(scripts);
     }
   }
-  chrome.permissions.onAdded.addListener(() => void syncEverySite());
-  chrome.permissions.onRemoved.addListener(() => void syncEverySite());
-  chrome.runtime.onInstalled.addListener(() => void syncEverySite());
+
+  // enter puts the page scripts into pages that are open already. Where they
+  // are, and were told to stop, they go on.
+  async function enter(origins: string[]) {
+    const tabs = await chrome.tabs.query({ url: origins });
+    await Promise.allSettled(
+      tabs.map(async ({ id }) => {
+        const tabId = id!;
+        const frames = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: wake, injectImmediately: true });
+        const frameIds = frames.filter((f) => !f.result).map((f) => f.frameId);
+        if (frameIds.length === 0) return;
+        await chrome.scripting.executeScript({ target: { tabId, frameIds }, files: FILES_SCRIPT, world: 'MAIN', injectImmediately: true });
+        await chrome.scripting.executeScript({ target: { tabId, frameIds }, files: PAGE_SCRIPT, injectImmediately: true });
+      }),
+    );
+  }
+
+  // leave asks the page scripts to stop. It goes to every tab, because the
+  // browser no longer says which of them show the site.
+  async function leave(gone: string[], still: string[]) {
+    const msg: Leave = { kind: 'leave', gone, still };
+    const tabs = await chrome.tabs.query({});
+    await Promise.allSettled(tabs.map(async ({ id }) => chrome.tabs.sendMessage(id!, msg)));
+  }
+
+  // sync is called when the browser may have granted or taken away origins.
+  async function sync(origins: string[]) {
+    const now = await granted();
+    await register(now);
+    // For "Protect every site" the pages that are open wait until they are
+    // loaded again, as the popup says. There can be very many.
+    const gone = beyond(origins, now);
+    const come = beyond(origins, [...gone, ...EVERY_SITE]);
+    const work = [come.length > 0 && enter(come), gone.length > 0 && leave(gone, now)];
+    // A page that hangs must not hold up the next change.
+    await Promise.race([Promise.allSettled(work), new Promise((r) => setTimeout(r, 2000))]);
+  }
+
+  // One after the other: two at a time would register the same thing twice.
+  let turn: Promise<unknown> = Promise.resolve();
+  const syncInTurn = (origins: string[] = []) => (turn = turn.then(() => sync(origins)).catch(() => undefined));
+  chrome.permissions.onAdded.addListener((p) => void syncInTurn(p.origins));
+  chrome.permissions.onRemoved.addListener((p) => void syncInTurn(p.origins));
+  // An update of the extension takes the registration away.
+  chrome.runtime.onInstalled.addListener(() => void syncInTurn());
+  chrome.runtime.onStartup.addListener(() => void syncInTurn());
 
   chrome.runtime.onMessage.addListener((msg: Message, sender, reply) => {
     // Only this extension's own pages and page scripts are answered.
@@ -219,9 +272,10 @@ export default defineBackground(() => {
           if (!sender.url?.startsWith(chrome.runtime.getURL(''))) return null;
           await chrome.storage.local.set({ personal: msg.on });
           return status(msg.site);
-        case 'sync-every-site':
-          await syncEverySite();
-          return status();
+        case 'sync-sites':
+          if (!sender.url?.startsWith(chrome.runtime.getURL(''))) return null;
+          await syncInTurn(msg.origins);
+          return true;
       }
     };
     work().then(reply, () => reply(null));

@@ -3,9 +3,9 @@
 // the browser shows every one of them to the person who installs the
 // extension. On all of them a secret from the vault becomes a mask, in any
 // text field and without a question. That is why github.com, for one, is not
-// here: people enter keys there that have to work. Every other site needs the
-// "Protect every site" switch in the popup, which asks the browser for the
-// wider permission.
+// here: people enter keys there that have to work. For another site the popup
+// has a switch that asks the browser for that one host, and one that asks for
+// all of them.
 //
 // A wrong letter here would leave a site without protection, and nobody would
 // be told. So README.md has the same list, with the page on which each maker
@@ -33,3 +33,38 @@ export const AI_SITES = [
 ];
 
 export const EVERY_SITE = ['https://*/*', 'http://*/*'];
+
+// builtIn is the same list as it stands in the manifest.
+export const builtIn = () => (chrome.runtime.getManifest().content_scripts ?? []).flatMap((c) => c.matches ?? []);
+
+// granted is where the browser lets claimtag in now. It is asked with getAll:
+// once "Protect every site" was on and is off again, Chrome's own contains
+// says no for the built-in list, where the page scripts go on running.
+export const granted = async () => (await chrome.permissions.getAll()).origins ?? [];
+
+// patternOf names the site of a page as a permission does: the whole host,
+// without a port. It is empty for a page that is no website.
+export function patternOf(address = ''): string {
+  try {
+    const { protocol, hostname } = new URL(address);
+    return /^https?:$/.test(protocol) ? `${protocol}//${hostname}/*` : '';
+  } catch {
+    return '';
+  }
+}
+
+// beyond is what is in the first list and not in the second.
+export function beyond(all: string[], known: string[]): string[] {
+  return [...new Set(all)].filter((p) => !known.includes(p)).sort();
+}
+
+// covers says whether one of the patterns is about the site at this address.
+export function covers(patterns: string[], address: string): boolean {
+  const [, scheme, host] = /^(https?):\/\/([^/]+)\//.exec(patternOf(address)) ?? [];
+  if (!scheme || !host) return false;
+  return patterns.some((p) => {
+    if (p === '<all_urls>') return true;
+    const [, s, h = ''] = /^(\*|https?):\/\/([^/]+)\//.exec(p) ?? [];
+    return (s === '*' || s === scheme) && (h === '*' || h === host || (h.startsWith('*.') && `.${host}`.endsWith(h.slice(1))));
+  });
+}

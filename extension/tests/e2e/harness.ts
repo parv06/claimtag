@@ -1,4 +1,4 @@
-import { chromium, type BrowserContext, type Page } from '@playwright/test';
+import { chromium, expect, type BrowserContext, type Page } from '@playwright/test';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
@@ -105,10 +105,104 @@ export interface World {
   page: Page;
   extensionId: string;
   url: string;
-  popup(): Promise<Page>;
+  popup(): Promise<Page>; // in a tab of its own
+  button(address?: string): Promise<Popup>; // over the page, as after a click on the button
+  settings(): Promise<Settings>;
+  restart(): Promise<void>; // the browser is closed and opened again, with the same profile
   lock(): void;
   unlock(): void;
   close(): Promise<void>;
+}
+
+// Popup is the popup that the browser itself opens over a page. Playwright
+// does not see it as a page, so it is reached through the debugging protocol.
+export interface Popup {
+  run<T>(code: string): Promise<T>;
+  text(selector: string): Promise<string>;
+  shown(selector: string): Promise<boolean>;
+  ticked(selector: string): Promise<boolean>;
+  click(selector: string): Promise<void>;
+  errors: string[];
+  close(): Promise<void>;
+}
+
+async function openPopup(context: BrowserContext, page: Page, extensionId: string, address = page.url()): Promise<Popup> {
+  const browser = await context.browser()!.newBrowserCDPSession();
+  const targets = async (type: string) => (await browser.send('Target.getTargets', { filter: [{ type }] })).targetInfos;
+  await page.bringToFront();
+  const tab = async () => (await targets('tab')).find((t) => t.url === address)?.targetId ?? '';
+  await expect.poll(tab, `a tab with ${address}`).not.toBe('');
+  await browser.send('Extensions.triggerAction', { id: extensionId, targetId: await tab() });
+  const isPopup = (t: { url: string }) => t.url === `chrome-extension://${extensionId}/popup.html`;
+  await expect.poll(async () => (await targets('page')).filter(isPopup).length).toBe(1);
+  const { targetId } = (await targets('page')).find(isPopup)!;
+  const { sessionId } = await browser.send('Target.attachToTarget', { targetId, flatten: false });
+
+  const errors: string[] = [];
+  const waiting = new Map<number, (answer: any) => void>();
+  browser.on('Target.receivedMessageFromTarget', (e) => {
+    const msg = JSON.parse(e.message);
+    if (msg.id) waiting.get(msg.id)?.(msg);
+    if (msg.method === 'Runtime.exceptionThrown') errors.push(msg.params.exceptionDetails.exception?.description ?? msg.params.exceptionDetails.text);
+    if (msg.method === 'Runtime.consoleAPICalled') errors.push(JSON.stringify(msg.params.args));
+  });
+  let id = 0;
+  const send = (method: string, params: object = {}) =>
+    new Promise<any>((done, fail) => {
+      waiting.set(++id, done);
+      browser.send('Target.sendMessageToTarget', { sessionId, message: JSON.stringify({ id, method, params }) }).catch(fail);
+    });
+  await send('Runtime.enable');
+  const run = async <T>(code: string): Promise<T> => {
+    const { result } = await send('Runtime.evaluate', { expression: code, awaitPromise: true, returnByValue: true });
+    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? 'the popup threw');
+    return result.result.value;
+  };
+  const find = (selector: string) => `document.querySelector(${JSON.stringify(selector)})`;
+  // It has asked everybody when the line about the site is there.
+  await expect.poll(() => run<string>(`${find('#site')}.textContent`)).not.toBe('');
+  return {
+    run,
+    errors,
+    text: (selector) => run(`${find(selector)}.textContent`),
+    shown: (selector) => run(`${find(selector)}.checkVisibility()`),
+    ticked: (selector) => run(`${find(selector)}.checked`),
+    // A real press of the mouse: the browser asks for a permission only then.
+    async click(selector) {
+      const at = await run<{ x: number; y: number }>(`(() => { const b = ${find(selector)}.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`);
+      for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 });
+    },
+    async close() {
+      await browser.send('Target.closeTarget', { targetId });
+      await expect.poll(async () => (await targets('page')).filter(isPopup).length).toBe(0);
+      await browser.detach();
+    },
+  };
+}
+
+// Settings is the browser's own page for its extensions, on which the user
+// can give and take what an extension may read.
+export interface Settings {
+  let(host: string): Promise<void>;
+  take(host: string): Promise<void>;
+  reload(): Promise<void>;
+}
+
+async function openSettings(context: BrowserContext, extensionId: string): Promise<Settings> {
+  const call = async (name: string, ...args: unknown[]) => {
+    const page = await context.newPage();
+    await page.goto('chrome://extensions/');
+    await page.evaluate(([n, a]) => (window as any).chrome.developerPrivate[n as string](...(a as unknown[])), [name, args]);
+    await page.close();
+  };
+  return {
+    let: (host) => call('addHostPermission', extensionId, host),
+    take: (host) => call('removeHostPermission', extensionId, host),
+    async reload() {
+      await call('updateProfileConfiguration', { inDeveloperMode: true }); // or it stays switched off
+      await call('reload', extensionId, { failQuietly: true });
+    },
+  };
 }
 
 function claimtag(env: NodeJS.ProcessEnv, args: string[], input = '', passphraseFile = '') {
@@ -159,12 +253,15 @@ export async function start(opts: { vault: boolean; bridge?: 'silent' | 'broken'
   const address = server.address();
   const url = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}/`;
 
-  const context = await chromium.launchPersistentContext(profile, {
-    channel: 'chromium', // the bundled browser; it can load an unpacked extension without a window
-    headless: true,
-    args: [`--disable-extensions-except=${extensionDir}`, `--load-extension=${extensionDir}`],
-    env: { ...process.env, ...env }, // the bridge inherits CLAIMTAG_HOME from the browser
-  });
+  const launch = () =>
+    chromium.launchPersistentContext(profile, {
+      channel: 'chromium', // the bundled browser; it can load an unpacked extension without a window
+      headless: true,
+      // The last one lets a test press the extension's button.
+      args: [`--disable-extensions-except=${extensionDir}`, `--load-extension=${extensionDir}`, '--enable-unsafe-extension-debugging'],
+      env: { ...process.env, ...env }, // the bridge inherits CLAIMTAG_HOME from the browser
+    });
+  const context = await launch();
   const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
   const extensionId = new URL(worker.url()).hostname;
 
@@ -192,25 +289,33 @@ export async function start(opts: { vault: boolean; bridge?: 'silent' | 'broken'
 
   const page = await context.newPage();
   await page.goto(url);
-  return {
+  const world: World = {
     context,
     page,
     extensionId,
     url,
     async popup() {
-      const p = await context.newPage();
+      const p = await world.context.newPage();
       await p.goto(`chrome-extension://${extensionId}/popup.html`);
       return p;
+    },
+    button: (address) => openPopup(world.context, world.page, extensionId, address),
+    settings: () => openSettings(world.context, extensionId),
+    async restart() {
+      await world.context.close();
+      world.context = await launch();
+      world.page = await world.context.newPage();
     },
     lock: () => claimtag(env, ['lock']),
     unlock: () => claimtag(env, ['unlock'], '', passFile),
     async close() {
-      await context.close();
+      await world.context.close();
       server.close();
       daemon?.kill();
       rmSync(work, { recursive: true, force: true });
     },
   };
+  return world;
 }
 
 // paste sends a paste event that carries text, as the browser does. The

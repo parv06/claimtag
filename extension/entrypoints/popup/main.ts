@@ -1,5 +1,6 @@
+import { look, type Here } from '../../lib/here';
 import type { Message, Status } from '../../lib/messages';
-import { AI_SITES, EVERY_SITE } from '../../lib/sites';
+import { beyond, builtIn, covers, EVERY_SITE, granted, patternOf } from '../../lib/sites';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -20,43 +21,71 @@ const searchText: Record<'full' | 'formats', [string, string]> = {
   formats: ['warn', 'This browser does not run the search for secrets. Only well-known key formats are found.'],
 };
 
-function inBuiltInList(url: URL): boolean {
-  return AI_SITES.some((p) => p === `${url.protocol}//${url.hostname}/*`);
+// What the browser says about the page that is open.
+interface Open {
+  shut: boolean; // no extension gets into it, as in the browser's stores
+  script: Here['since'] | null; // whether the page script is in it, and since when
+  covered: boolean; // the browser lets claimtag into this site
+  own: boolean; // and was asked for this site alone
 }
 
 async function main() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  let url: URL | null = null;
-  try {
-    url = tab?.url ? new URL(tab.url) : null;
-  } catch {
-    url = null;
-  }
-  const site = url && /^https?:$/.test(url.protocol) ? url.hostname : '';
+  // The address is missing for a page that is none of the extension's business.
+  const pattern = patternOf(tab?.url);
+  const site = pattern && new URL(tab!.url!).hostname;
+  const listed = builtIn().includes(pattern);
 
-  const show = (s: Status | null) => {
-    if (!s) return;
+  async function openPage(): Promise<Open> {
+    const now = await granted();
+    const out: Open = { shut: true, script: null, covered: covers(now, tab?.url ?? ''), own: now.includes(pattern) };
+    if (!pattern) return out;
+    try {
+      // The click on the button lets the popup ask the page, whatever site it is.
+      const [top] = await chrome.scripting.executeScript({ target: { tabId: tab!.id! }, func: look, injectImmediately: true });
+      out.script = top?.result ?? null;
+      out.shut = false;
+    } catch {
+      /* the browser refuses */
+    }
+    return out;
+  }
+
+  function siteText(s: Status, page: Open): string {
+    if (!site) return 'This page is not a website.';
+    if (page.shut) return `${site}: the browser lets no extension into this page.`;
+    if (s.allowed) return `${site}: left alone, at your request.`;
+    if (page.script === 'late') return `${site}: protected from now on. Load this page again, so that claimtag starts before the page's own scripts.`;
+    if (page.script) return `${site}: protected.`;
+    if (page.covered) return `${site}: not protected yet. Load this page again.`;
+    return listed ? `${site}: not protected. The browser's settings keep claimtag out of it.` : `${site}: not protected. It is not in the built-in list.`;
+  }
+
+  const showPage = (s: Status, page: Open) => {
+    $('site').textContent = siteText(s, page);
+    // The switch for this one site is there when it changes something: not on
+    // the built-in list, and not under "Protect every site".
+    $('own-part').hidden = page.shut || s.everySite || (page.covered && (listed || !page.own));
+    $<HTMLInputElement>('own').checked = page.own;
+    $('own-hint').textContent = page.own
+      ? 'On: a secret from your vault becomes a mask in every text field of this site, also where you enter a key that has to work.'
+      : 'Off: the browser asks you about this one site. After your yes, a secret from your vault becomes a mask in every text field of it, also where you enter a key that has to work.';
+  };
+
+  const show = (s: Status) => {
     const [cls, text] = vaultText[s.vault];
     $('vault').className = `line ${cls}`;
     $('vault').textContent = s.vault === 'unlocked' ? `${text} (${s.secrets} in the vault)` : text;
     const [searchClass, search] = searchText[s.search ? 'full' : 'formats'];
     $('search').className = `line ${searchClass}`;
     $('search').textContent = search;
-    const covered = !!url && (s.everySite || inBuiltInList(url));
-    $('site').textContent = !site
-      ? 'This page is not a website.'
-      : s.allowed
-        ? `${site}: left alone, at your request.`
-        : covered
-          ? `${site}: protected.`
-          : `${site}: not protected. It is not in the built-in list.`;
     $<HTMLInputElement>('allow').checked = s.allowed;
     $<HTMLInputElement>('allow').disabled = !site;
     $<HTMLInputElement>('every').checked = s.everySite;
     $<HTMLInputElement>('personal').checked = s.personal;
     $('every-hint').textContent = s.everySite
       ? 'On: pages opened from now on are protected. Reload pages that are already open.'
-      : 'Off: only the AI chat sites in the built-in list are protected.';
+      : 'Off: the AI chat sites in the built-in list are protected, and the sites that you add one by one.';
     const list = $('recent');
     list.replaceChildren();
     if (s.recent.length === 0) {
@@ -72,25 +101,50 @@ async function main() {
     }
   };
 
-  show(await send({ kind: 'status', site }));
+  const refresh = async (answer = send({ kind: 'status', site })) => {
+    const s = await answer;
+    if (!s) return;
+    show(s);
+    showPage(s, await openPage()); // the page can take its time
+  };
 
-  $<HTMLInputElement>('allow').addEventListener('change', async (e) => {
-    show(await send({ kind: 'set-allowed', site, allowed: (e.target as HTMLInputElement).checked }));
+  $<HTMLInputElement>('allow').addEventListener('change', (e) => {
+    void refresh(send({ kind: 'set-allowed', site, allowed: (e.target as HTMLInputElement).checked }));
   });
 
-  $<HTMLInputElement>('personal').addEventListener('change', async (e) => {
-    show(await send({ kind: 'set-personal', on: (e.target as HTMLInputElement).checked, site }));
+  $<HTMLInputElement>('personal').addEventListener('change', (e) => {
+    void refresh(send({ kind: 'set-personal', on: (e.target as HTMLInputElement).checked, site }));
   });
 
-  // The browser shows its own permission question. It must be asked here,
-  // in answer to the click.
+  // The browser shows its own permission question. It must be asked here, in
+  // answer to the click. The question can close the popup; the background
+  // worker then does the rest without it.
+  const no = () => false;
+  $<HTMLInputElement>('own').addEventListener('change', async (e) => {
+    const what = { origins: [pattern] };
+    const done = (e.target as HTMLInputElement).checked ? chrome.permissions.request(what) : chrome.permissions.remove(what);
+    if (await done.catch(no)) await send({ kind: 'sync-sites', ...what });
+    await refresh();
+  });
+
   $<HTMLInputElement>('every').addEventListener('change', async (e) => {
-    const want = (e.target as HTMLInputElement).checked;
-    if (want) await chrome.permissions.request({ origins: EVERY_SITE }).catch(() => false);
-    else await chrome.permissions.remove({ origins: EVERY_SITE }).catch(() => false);
-    show(await send({ kind: 'sync-every-site' }));
-    show(await send({ kind: 'status', site }));
+    const what = { origins: EVERY_SITE };
+    if ((e.target as HTMLInputElement).checked) {
+      if (await chrome.permissions.request(what).catch(no)) await send({ kind: 'sync-sites', ...what });
+      return refresh();
+    }
+    // With every site Chrome takes back the single ones that the user added,
+    // too. It had a yes for them and gives them again without a question.
+    const single = beyond(await granted(), [...builtIn(), ...EVERY_SITE]);
+    if (await chrome.permissions.remove(what).catch(no)) {
+      const lost = beyond(single, await granted());
+      if (lost.length > 0) await chrome.permissions.request({ origins: lost }).catch(no);
+      await send({ kind: 'sync-sites', origins: [...EVERY_SITE, ...lost] });
+    }
+    await refresh();
   });
+
+  await refresh();
 }
 
 void main();

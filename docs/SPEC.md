@@ -288,12 +288,14 @@ If the vault is locked or not running, the hook still enforces the protected lis
 
 Chrome, Manifest V3, built with WXT.
 
-- Host access at install: a short list of AI chat sites, kept in one file (`extension/lib/sites.ts`). Each entry is a whole host, because a permission covers no less. A host that is much more than a chat, and where people enter keys that have to work, is not on it. "Protect every site" asks for the wider optional permission.
+- Host access at install: a short list of AI chat sites, kept in one file (`extension/lib/sites.ts`). Each entry is a whole host, because a permission covers no less. A host that is much more than a chat, and where people enter keys that have to work, is not on it.
+- Host access after that: "Protect this site" in the popup asks the browser for the one host of the open page, "Protect every site" for all. Both are optional permissions. Where the page scripts run beyond the list follows from what the browser grants (`permissions.getAll`), at every change of it, at every start and after an update; there is no list of the sites that were added. One registration serves both switches and excludes the built-in list, so no page gets the scripts twice.
+- After a yes for one site its open pages get the page scripts, too. When a permission is taken away, in the popup or in the browser's settings, the registration goes, and the script in an open page is told to stop.
 - What is pasted, dropped, attached or typed (`textarea`, `input`, `contenteditable`, also in a shadow root or a frame) is held back until it was checked. The page then gets an event of the same kind with the checked content. Fields for a password or a number are left alone.
   - Secrets in the vault: `claimtag-host` answers with places and masks over native messaging, and the text is changed without a question. The text itself is not sent back.
   - What looks like a secret: the search of `docs/DETECTION.md` runs in the extension as WebAssembly (`cmd/claimtag-engine`). The user is asked.
   - When the vault does not answer, or a text is too large for it, the user is asked before anything goes in.
-- Popup: on or off for the current site, the last items found (names, masks and notes only), the vault's status.
+- Popup: whether the open page is protected, asked of the page itself; on or off for the current site; the two switches above; the last items found (names, masks and notes only); the vault's status.
 - Sites on the allow list are left alone.
 - No remote code, no analytics, no network request of its own.
 
