@@ -551,6 +551,8 @@ func TestGuardOfTheIgnoreList(t *testing.T) {
 		{"Bash", map[string]any{"command": "rm .claimtagignore"}, true},
 		{"Bash", map[string]any{"command": "cp .claimtagignore /tmp/list"}, true},
 		{"Bash", map[string]any{"command": "echo 'see .claimtagignore' >> NOTES.md"}, true},
+		// The list of an AI tool: claimtag does not go by it.
+		{"Write", map[string]any{"file_path": filepath.Join(project.dir, ".aiignore"), "content": "*.log\n"}, true},
 
 		{"Write", map[string]any{"file_path": list, "content": "fixtures/\n*.golden\n.env\n"}, false},
 		{"Write", map[string]any{"file_path": filepath.Join(project.dir, "api", ".claimtagignore"), "content": "*\n"}, false},

@@ -67,7 +67,8 @@ func TestMoreToolsSetupAndIgnoreSync(t *testing.T) {
 		t.Errorf("ignore sync wrote without --yes: %s", res.stdout)
 	}
 	w.ok("", "", "ignore", "sync", "--project", project, "--yes")
-	for _, name := range []string{".geminiignore", ".kiroignore", ".cursorignore", ".codeiumignore", ".aiignore"} {
+	for _, name := range []string{".geminiignore", ".kiroignore", ".cursorignore", ".codeiumignore", ".aiignore", ".aiexclude", ".qwenignore",
+		".rooignore", ".clineignore", ".crushignore", ".aiderignore", ".devinignore", ".augmentignore"} {
 		raw, _ := os.ReadFile(filepath.Join(project, name))
 		if !strings.Contains(string(raw), "*.pem") || !strings.Contains(string(raw), "/deploy-keys/") {
 			t.Errorf("%s does not hold the claimtag block: %q", name, raw)

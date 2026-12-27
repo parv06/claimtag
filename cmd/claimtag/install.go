@@ -24,6 +24,9 @@ func init() {
 type change struct {
 	path    string
 	summary []string // what changes, line by line, for a person
+	// line is set for one of many small files that belong together, and is
+	// shown in place of the path and the summary.
+	line    string
 	content []byte
 	mode    os.FileMode // for a new file; an existing one keeps its own
 	// within is set for a file inside a project folder, and names that
@@ -334,7 +337,11 @@ func showChanges(changes []change) (targets, refused []string) {
 			refused = append(refused, c.refused.Error())
 			continue
 		}
-		fmt.Printf("\n  %s\n", c.path)
+		if c.line != "" {
+			fmt.Println(c.line)
+		} else {
+			fmt.Printf("\n  %s\n", c.path)
+		}
 		target, note, err := writeTarget(c)
 		if note != "" {
 			fmt.Println("    " + note)

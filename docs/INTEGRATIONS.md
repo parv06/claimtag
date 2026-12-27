@@ -548,17 +548,44 @@ OpenCode, Kilo Code, Amp and Cline take plugins written in JavaScript in place o
 
 `claimtag ignore sync --project DIR` writes a managed block into the ignore files AI tools read, after showing the change. Lines outside the block are kept.
 
-| File | Tool | How it was checked |
+**An ignore file is no security boundary: it asks a tool to leave a file alone, and the hooks, the [gate](GATE.md) and the masks are what holds.** Hardly any of these files covers what a command in the tool's shell opens, and some keep a file out of a search or an index only.
+
+The block lists files that hold key material as a whole and cannot be masked (`*.pem`, `id_ed25519`, `*.tfstate` and so on), and registered protected paths inside the project. `.env` is not listed: it holds masks and tools may read it. An exception of your own, such as `!tests/cert.pem`, belongs below the block: the last line that matches counts.
+
+All the files are written, also for tools that nobody uses here: others who work on the project may. One that you delete comes back with the next run. Some tools read the file of another: AI Assistant goes by `.cursorignore`, `.codeiumignore` and `.aiexclude` as well, and Qwen Code by `.aiignore`.
+
+What the two tables say was read on 27 December 2026, on the makers' pages and in the source where a link leads to it. **None of it was tried with the real programs.**
+
+| File | Tool | Keeps a listed file from | Does not keep it from | Source |
+| --- | --- | --- | --- | --- |
+| `.geminiignore` | Gemini CLI | The tool for reading. Lists, searches and `@` leave it out | The tools for writing and editing, and the shell. The model can also ask for a list or a search that does not go by the file | [Page](https://geminicli.com/docs/cli/gemini-ignore/), [source](https://github.com/google-gemini/gemini-cli/tree/main/packages/core/src/tools) |
+| `.kiroignore` | Kiro | Direct reads, and what a search finds | Anything in the editor, until its setting "Agent Ignore Files" names the file. The command line reads it from version 3 on; Kiro on the web and on a phone does not. Of commands in a shell the page says nothing | [Page](https://kiro.dev/docs/kiroignore/) |
+| `.cursorignore` | Grok Build (formerly Cursor) | The agent, Tab and `@` in the Agents Window | The agent's terminal and MCP servers. The Terminal UI does not read the file at all | [Page](https://docs.grok.com/build/agents-window/reference/ignore-file) |
+| `.aiignore` | JetBrains AI Assistant, Junie | AI Assistant, once "Enable .aiignore" is switched on in its settings, and Junie, unless you allow it | Cloud completion and next edit suggestions from version 2026.2.2 of the IDE on, and agents of other makers in the IDE, such as Claude Agent and Codex. The page itself warns not to rely on it for logins and keys | [AI Assistant](https://www.jetbrains.com/help/ai-assistant/disable-ai-assistant.html), [Junie](https://www.jetbrains.com/help/ai-assistant/junie-agent.html) |
+| `.aiexclude` | Gemini in Android Studio, Gemini Code Assist | The agent, chat and completion in Android Studio; chat and completion in Code Assist | Of commands in a terminal the pages say nothing. The agent of Code Assist in VS Code is Gemini CLI, which has `.geminiignore` | [Android Studio](https://developer.android.com/studio/gemini/aiexclude), [Code Assist](https://docs.cloud.google.com/gemini/docs/codeassist/create-aiexclude-file), [its agent](https://docs.cloud.google.com/gemini/docs/codeassist/use-agentic-chat-pair-programmer) |
+| `.qwenignore` | Qwen Code | The tool for reading. Lists and searches leave it out | The shell | [Page](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/qwen-ignore/), [source](https://github.com/QwenLM/qwen-code/tree/main/packages/core/src/tools) |
+| `.rooignore` | Zoo Code, Roo Code | The tools for reading, writing and patching, `@`, and a few commands that read, such as `cat` and `grep` | Every other command. Roo Code ended on 15 May 2026; Zoo Code, made by its users, goes on with the same file | [Page](https://docs.zoocode.dev/features/rooignore), [Roo Code](https://roocodeinc.github.io/Roo-Code/) |
+| `.clineignore` | Cline | Lists, searches and what Cline loads by itself | `@` and commands in a shell. The page calls the file no boundary, and says that Cline is going to give it up | [Page](https://docs.cline.bot/customization/clineignore) |
+| `.crushignore` | Crush | Lists and searches | Being opened by its name, and commands in a shell | [Page](https://crush.charm.land/advanced/global-context/), [source](https://github.com/charmbracelet/crush/tree/main/internal/agent/tools) |
+| `.aiderignore` | Aider | The map of the repository, and `/add` | `/read-only` and `/run` | [Page](https://aider.chat/docs/config/options.html), [source](https://github.com/Aider-AI/aider/blob/main/aider/commands.py) |
+| `.devinignore` | Devin Desktop (formerly Windsurf) | The index, Tab and DeepWiki | The agent, which goes on reading, editing and creating it. For its file tools, but not for searches and commands, the page has another way: the path in `.gitignore`, and "Gitignore access" switched off | [Page](https://docs.devin.ai/desktop/context-awareness/devin-ignore) |
+| `.codeiumignore` | Windsurf | The same. It is the older name of the file above, and Devin Desktop still reads it | The same | The same page |
+| `.augmentignore` | Auggie (Augment Code) | The index, which is kept on the maker's servers; also with the plugins for editors | Of the agent's file tools the page says nothing | [Page](https://docs.augmentcode.com/cli/setup-auggie/workspace-indexing), [plugins](https://docs.augmentcode.com/setup-augment/workspace-indexing) |
+
+No file is written for these tools:
+
+| Tool | Why | What it has instead |
 | --- | --- | --- |
-| `.geminiignore` | Gemini CLI | official page |
-| `.kiroignore` | Kiro | official page |
-| `.cursorignore` | Grok Build | research notes only |
-| `.codeiumignore` | Windsurf | research notes only |
-| `.aiignore` | JetBrains AI Assistant, Junie | research notes only |
+| Claude Code | A `.claudeignore` [has no effect](https://code.claude.com/docs/en/permissions) | Rules such as `Read(*.pem)` under `permissions.deny`. `claimtag agents install claude-code` adds such rules for the protected paths |
+| Codex | Its [settings](https://learn.chatgpt.com/docs/config-file/config-reference) name none | `"deny"` for a path in a permission profile |
+| GitHub Copilot | It has none | [Content exclusion](https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/content-exclusion), a setting of a repository or an organisation with a Business or Enterprise plan. It covers Copilot's own tools and the paths it makes out in a command, but no symbolic link, and MCP servers not for certain. GitHub says that it is no boundary either |
+| Kilo Code | `.kilocodeignore` would take something away. Kilo Code [makes rules from it](https://kilo.ai/docs/customize/context/kilocodeignore) that refuse what is listed and [allow all the rest](https://github.com/Kilo-Org/kilocode/blob/main/packages/opencode/src/kilocode/ignore-migrator.ts), and they come after its own rule to ask before a `.env` is read | `deny` rules under `permission` in `kilo.jsonc`. If you keep a `.kilocodeignore`, list `*.env` and `*.env.*` in it as well |
+| OpenCode | It has none | [Permissions](https://opencode.ai/docs/permissions). OpenCode asks before a `.env` is read, unless you change that |
+| Zed | It has none | The setting [`private_files`](https://zed.dev/docs/reference/all-settings), which holds `.env*`, `*.pem` and `*.key` from the start. The agent's tool for reading [refuses them](https://github.com/zed-industries/zed/blob/main/crates/agent/src/tools/read_file_tool.rs) |
 
-The block lists files that hold key material as a whole and cannot be masked (`*.pem`, `id_ed25519`, `*.tfstate` and so on), and registered protected paths inside the project. `.env` is not listed: it holds masks and tools may read it.
+Other names are left out because they would change little or nothing. Warp reads `.cursorignore` and `.codeiumignore` [for its index](https://docs.warp.dev/agents/capabilities/codebase-context/), so it is served already. `.continueignore` is for an index of Continue that its maker [calls deprecated](https://docs.continue.dev/reference/deprecated-codebase). `.trae/.ignore` was for an index that Trae [ends](https://docs.trae.ai/ide/ignore-files) with the versions from 22 October 2026 on. The page on goose's `.gooseignore` is gone, and the [source of its file tools](https://github.com/aaif-goose/goose/tree/main/crates/goose/src/agents/platform_extensions/developer) goes by `.gitignore`, for lists alone. Cody has [filters on the server](https://sourcegraph.com/docs/cody/capabilities/ignore-context), for whole repositories. The pages of Amp, Antigravity and Droid that were read name no such file.
 
-An ignore file is a request that a tool honours. It is not a barrier, and GitHub Copilot has none: its content exclusion is set in the repository or organisation settings.
+claimtag itself goes by none of these files. `claimtag scan`, the hooks and the editors look into a listed file as into any other; only `.claimtagignore` sets a file aside. An AI tool may also take a line out of its own ignore file again: the hooks do not stop that.
 
 ## Version control
 

@@ -15,14 +15,37 @@ func init() {
 	register("ignore", "ignore sync [--project DIR] [--yes]", "write the ignore files AI tools read, after showing the change", cmdIgnore)
 }
 
-// ignoreFiles are the files AI tools read to learn what to leave alone. All
-// use the syntax of .gitignore.
-var ignoreFiles = []struct{ name, tool, checked string }{
-	{".geminiignore", "Gemini CLI", "read on its official page"},
-	{".kiroignore", "Kiro", "read on its official page"},
-	{".cursorignore", "Grok Build (formerly Cursor)", "from the research notes; the page was not read again"},
-	{".codeiumignore", "Windsurf", "from the research notes; the page was not read again"},
-	{".aiignore", "JetBrains AI Assistant and Junie", "from the research notes; the page was not read again"},
+// What becomes of a file that an ignore file lists. None of the three speaks
+// for a command in the tool's shell.
+const (
+	notRead    = "Not read by the tool's own file tools:"
+	notListed  = "Only left out of its lists and searches:"
+	notIndexed = "Only left out of its index:"
+)
+
+// ignoreFiles are the files AI tools read to learn what to leave alone, each
+// at the top of a project and in the syntax of .gitignore. What a tool does
+// with its file was read on its maker's pages and, where these leave it open,
+// in its source: docs/INTEGRATIONS.md, "Ignore files", has a row for each.
+//
+// A new name belongs here only if the file takes nothing away. Kilo Code makes
+// rules from .kilocodeignore that refuse what is listed and allow all the
+// rest, and they come after its own rule to ask before a .env is opened. The
+// file is left out for that reason.
+var ignoreFiles = []struct{ name, tool, keeps, note string }{
+	{".geminiignore", "Gemini CLI", notRead, ""},
+	{".kiroignore", "Kiro", notRead, "its editor needs this name in the setting Agent Ignore Files"},
+	{".cursorignore", "Grok Build (formerly Cursor)", notRead, "its Terminal UI does not read this"},
+	{".aiignore", "JetBrains AI Assistant, Junie", notRead, "switch it on in the settings of AI Assistant"},
+	{".aiexclude", "Gemini in Android Studio, Gemini Code Assist", notRead, "in Code Assist for chat and completion"},
+	{".qwenignore", "Qwen Code", notRead, ""},
+	{".rooignore", "Zoo Code, Roo Code", notRead, ""},
+	{".clineignore", "Cline", notListed, ""},
+	{".crushignore", "Crush", notListed, ""},
+	{".aiderignore", "Aider", notListed, "its map of the repository, and /add"},
+	{".devinignore", "Devin Desktop (formerly Windsurf)", notIndexed, ""},
+	{".codeiumignore", "Windsurf", notIndexed, "the older name of .devinignore"},
+	{".augmentignore", "Auggie (Augment Code)", notIndexed, ""},
 }
 
 // keyFilePatterns name files that hold key material as a whole. Such a file
@@ -92,6 +115,7 @@ func cmdIgnore(args []string) error {
 	}
 	block := ignoreBlock(dir)
 	var changes []change
+	shown := ""
 	for _, f := range ignoreFiles {
 		path := filepath.Join(dir, f.name)
 		old, err := os.ReadFile(path)
@@ -102,19 +126,24 @@ func cmdIgnore(args []string) error {
 		if updated == string(old) {
 			continue
 		}
-		what := "new file"
-		if len(old) > 0 {
-			what = "add or refresh the claimtag block; other lines are kept"
+		line := fmt.Sprintf("    %-15s %s", f.name, f.tool)
+		if f.note != "" {
+			line += ": " + f.note
 		}
-		changes = append(changes, change{path: path, content: []byte(updated), mode: 0o644, within: dir,
-			summary: []string{fmt.Sprintf("%s, for %s (%s)", what, f.tool, f.checked)}})
+		if len(old) > 0 {
+			line += "; your lines in it stay"
+		}
+		if f.keeps != shown {
+			line, shown = "\n  "+f.keeps+"\n"+line, f.keeps
+		}
+		changes = append(changes, change{path: path, line: line, content: []byte(updated), mode: 0o644, within: dir})
 	}
-	fmt.Println("An ignore file asks an AI tool to leave files alone. It is a request the tool honours, not a barrier.")
-	fmt.Println("GitHub Copilot has no ignore file: its content exclusion is set in the repository or organisation settings.")
+	fmt.Println("An ignore file asks an AI tool to leave files alone. It is a request, not a barrier: what a command in a shell opens is mostly not covered. The hooks, the gate and the masks are what holds.")
+	fmt.Println("Claude Code, Codex and GitHub Copilot read no such file. None is written for Kilo Code: it would then open a .env without asking. docs/INTEGRATIONS.md, \"Ignore files\", says what these have instead.")
 	if len(changes) == 0 {
 		fmt.Println("Nothing to write: every ignore file already holds the claimtag block.")
 		return nil
 	}
-	fmt.Println("\nThe block lists " + fmt.Sprint(strings.Count(block, "\n")-4) + " patterns, such as *.pem, id_ed25519 and *.tfstate.")
+	fmt.Printf("\nThe block lists %d patterns, such as *.pem, id_ed25519 and *.tfstate, and goes into files in %s.\n", strings.Count(block, "\n")-4, dir)
 	return applyChanges(changes, *yes)
 }
