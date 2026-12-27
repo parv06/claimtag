@@ -43,7 +43,7 @@ Three of the eighteen were run for real, with a stand-in for the model: Claude C
     claimtag agents install NAME               # hooks in this project (--project DIR for another one)
     claimtag agents remove NAME                # take them out again; also "all", --user, --system
 
-Each command shows the change before it writes anything, and writes after a yes (`--yes` says it beforehand). In a file that holds something else already, only claimtag's entries are added, renewed or taken out; everything else stays as it is, in its order. A file with comments in it is left alone, and the command prints what to put in by hand.
+Each command shows the change before it writes anything, and writes after a yes (`--yes` says it beforehand). In a file that holds something else already, only claimtag's entries are added, renewed or taken out; the rest of the text stays as it is, down to its blank lines. A file with comments in it is left alone, and the command prints what to put in by hand. A hook that starts claimtag together with something else is left alone as well, and named. Without `--user` the commands say no to the home folder itself: hooks for a project would take the place of your own there.
 
 `--user` and a project are two different things:
 
@@ -348,6 +348,8 @@ If claimtag ever locks you out (every prompt answered with a word about a failed
 | Kilo Code | `--pure` and `KILO_PURE` start it without plugins |
 | Amp | **A project's plugin with the name `claimtag`** takes the place of yours, whatever it does |
 | Cline | the plugin's path in the list `disabledPlugins` of `~/.cline/data/settings/global-settings.json`. A plugin that calls itself `claimtag` in `~/Documents/Cline/Plugins` takes the place of claimtag's |
+
+An administrator can allow only the hooks for the whole machine: with `allowManagedHooksOnly` in the managed settings of Claude Code, or `allow_managed_hooks_only` in the `requirements.toml` of Codex. Hooks in your own settings, in a project and in a plugin do not run then. `claimtag agents install` says so, and `--system` is the way there.
 
 Two settings of Gemini CLI switch no hook off, and send something before one is asked: `model.summarizeToolOutput` and `tools.disableLLMCorrection`. See [Gemini CLI](#gemini-cli).
 
