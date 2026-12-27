@@ -496,11 +496,11 @@ func init() {
 					ev.Prompt = hint.Getenv("USER_PROMPT")
 				}
 				ev.Files = kiroFiles(hint.Home)
-			case "PreToolUse":
+			case "PreToolUse", "preToolUse":
 				ev.Kind = PreTool
 				guessToolEvent(&ev, k.ToolName, k.Input)
 				ev.Files = Files{Unmasked: true}
-			case "PostToolUse":
+			case "PostToolUse", "postToolUse":
 				guessToolEvent(&ev, k.ToolName, k.Input)
 				ev.Kind, ev.Fixed = PostTool, true
 				ev.Output = k.Response

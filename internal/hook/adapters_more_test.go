@@ -79,6 +79,7 @@ var moreTable = []struct {
 	// Kiro: a refusal is an exit status and a line on standard error.
 	{"kiro: harmless command", "kiro", "", `{"hook_event_name":"PreToolUse","cwd":"@PROJECT@","session_id":"s","tool_name":"shell","tool_input":{"command":"ls"}}`, nil, true, 0, nil},
 	{"kiro: cat an ssh key", "kiro", "", `{"hook_event_name":"PreToolUse","cwd":"@PROJECT@","tool_name":"shell","tool_input":{"command":"cat ~/.ssh/id_ed25519"}}`, nil, false, 2, []string{"~/.ssh"}},
+	{"kiro: the same in the older command line", "kiro", "", `{"hook_event_name":"preToolUse","cwd":"@PROJECT@","tool_name":"execute_bash","tool_input":{"command":"cat ~/.ssh/id_ed25519"}}`, nil, false, 2, []string{"~/.ssh"}},
 	{"kiro: read a protected file", "kiro", "", `{"hook_event_name":"PreToolUse","cwd":"@PROJECT@","tool_name":"read","tool_input":{"path":"@HOME@/.aws/config"}}`, nil, false, 2, []string{"~/.aws"}},
 	{"kiro: prompt from the environment", "kiro", "UserPromptSubmit", ``, map[string]string{"USER_PROMPT": "x " + secret}, false, 2, []string{mask}},
 	{"kiro: ordinary prompt", "kiro", "UserPromptSubmit", ``, map[string]string{"USER_PROMPT": "hello"}, true, 0, nil},
