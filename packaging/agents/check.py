@@ -206,8 +206,8 @@ def type_lines(command, env, standin, lines, ready, wait=3.5, slow=False):
     requests went out after it and which secrets have left so far, and all that
     the window showed. ready is shown when the window takes input. Each line is
     given wait seconds. With slow the answers may take a while, the first one up
-    to a minute. A name such as <esc> is a key. <close> closes the window, as the last thing. Without it the
-    program is stopped at once."""
+    to a minute. A name such as <esc> is a key. <close> closes the window, as the
+    last thing. Without it the program is stopped at once."""
     pid, window = pty.fork()
     if pid == 0:
         os.chdir(PROJECT)
