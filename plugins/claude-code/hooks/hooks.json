@@ -1,5 +1,6 @@
 {
-  "description": "claimtag: protected paths, prompt check, output masking, session note. Needs the claimtag command on PATH and Claude Code 2.1.332 or newer. If the claimtag command is missing or fails, tool calls and prompts are stopped (onFailure: block).",
+  "description": "claimtag: protected paths, prompt check, output masking, session note, and a look at every request that Claude Code itself sends (register.js). Needs the claimtag command on PATH and Claude Code 2.1.332 or newer. If the claimtag command is missing or fails, tool calls, prompts and requests are stopped (onFailure: block).",
+  "modules": ["./register.js"],
   "hooks": {
     "SessionStart": [
       { "hooks": [ {"type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code", "--strict"], "timeout": 10} ] }
