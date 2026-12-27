@@ -203,7 +203,7 @@ func (s *server) store(raw json.RawMessage) {
 	s.list(0)
 	s.mu.Lock()
 	if d := s.docs[a.URI]; d != nil {
-		d.seen = -1
+		d.turn++
 	}
 	s.mu.Unlock()
 	_, _, lines, finds, version := s.fresh(a.URI)

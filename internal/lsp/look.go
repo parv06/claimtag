@@ -62,7 +62,7 @@ func (s *server) look(d *document) {
 		s.mu.Unlock()
 		return
 	}
-	text, turn := d.text, d.turn
+	text, turn, heard := d.text, d.turn, s.heard
 	s.mu.Unlock()
 
 	path := pathOf(d.uri)
@@ -71,7 +71,11 @@ func (s *server) look(d *document) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.docs[d.uri] != d || d.turn != turn {
-		return // closed, or changed: then its timer runs again
+		return // closed, or changed, or to be looked at again: then its timer runs again
+	}
+	if state != "" && state != s.said && s.heard != heard {
+		s.later(d, 0) // the vault has said something else since, and this is how it was before
+		return
 	}
 	d.finds, d.seen = finds, turn
 	s.publish(d.uri, &d.version, s.marks(d))
@@ -104,6 +108,7 @@ func (s *server) status() status {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.heard++
 	s.tell(out.State, nil)
 	return out
 }
@@ -121,7 +126,7 @@ func (s *server) tell(state string, but *document) {
 	if was != "" {
 		for _, d := range s.docs {
 			if d != but {
-				d.seen = -1
+				d.turn++
 				s.later(d, 0)
 			}
 		}

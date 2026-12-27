@@ -72,6 +72,7 @@ type server struct {
 	secrets []vault.Meta      // names and masks, no original
 	listed  time.Time         // when the vault gave them
 	said    string            // the state of the vault that the user was told last
+	heard   int               // how often the vault was asked for its state alone
 	asked   int               // requests of the server's own
 	waiting map[string]string // those without an answer yet, with the secret they are about
 
@@ -85,7 +86,7 @@ type document struct {
 	version int
 	text    string
 	lines   *lines
-	turn    int         // grows with every change
+	turn    int         // grows with every change, and when the same text is to be looked at again
 	seen    int         // the turn that finds belong to
 	finds   []find      // in the order of their places
 	timer   *time.Timer // runs until the text has rested
@@ -397,7 +398,7 @@ func (s *server) again(uri string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if d := s.docs[uri]; d != nil {
-		d.seen = -1
+		d.turn++
 		s.later(d, 0)
 	}
 }

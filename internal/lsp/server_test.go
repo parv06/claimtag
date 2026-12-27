@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf16"
@@ -681,6 +682,86 @@ func TestStatesOfTheVault(t *testing.T) {
 	}
 	if want := []string{"is not running", "is locked", "is open"}; !slices.Equal(said, want) {
 		t.Errorf("the user was told %q", said)
+	}
+}
+
+// The vault can be opened while a look still waits for an answer that says it is
+// locked. The text is looked at again then, and nobody is told the old state.
+func TestAnAnswerThatIsOld(t *testing.T) {
+	status := func(e *editor) {
+		if got := e.request(statusMethod, nil); got["state"] != vaultOpen {
+			t.Errorf("the vault is said to be %v", got["state"])
+		}
+	}
+	save := func(e *editor) {
+		e.notify("textDocument/didSave", map[string]any{"textDocument": doc(uri)})
+		e.ask("nothing", nil) // the answer to this says that the server has read both
+	}
+	oneMore := func(e *editor) {
+		e.vault.set(vaultLocked)
+		e.request(statusMethod, nil)
+		e.vault.set(vaultOpen)
+		e.vault.ask(&ipc.Request{Op: ipc.OpAdd, Name: "NEW", Value: []byte(unknown)})
+		status(e)
+	}
+	for name, c := range map[string]struct {
+		first, then string // how the vault was at the first look, if there was one, and at the one that takes long
+		news        func(*editor)
+		originals   int // that are marked in the end
+	}{
+		"asked, and nothing was known": {"", vaultLocked, status, 1},
+		"asked, and it was locked":     {vaultLocked, vaultLocked, status, 1},
+		"asked, and it was open":       {vaultOpen, vaultLocked, status, 1},
+		"saved, and it was locked":     {vaultLocked, vaultLocked, save, 1},
+		"saved, and it was open":       {vaultOpen, vaultLocked, save, 1},
+		"opened with one secret more":  {vaultOpen, vaultOpen, oneMore, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := newFakeVault()
+			var hold atomic.Bool
+			held, late := make(chan bool), make(chan bool)
+			e := start(t, v, modern(), func(o *Options) {
+				o.Ask = func(req *ipc.Request) (*ipc.Response, error) {
+					resp, err := v.ask(req)
+					if req.Op == ipc.OpMaskText && hold.CompareAndSwap(true, false) {
+						held <- true
+						<-late
+					}
+					return resp, err
+				}
+			})
+			text := "a = '" + stripe + "'\nb = '" + unknown + "'\n"
+			e.texts[uri] = text
+			if c.first != "" {
+				v.set(c.first)
+				e.open(uri, text)
+			}
+			v.set(c.then)
+			hold.Store(true)
+			if c.first != "" {
+				e.change(uri, 2, text)
+			} else {
+				e.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "x", "version": 1, "text": text}})
+			}
+			<-held
+			v.set(vaultOpen)
+			c.news(e)
+			before := len(e.all)
+			close(late)
+			for n := 0; n != c.originals; {
+				n = 0
+				for _, m := range e.marks(uri) {
+					if m.code == "claimtag.original" {
+						n++
+					}
+				}
+			}
+			for _, m := range e.all[before:] {
+				if strings.Contains(m, "is locked") {
+					t.Errorf("the vault is open, and the user was told: %s", m)
+				}
+			}
+		})
 	}
 }
 
