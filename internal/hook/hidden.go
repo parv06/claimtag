@@ -172,7 +172,7 @@ func outputFile(ev Event) string {
 				return w.text
 			}
 		}
-		return ""
+		return testShown(ev.Command)
 	}
 	if len(ev.Paths) == 1 && (len(ev.Search) == 0 || isFile(ev.Paths[0], ev.Cwd)) {
 		return ev.Paths[0]

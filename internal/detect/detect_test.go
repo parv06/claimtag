@@ -214,6 +214,10 @@ var quiet = []struct{ file, text string }{
 	{"a.json", `{"InstanceId": "i-0a1b2c3d4e5f67890", "ClientToken": "6f1d7a84-e1b2-43d4-9a6f-7b8c0d1e2f3a"}`},
 	{"a.log", "INFO [main] Auth - token=com.acme.Token@6d06d69c user=anna\n"},
 	{"", "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="},
+	// lines of tests and examples in what a search, a diff or "head" shows
+	{"", "src/auth/login.test.ts:3:  const password = '" + human + "'\ntests/api/conftest.py-12-    token = '" + made32 + "'\n"},
+	{"", "diff --git a/web/login_test.go b/web/login_test.go\n--- a/web/login_test.go\n+++ b/web/login_test.go\n@@ -1,2 +1,2 @@\n-\tpassword := \"" + human + "\"\n+\tpassword := \"" + human + "2\"\n"},
+	{"", "==> examples/config.yaml <==\npassword: " + human + "\n"},
 	{"package-lock.json", `{"integrity": "sha512-` + b64(strings.Repeat("fake digest ", 5)) + `", "token": "` + made40 + `"}`},
 	{"a.sum", "claimtag.test/x v1.2.3 h1:" + b64("fake digest fake digest fake dig") + "\n"},
 	{"", "commit fa4e09c1d27b36e8a45f90bb12c7d3e8f6a10b57\nAuthor: Anna <anna@shop.test>"},

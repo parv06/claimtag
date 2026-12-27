@@ -3,6 +3,7 @@ package detect
 import (
 	"bytes"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -51,11 +52,41 @@ func (s *search) shown(left *int) {
 	}
 }
 
+// triedOut lowers what was found by its name in the lines of tests, examples
+// and templates, which a search or a diff shows. In such a file itself it is no
+// more than possible, either.
+func (s *search) triedOut() {
+	guessed := func(f Find) bool { return f.Sure == Likely && !strings.HasPrefix(f.Rule, "format/") }
+	if s.named || !slices.ContainsFunc(s.out, guessed) {
+		return
+	}
+	var lines []Line
+	for _, f := range ShownIn(s.text, practiceFiles, MadeForTests) {
+		lines = append(lines, f.Lines...)
+	}
+	sort.Slice(lines, func(i, j int) bool { return lines[i].Start < lines[j].Start })
+	for i, f := range s.out {
+		n := sort.Search(len(lines), func(n int) bool { return lines[n].Start > f.Start }) - 1
+		if guessed(f) && n >= 0 && f.End <= lines[n].End {
+			s.out[i].Sure = Possible
+		}
+	}
+}
+
+// practiceFiles are parts of which the name of every file for tests, examples
+// or templates has one: see practiceName, practiceDirs and exampleName.
+var practiceFiles = literal.New([]string{"test", "spec", "mock", "fixture", "stories", "e2e", "example", "sample", "template", ".dist", "defaults",
+	"demo", "cypress"}, true)
+
 // lent is what is known about lines of a file that stand in another text.
 func lent(name string) place {
 	p := placeOf(name)
 	return place{kind: p.kind, form: p.form}
 }
+
+// MadeForTests says whether a file is a test, an example or a template, going by
+// its name.
+func MadeForTests(name string) bool { return placeOf(name).practice }
 
 // HoldsLogins is MadeForLogins, and says yes to files with typed commands, too.
 func HoldsLogins(name string) bool {
