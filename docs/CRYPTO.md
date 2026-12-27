@@ -18,6 +18,17 @@ No outside review has taken place yet.
 | Authenticating the whole file | HMAC-SHA-256, `crypto/hmac` | `vault` |
 | Comparing secrets | `crypto/subtle.ConstantTimeCompare`, `hmac.Equal` | `vault` |
 
+## Why there is no cipher of its own
+
+A cipher made for claimtag would keep no secret better, and could easily keep it worse.
+
+- **Nobody can tell that a new cipher is good, its author least of all.** Anyone can make one that they cannot break themselves. What counts is that others have tried for years and failed ([Schneier](https://www.schneier.com/crypto-gram/archives/1998/1015.html), 1998). [AES](https://csrc.nist.gov/pubs/fips/197/final) has been a standard since 2001, and people who break ciphers for a living have worked on it ever since. A cipher from this project would have been read by one person, its author.
+- **Those who collect mistakes list this one.** An algorithm of one's own is part of [CWE-327](https://cwe.mitre.org/data/definitions/327.html), and OWASP's sheet on [storing secrets](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html) advises against it without an exception.
+- **The cipher is not where a secret gets lost.** Who has a copy of the vault file guesses the passphrase and leaves AES alone. Who has the machine reads its memory or its keyboard. Another cipher changes neither. What helps is the rest of this page: a slow derivation of the key, a fresh nonce for every write, one MAC over the whole file, the security chip, memory that other programs cannot read.
+- **A mask needs none.** It is a random number. There is nothing in it to decrypt.
+
+Two other known ciphers would do as well. XChaCha20-Poly1305 has a longer nonce, so that nobody has to count how many were drawn; a vault stays far below the count at which that matters for AES-GCM. AES-GCM-SIV ([RFC 8452](https://www.rfc-editor.org/rfc/rfc8452.html)) forgives a nonce that is used twice, and is in neither of the two libraries.
+
 ## Keys
 
 1. **Data key `DK`.** 32 random bytes, made when the vault is created and never stored in clear. It is replaced, and every secret encrypted again, when the passphrase is changed and when the vault is bound to the security chip or released from it.
@@ -33,7 +44,7 @@ No outside review has taken place yet.
 
 Because the parameters are inside the authenticated data, an attacker who edits them in the file (to weaken them or to make an unlock exhaust memory) makes the unwrap fail. Parameters outside fixed bounds are refused before Argon2id runs: memory between 19 MiB and 4 GiB, time between 1 and 64, threads between 1 and 64.
 
-A wrong passphrase and a changed file give the same error. The code does not tell them apart.
+At this step a wrong passphrase and a changed file give the same error: the code cannot tell them apart. What a later step can tell is under [Key commitment](#key-commitment).
 
 ## Binding to the security chip
 
@@ -98,6 +109,20 @@ A new nonce is drawn for every write. With random 96-bit nonces under one key, N
                               || for each record in order: F(A_rec, nonce, ct))
 
 The MAC is checked at every unlock, before any record is used. It catches what the per-record encryption cannot: a removed record, a duplicated record, a changed order.
+
+## Key commitment
+
+AES-GCM promises that nobody without the key has changed a text. It does not promise that only one key opens it. Who knows two keys can make one ciphertext that both of them open, each to a text of its own, and with more room one for thousands of keys. Such an encryption is called not *key-committing* ([RFC 9771, 4.3.3](https://www.rfc-editor.org/rfc/rfc9771.html#section-4.3.3)). ChaCha20-Poly1305 is no different. Where keys come from passphrases, this has been used to try many guesses with one question ([Len, Grubbs, Ristenpart](https://www.usenix.org/conference/usenixsecurity21/presentation/len), 2021), and elsewhere to make one file that is two documents for two readers ([Albertini and others](https://www.usenix.org/conference/usenixsecurity22/presentation/albertini), 2022).
+
+In the vault's file:
+
+- **The wrapped data key alone is not committing.** A key record can be written that opens with two passphrases or with many. Two were tried, with a record made for the purpose, and both opened it.
+- **The file as a whole is.** What comes out of such a record is not yet of any use. The MAC over the file is an HMAC-SHA-256 under a key derived from the data key, and it covers the key record, the vault's id and every secret. For one file to pass with two data keys, both would have to give the same HMAC for the same bytes, which is a collision of SHA-256. For two passphrases to give one data key from one record, two AES keys would have to give the same 32 bytes of key stream. So a file opens with one passphrase and to one content, or it does not open. No secret in it is used before that.
+- **The two steps give two answers, and that is what is left.** A passphrase that does not open the key record is answered with "wrong passphrase". One that opens it and then fails at the MAC is answered with "the vault file was changed". Somebody who puts a file of their own in the vault's place, has the service started again, and sees the answer to the owner's real passphrase, learns whether it was among the guesses the file was made for.
+
+What that is worth depends on the vault. If the passphrase alone opens it, next to nothing: who can replace the file can as a rule copy it too, and try the same guesses at the same cost without the owner. If it is bound to the chip, a copy cannot be tried elsewhere, and then this is a way to test guesses all the same. It takes the rights of the user the vault runs as. In the development setup that is you, and a program with your rights has a shorter way: it can replace the command that asks for the passphrase. In the packaged install it takes root, or the vault's own user.
+
+A value that only the right wrapping key gives, stored beside the wrapped key and compared first, would make the record committing by itself. That changes the format of the file, and it is not built.
 
 ## `F`: joining fields
 
