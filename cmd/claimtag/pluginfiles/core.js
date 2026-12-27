@@ -12,6 +12,10 @@ const SILENT = `claimtag did not answer, so ${STRICT ? 'what it should check is 
 // not, and not at every step.
 let answers = true;
 
+// What claimtag warned the user of in its last answer. It is said once, again
+// when it comes back after it was over, and at the start of every session.
+let warned;
+
 // check asks claimtag about something before it goes on, and returns the
 // question as it may go on: a field that claimtag changed is changed, every
 // other one is the very object that it was. It throws when the action has to
@@ -42,16 +46,23 @@ async function check(question, limit, say, inPlace = false) {
 // greeting asks for the text that the model gets at the start of a session.
 // There is none when claimtag did not answer.
 async function greeting(cwd, limit, say) {
+  warned = undefined;
   const answer = await ask(json({ event: 'session', cwd }), limit, say);
   return answer?.context;
 }
 
+// How long claimtag may take when it did not answer the last time, in
+// milliseconds. Every step of a tool asks several times, and a program that
+// hangs would hold it up for more than a minute.
+const AGAIN = 5_000;
+
 // ask puts one question, as JSON, to claimtag and returns its answer, or null.
 async function ask(question, limit, say) {
-  const answer = await run(question, limit);
+  const answer = await run(question, answers ? limit : Math.min(limit, AGAIN));
   if (!answer && answers) say(SILENT);
   answers = answer !== null;
-  if (answer?.warn) say(String(answer.warn));
+  if (answer?.warn && answer.warn !== warned) say(String(answer.warn));
+  if (answer) warned = answer.warn;
   return answer;
 }
 

@@ -140,7 +140,7 @@ func TestGuardOfPlugins(t *testing.T) {
 	}
 	judge := func(c call) (string, string) {
 		raw, _ := json.Marshal(map[string]any{"event": "before", "cwd": project.dir, "tool": c.tool, "input": c.input})
-		v := &quietVault{}
+		v := &openVault{}
 		out := hook.Run(c.agent, raw, hook.Hint{Getenv: func(string) string { return "" }, Cwd: project.dir}, v, policy)
 		return string(out.Stdout) + out.Failed, strings.Join(v.notes, "; ")
 	}

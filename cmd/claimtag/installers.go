@@ -200,13 +200,13 @@ var installers = map[string]installer{
 		how:   "a plugin in .opencode/plugins, for versions 1 and 2",
 		notes: []string{
 			pictures,
-			"OpenCode 1 loads the plugin when it starts, so restart it. In OpenCode 1 the request for a session's title can hold the output of a command that you typed with !, because no plugin sees that request in full.",
+			"OpenCode 1 loads the plugin when it starts. Stop the one that is running, 'opencode serve' too: a new session in it is not enough.",
 			"in a project the plugin does not fail closed: if the claimtag command is missing, crashes or runs out of time, OpenCode carries on. A plugin in your own settings does ('claimtag agents install opencode --user').",
 		},
 		userNotes: []string{
 			pictures,
-			"OpenCode 1 loads the plugin when it starts, so restart it. In OpenCode 1 the request for a session's title can hold the output of a command that you typed with !, because no plugin sees that request in full.",
-			"a project can switch plugins off in its own opencode.json. 'claimtag doctor', run in the project, tells you.",
+			"OpenCode 1 loads the plugin when it starts. Stop the one that is running, 'opencode serve' too: a new session in it is not enough.",
+			"in OpenCode 2 a project can switch plugins off in its own opencode.json, and OPENCODE_PURE=1 or --pure starts OpenCode without any. 'claimtag doctor', run in the project, tells you.",
 		},
 	},
 	"kilo": {
@@ -214,12 +214,12 @@ var installers = map[string]installer{
 		how:   "a plugin in .kilo/plugin, for the CLI and the VS Code extension",
 		notes: []string{
 			pictures,
-			"the request for a session's title can hold the output of a command that you typed with !, because no plugin sees that request in full.",
+			"Kilo Code loads the plugin when it starts. Stop the one that is running, 'kilo serve' too, and restart VS Code: a new session in it is not enough.",
 			"in a project the plugin does not fail closed: if the claimtag command is missing, crashes or runs out of time, Kilo Code carries on. A plugin in your own settings does ('claimtag agents install kilo --user').",
 		},
 		userNotes: []string{
 			pictures,
-			"the request for a session's title can hold the output of a command that you typed with !, because no plugin sees that request in full.",
+			"Kilo Code loads the plugin when it starts. Stop the one that is running, 'kilo serve' too, and restart VS Code: a new session in it is not enough.",
 			"with KILO_PURE=1 or --pure Kilo Code starts without any plugin.",
 		},
 	},

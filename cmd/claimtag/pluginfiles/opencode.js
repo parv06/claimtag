@@ -114,16 +114,12 @@ async function version2(ctx) {
       const type = own.get('content-type') ?? '';
       const { body: clean } = await check({ event: 'request', cwd: at(e), body, type }, LONG, say);
       if (clean === body) return;
-      if (/^AWS4-/.test(own.get('authorization') ?? '')) {
+      if (signed(own)) {
         const again = early.has(e.model.providerID) ? '' : ' Send the message again: from now on claimtag looks before that.';
         early.add(e.model.providerID);
-        throw new Error(`claimtag found a secret in this request. It was signed before, so it cannot be changed any more and was stopped.${again}`);
+        throw new Error(`${SIGNED} It was stopped.${again}`);
       }
-      // Both headers belong to the old body.
-      const headers = new Headers(own);
-      headers.delete('content-length');
-      headers.delete('content-encoding');
-      e.request = new Request(url, { method, headers, body: clean, signal });
+      e.request = new Request(url, { method, headers: without(own), body: clean, signal });
     } catch (error) {
       e.response = refusal(error.message);
     }
@@ -215,6 +211,19 @@ async function bodyOf(request) {
   }
 }
 
+// A signature holds for the body that was signed. A request with another one is
+// refused by the service.
+const SIGNED = 'claimtag found a secret in this request. It was signed before, so it cannot be changed any more.';
+const signed = (headers) => /^AWS4-/.test(headers.get('authorization') ?? '');
+
+// without returns the headers without the two that belong to the old body.
+function without(headers) {
+  const now = new Headers(headers);
+  now.delete('content-length');
+  now.delete('content-encoding');
+  return now;
+}
+
 // refusal answers a request in the place of the provider. The status and the
 // header say that sending it again does not help, and every provider's reader
 // finds the text in one of the fields.
@@ -228,22 +237,41 @@ function refusal(message) {
 
 // ---- OpenCode 1 and Kilo Code ----
 
+// The commands of the two that open no window.
+const NO_WINDOW = ['run', 'serve', 'web', 'acp', 'daemon', 'remote'];
+
 // Here a hook gets the very object that is used afterwards and has to change it
 // in place. An error refuses a call, a prompt or a request.
 async function version1({ client, directory: cwd }) {
-  // Nothing waits for the message, and nothing fails without it.
+  // Nothing waits for the message, and nothing fails without it. Where the tool
+  // has no window, it stands with the errors.
   const say = (message) => {
+    if (NO_WINDOW.includes(process.argv.slice(2).find((word) => !word.startsWith('-')))) console.error(message);
     Promise.resolve()
       .then(() => client.tui.showToast({ body: { message, variant: 'warning' } }))
       .catch(() => {});
   };
-  const inPlace = (question, limit) => check({ cwd, ...question }, limit, say, true);
-  const prompt = async (_, output) => {
-    await inPlace({ event: 'prompt', parts: output.parts }, QUICK);
+  watch(cwd, say);
+  const inPlace = (question, limit, tell = say) => check({ cwd, ...question }, limit, tell, true);
+  // A refused call shows the reason. Of a prompt or a request that is stopped
+  // here the tool only says "Unexpected server error", so claimtag says why.
+  const aloud = async (run) => {
+    let last;
+    try {
+      await run((message) => say((last = message)));
+    } catch (error) {
+      const why = error.message === STOPPED && !answers ? SILENT : error.message;
+      if (why !== last) say(why);
+      throw error;
+    }
   };
   // Older versions do not tell the hook after a call what the call was.
   const calls = new Map();
   const noteFor = notes();
+  const prompt = ({ sessionID }, output) => aloud(async (tell) => {
+    await noteFor(sessionID, cwd, tell); // here a session begins
+    await inPlace({ event: 'prompt', parts: output.parts }, QUICK, tell);
+  });
 
   return {
     'chat.message': prompt,
@@ -274,14 +302,77 @@ async function version1({ client, directory: cwd }) {
       }
     },
 
-    'experimental.chat.messages.transform': async (_, output) => {
-      await inPlace({ event: 'request', messages: output.messages }, LONG);
-    },
+    'experimental.chat.messages.transform': (_, output) =>
+      aloud((tell) => inPlace({ event: 'request', messages: output.messages }, LONG, tell)),
 
-    'experimental.chat.system.transform': async ({ sessionID }, output) => {
-      await inPlace({ event: 'request', system: output.system }, LONG);
-      const note = await noteFor(sessionID, cwd, say);
+    'experimental.chat.system.transform': ({ sessionID }, output) => aloud(async (tell) => {
+      await inPlace({ event: 'request', system: output.system }, LONG, tell);
+      const note = await noteFor(sessionID, cwd, tell);
       if (note && !output.system.includes(note)) output.system.push(note);
-    },
+    }),
   };
+}
+
+// Version 1 shows its hooks the requests of a conversation, and sends others
+// past them: for the title of a session, for the name of a copy of the project,
+// for all that comes in through its newer entries ("/api/session"), and in Kilo
+// Code for a commit message, the name of a branch or a better prompt. A plugin
+// runs inside the program that sends them, and all of them leave through fetch.
+// So every request to a model is looked at there once more. Nobody promises
+// that a later version still sends them this way: the hooks look as well.
+const WATCHED = Symbol.for('claimtag.fetch');
+let here;
+
+function watch(cwd, say) {
+  here = { cwd, say };
+  // The plugins of the user and of a project can both be there. The one that
+  // lets pass what it cannot check is not needed behind the other.
+  const level = STRICT ? 2 : 1;
+  const { fetch } = globalThis;
+  if (fetch[WATCHED] >= level) return;
+  globalThis.fetch = new Proxy(fetch, {
+    get: (own, key) => (key === WATCHED ? level : own[key]),
+    apply: async (own, _, [input, init]) => {
+      const next = await looked(input, init);
+      return next instanceof Response ? next : own(...next);
+    },
+  });
+}
+
+// looked returns what fetch is to be called with, or the answer to a request
+// that must not go out. What is not changed stays the very same: a login or a
+// package goes through here as well.
+async function looked(input, init) {
+  const own = input instanceof Request ? input : null;
+  const method = init?.method ?? own?.method ?? 'GET';
+  // A stream could be read only once. None of these requests is one.
+  if (method.toUpperCase() !== 'POST' || init?.body instanceof ReadableStream) return [input, init];
+  let request;
+  try {
+    request = new Request(own ? own.clone() : input, init);
+  } catch {
+    return [input, init]; // fetch will say what is wrong with it
+  }
+  const body = await bodyOf(request);
+  if (body === null || !forModel(body)) return [input, init];
+  try {
+    const type = request.headers.get('content-type') ?? '';
+    const { body: clean } = await check({ event: 'request', cwd: here.cwd, body, type }, LONG, here.say);
+    if (clean === body) return [input, init];
+    if (signed(request.headers)) throw new Error(`${SIGNED} It was stopped.`);
+    const now = { ...init, headers: without(request.headers), body: clean };
+    return own ? [new Request(own, now)] : [input, now];
+  } catch (error) {
+    return refusal(error.message);
+  }
+}
+
+// forModel says whether a body asks a model for something. The names are those
+// that the providers use. "input" and "prompt" are names that others use too, so
+// there has to be the name of a model beside them.
+function forModel(body) {
+  const asks = object(body);
+  if (!asks) return false;
+  if (Array.isArray(asks.messages) || Array.isArray(asks.contents)) return true;
+  return typeof asks.model === 'string' && ['input', 'prompt', 'system', 'instructions', 'inputs', 'texts'].some((name) => name in asks);
 }

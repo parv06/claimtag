@@ -200,6 +200,117 @@ test('OpenCode 2: without the hook for WebSockets', async () => {
   assert.equal((await host.http(message(SECRET))).sent, message(MASK));
 });
 
+// provider stands in for the fetch of the program that a plugin runs in, and
+// writes down what it is called with.
+const provider = (t) => {
+  const sent = [];
+  const { fetch } = globalThis;
+  globalThis.fetch = async (input, init) => {
+    sent.push([input, init]);
+    return new Response('{"ok":true}');
+  };
+  t.after(() => (globalThis.fetch = fetch));
+  return sent;
+};
+const api = 'https://api.example.com/v1/messages';
+const post = (body, headers = {}) => ({ method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body });
+
+test('OpenCode 1: a request that no hook is told about', async (t) => {
+  const sent = provider(t);
+  const dir = folder('mask');
+  await opencode1(await load('opencode', true), dir);
+  const { signal } = new AbortController();
+  // As version 1 sends it, as its newer part does, and as a Request.
+  await fetch(api, { ...post(message(SECRET), { 'content-length': '99', 'x-api-key': 'k' }), signal, timeout: false });
+  await fetch(new URL(api), post(new TextEncoder().encode(message(SECRET))));
+  await fetch(new Request(api, post(message(SECRET), { 'x-api-key': 'k' })));
+  await fetch(new Request(api, { method: 'POST' }), { body: message(SECRET) });
+  const [[url, init], [, bytes], [request], [other]] = sent;
+  assert.equal(url, api);
+  assert.deepEqual([init.body, init.method, init.timeout, init.signal === signal], [message(MASK), 'POST', false, true]);
+  assert.deepEqual([...init.headers], [['content-type', 'application/json'], ['x-api-key', 'k']]);
+  assert.equal(bytes.body, message(MASK));
+  assert.deepEqual([request.url, request.method, request.headers.get('x-api-key'), await request.text()], [api, 'POST', 'k', message(MASK)]);
+  assert.equal(await other.text(), message(MASK));
+  for (const { body, cwd } of questions(dir, 'request')) assert.deepEqual([body, cwd], [message(SECRET), dir]);
+});
+
+test('OpenCode 1: what is no request to a model stays the very same', async (t) => {
+  const sent = provider(t);
+  const dir = folder('mask');
+  await opencode1(await load('opencode', true), dir);
+  const calls = [
+    [api],
+    [api, { method: 'GET' }],
+    ['https://login.example.com/token', post(JSON.stringify({ grant_type: 'refresh_token', refresh_token: SECRET }))],
+    ['https://login.example.com/token', post(new URLSearchParams({ refresh_token: SECRET }))],
+    ['https://tools.example.com/mcp', post(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { arguments: { input: SECRET } } }))],
+    ['https://search.example.com', post(JSON.stringify({ input: SECRET, key: SECRET }))],
+    [api, post(`[${JSON.stringify(SECRET)}]`)],
+    [api, { ...post(new Response(message(SECRET)).body), duplex: 'half' }],
+    ['no address', post(message(SECRET))],
+  ];
+  for (const args of calls) await fetch(...args);
+  assert.equal(sent.length, calls.length);
+  for (const [i, args] of calls.entries()) assert.ok(sent[i][0] === args[0] && sent[i][1] === args[1], `call ${i}`);
+  assert.equal(questions(dir).length, 0);
+});
+
+test('OpenCode 1: how the providers name what a model is asked', async (t) => {
+  const sent = provider(t);
+  await opencode1(await load('opencode', true), folder('mask'));
+  const bodies = [{ messages: [SECRET] }, { contents: [SECRET] }, ...['input', 'prompt', 'system', 'instructions', 'inputs', 'texts'].map((name) => ({ model: 'm1', [name]: SECRET }))];
+  for (const body of bodies) await fetch(api, post(JSON.stringify(body)));
+  for (const [, { body }] of sent) assert.ok(body.includes(MASK) && !body.includes(SECRET), body);
+  assert.equal(sent.length, bodies.length);
+});
+
+test('OpenCode 1: a request that must not go out', async (t) => {
+  for (const [mode, headers, reason] of [
+    ['deny', {}, /^REASON$/],
+    ['mask', { authorization: 'AWS4-HMAC-SHA256 Credential=FAKE' }, /signed before/],
+  ]) {
+    const sent = provider(t);
+    await opencode1(await load('opencode', true), folder(mode));
+    const answer = await fetch(api, post(message(SECRET), headers));
+    assert.deepEqual([answer.status, answer.headers.get('x-should-retry')], [400, 'false']);
+    assert.match((await answer.json()).error.message, reason);
+    assert.equal(sent.length, 0);
+  }
+});
+
+test('OpenCode 1: claimtag does not answer about a request', async (t) => {
+  for (const strict of [true, false]) {
+    const sent = provider(t);
+    const host = await opencode1(await load('opencode', strict, 'missing'), folder('mask'));
+    const init = post(message(SECRET));
+    const answer = await fetch(api, init);
+    if (strict) assert.match((await answer.json()).message, /could not check this/);
+    else assert.equal(sent[0][1], init);
+    assert.equal(sent.length, strict ? 0 : 1);
+    assert.equal(host.said.length, 1);
+  }
+});
+
+test('OpenCode 1: two plugins ask once about a request', async (t) => {
+  const user = await load('opencode', true);
+  const project = await load('opencode', false);
+  const sent = provider(t);
+  const dir = folder('mask');
+  // The one that stops counts, and a session in a second folder adds nothing.
+  await opencode1([user, project], folder('mask'));
+  await opencode1([user, project], dir);
+  await fetch(api, post(message(SECRET)));
+  assert.equal(questions(dir, 'request').length, 1);
+  assert.equal(sent[0][1].body, message(MASK));
+  // The other way round the one that stops stands in front.
+  provider(t);
+  const other = folder('mask');
+  await opencode1([await load('opencode', false), await load('opencode', true)], other);
+  await fetch(api, post(message(SECRET)));
+  assert.equal(questions(other, 'request').length, 2);
+});
+
 test('OpenCode 1: a hook after a call that is not told the arguments', async () => {
   const dir = folder('silent');
   const host = await opencode1(await load('opencode', true), dir, { old: true });
@@ -226,6 +337,46 @@ test('OpenCode 1: outputs of other kinds', async () => {
   assert.deepEqual([held.output, held.attachments], ['claimtag could not check this output, so it was held back.', []]);
   // An output that cannot be changed is not shown at all.
   await assert.rejects(failing.after('read', {}, Object.freeze({ output: SECRET })));
+});
+
+test('OpenCode 1: why something was stopped is said every time', async () => {
+  for (const [mode, how, reason] of [
+    ['mask', 'missing', /^claimtag did not answer, so what it should check is stopped/],
+    ['deny', 'works', /^REASON$/],
+  ]) {
+    const host = await opencode1(await load('opencode', true, how), folder(mode));
+    const stopped = [() => host.message([{ type: 'text', text: 'x' }]), () => host.command([]), () => host.messages([]), () => host.system(['x'])];
+    for (const [i, run] of [...stopped, ...stopped].entries()) {
+      await assert.rejects(run());
+      assert.equal(host.said.length, i + 1);
+      assert.match(host.said.at(-1), reason);
+    }
+  }
+});
+
+test('OpenCode 1: a warning is said again in a new session', async () => {
+  const host = await opencode1(await load('opencode', true), folder('warn'));
+  const parts = [{ type: 'text', text: 'x' }];
+  for (const [session, times] of [['s1', 1], ['s1', 0], ['s2', 1], ['s2', 0], ['s1', 0]]) {
+    host.said.length = 0;
+    await host.message(parts, session);
+    await host.system(['x'], session);
+    assert.deepEqual(host.said, Array(times).fill('WARNING'), session);
+  }
+});
+
+test('OpenCode 1: a message where there is no window', async (t) => {
+  const { argv } = process;
+  t.after(() => (process.argv = argv));
+  const { mock: printed } = t.mock.method(console, 'error', () => {});
+  for (const [words, times] of [[['run', 'look'], 1], [['--print-logs', 'serve'], 1], [[], 0], [['folder'], 0], [['--prompt', 'x', 'run'], 0]]) {
+    process.argv = ['bun', '/program', ...words];
+    printed.resetCalls();
+    const host = await opencode1(await load('opencode', true), folder('warn'));
+    await host.message([]);
+    assert.deepEqual(host.said, ['WARNING']);
+    assert.deepEqual(printed.calls.map((call) => call.arguments), Array(times).fill(['WARNING']), words.join(' '));
+  }
 });
 
 test('OpenCode 1: nobody can see a message', async () => {

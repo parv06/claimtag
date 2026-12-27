@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -422,6 +423,32 @@ func TestErrorsHoldNothingOfTheRequest(t *testing.T) {
 }
 
 // ownHome gives this test a folder of its own for the vault.
+// OpenCode 1.19.6 and Kilo Code 7.11.3 look for such words in the answer to a
+// request, whoever wrote it. They shorten the conversation then, or send the
+// same again, and the user never reads why claimtag stopped it.
+var limits = regexp.MustCompile(`(?i)prompt (is )?too long|too large|input is too long|exceeds|exceeded|too many (tokens|requests)|token limit|` +
+	`context (window|size|length)|maximum (prompt|context)|reduce the length|than the (model|context)|rate.?limit|overloaded|unavailable|` +
+	`(internal|server|network|connection)[-_ ]error|resource.exhausted|time(d )?.?out\b|(try|retry) (again|your)|at capacity|terminated|content policy`)
+
+func TestARefusalIsNoLimitOfTheService(t *testing.T) {
+	texts := []string{errLong.Error(), string(hook.Oversize("opencode", []byte(`{"event":"request","body":`), hook.Hint{}, noVault{}).Stdout),
+		(&scrub.InFile{What: "the original of X"}).Error(), scrub.ErrLocked.Error(), scrub.ErrNotJSON.Error(), scrub.ErrAcross.Error(), scrub.ErrTooMany.Error()}
+	for _, name := range []string{"core.js", "opencode.js"} {
+		raw, err := pluginParts.ReadFile("pluginfiles/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, quoted := range regexp.MustCompile("['`][^'`\n]*['`]").FindAllString(string(raw), -1) {
+			texts = append(texts, quoted)
+		}
+	}
+	for _, text := range texts {
+		if found := limits.FindString(text); found != "" || text == "" {
+			t.Errorf("%q in %q", found, text)
+		}
+	}
+}
+
 func ownHome(t testing.TB) paths.Paths {
 	home, err := os.MkdirTemp("", "ctc") // short, for the path of a socket
 	if err != nil {

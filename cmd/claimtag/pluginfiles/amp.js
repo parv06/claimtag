@@ -50,6 +50,8 @@ export default function claimtag(amp) {
   amp.on('agent.start', async ({ thread, id, message }, ctx) => {
     const say = sayIn(ctx);
     const before = threads.get(thread.id);
+    // The note for the model stays in the thread, so once is enough.
+    const note = told.has(thread.id) ? '' : await greeting(cwd, QUICK, say);
     try {
       const older = before === 'clean' ? [] : await olderTexts(ctx.thread, id, before === 'stopped');
       await check({ event: 'prompt', cwd, text: [message, ...older].join('\n\n'), files: [] }, QUICK, say);
@@ -62,9 +64,6 @@ export default function claimtag(amp) {
       else say(`${error.message} As long as the message is in this thread, Amp would send it with the next one: edit it, or start a new thread.`);
       return {};
     }
-    // The note for the model stays in the thread, so once is enough.
-    if (told.has(thread.id)) return {};
-    const note = await greeting(cwd, QUICK, say);
     if (!note) return {};
     told.add(thread.id);
     return { message: { content: note } };

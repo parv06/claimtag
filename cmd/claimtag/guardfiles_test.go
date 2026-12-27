@@ -319,6 +319,11 @@ func (q *quietVault) Note(op, result, reason string) {
 	q.notes = append(q.notes, op+" "+result+" "+reason)
 }
 
+// openVault says that it is open, so that an answer holds no warning about it.
+type openVault struct{ quietVault }
+
+func (*openVault) Summary() (int, string, error) { return 0, "", nil }
+
 // What an AI tool may do with its own settings, and what it may not.
 func TestGuardAgainstTheTool(t *testing.T) {
 	project, home, g := guardedHome(t)

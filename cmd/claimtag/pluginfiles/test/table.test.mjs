@@ -165,6 +165,25 @@ test('the user hears once that claimtag does not answer, and again after it did'
   }
 });
 
+test('the user hears a warning once, and again when it comes back', async () => {
+  for (const [title, tool, make, actions] of hosts) {
+    if (title === 'OpenCode 2') continue; // a plugin cannot tell anybody
+    const host = await make(await load(tool, true), folder('warn'));
+    const once = title === 'Amp' ? 2 : 1; // there it stands in the log as well
+    const heard = async (times) => {
+      host.said.length = 0;
+      for (let i = 0; i < times; i++) await actions['a call'].run(host);
+      return host.said.filter((line) => line === 'WARNING').length;
+    };
+    assert.equal(await heard(3), once, title);
+    assert.equal(await heard(3), 0, title);
+    process.env.STANDIN = 'deaf'; // it is over
+    assert.equal(await heard(1), 0, title);
+    delete process.env.STANDIN;
+    assert.equal(await heard(3), once, title);
+  }
+});
+
 test('every question is one of the contract', async () => {
   const known = {
     session: ['cwd event'],

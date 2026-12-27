@@ -258,6 +258,15 @@ test('a program that is too slow is stopped', async () => {
   assert.ok(over(), 'the program is still running');
 });
 
+test('a program that hangs is not waited for so long again', async () => {
+  const question = { event: 'before', cwd: folder('slow') };
+  const { check } = await load('core', true);
+  await assert.rejects(check(question, 100, () => {}));
+  const begin = Date.now();
+  await assert.rejects(check(question, 60_000, () => {}));
+  assert.ok(Date.now() - begin < 40_000);
+});
+
 test('a question that JSON cannot carry', async () => {
   const circle = { text: 'FAKE-original' };
   circle.circle = circle;

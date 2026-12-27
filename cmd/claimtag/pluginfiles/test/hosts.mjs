@@ -177,8 +177,8 @@ export async function opencode1(plugins, directory, { old = false, showToast } =
       await hooks.call('tool.execute.after', old ? call : { ...call, args }, output);
       return output;
     },
-    async message(parts) {
-      await hooks.call('chat.message', { ...at, messageID: 'm1' }, { message: { id: 'm1', role: 'user' }, parts });
+    async message(parts, sessionID = 's1') {
+      await hooks.call('chat.message', { ...at, sessionID, messageID: 'm1' }, { message: { id: 'm1', role: 'user' }, parts });
       return parts;
     },
     async command(parts) {

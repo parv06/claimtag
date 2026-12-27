@@ -112,7 +112,7 @@ func (t plugged) parse(raw []byte, hint Hint) (Event, error) {
 	if err := decode(raw, &q); err != nil {
 		return Event{}, err
 	}
-	ev := Event{Cwd: q.Cwd, Limit: t.wait}
+	ev := Event{Cwd: q.Cwd, Limit: t.wait, Tells: true} // once: see core.js
 	name := hint.named(q.Event)
 	switch name {
 	case "session":

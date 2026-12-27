@@ -649,6 +649,15 @@ func TestPluginsWithTheVaultClosed(t *testing.T) {
 	home, project, policy := testHome(t)
 	put(t, filepath.Join(home, ".aws", "credentials"), "[default]\nFAKE EXAMPLE\n")
 	for _, agent := range []string{"opencode", "kilo", "amp", "cline"} {
+		// Every answer says so. The plugin tells the user when it is news.
+		for _, event := range []string{"session", "prompt", "before", "after", "request"} {
+			for _, down := range []bool{true, false} {
+				_, m := ask(t, agent, &fakeVault{down: down}, policy, obj{"event": event, "cwd": project, "tool": "x", "input": obj{}, "output": "x", "text": "hello", "messages": []any{}})
+				if told := m["warn"] == VaultClosed; told != down || m["warn"] != nil && !told {
+					t.Errorf("%s, %s, vault closed: %v: the user is told %q", agent, event, down, m["warn"])
+				}
+			}
+		}
 		v := &fakeVault{down: true}
 		if _, m := ask(t, agent, v, policy, obj{"event": "session", "cwd": project}); !strings.Contains(fmt.Sprint(m["context"]), "locked or not running") {
 			t.Errorf("%s, session: %v", agent, m)

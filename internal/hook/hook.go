@@ -133,6 +133,8 @@ type Event struct {
 	// of the text of a prompt that is refused, in a tool that keeps it. See
 	// side.go.
 	Unasked, Stays string
+	// Tells is set where the tool shows the user what comes with the answer.
+	Tells bool
 	// Form tells the forms of a tool's events apart, for its adapter.
 	Form string
 	// Guest is the tool that sent the event, where it is another one than the
@@ -1317,8 +1319,22 @@ const (
 	fixedOutput = `- This tool lets no hook change what a command prints, so a secret in tool output reaches you as it is. claimtag names it right after the output. Do not repeat it, store it or send it anywhere; refer to it by its mask. If it has none, tell the user, who can store it with "claimtag import FILE" or "claimtag add NAME".`
 )
 
+// VaultClosed is what the user is told while the vault is locked or not running,
+// in a tool that has a way to show it. The model is told in the session note.
+const VaultClosed = `Your stored secrets are not protected now: claimtag's vault is locked or not running, so they are not recognised and can reach the model. What looks like a secret is still taken out. To open the vault, run: claimtag unlock`
+
 // Decide applies the rules to one event.
 func Decide(ev Event, v Vault, p Policy) Decision {
+	d := decide(ev, v, p)
+	if ev.Tells && d.Warn == "" {
+		if _, _, err := v.Summary(); err != nil {
+			d.Warn = VaultClosed
+		}
+	}
+	return d
+}
+
+func decide(ev Event, v Vault, p Policy) Decision {
 	switch ev.Kind {
 	case SessionStart:
 		ev.Warning = strings.TrimSpace(ev.Warning + " " + takenUp(ev, v, p))
