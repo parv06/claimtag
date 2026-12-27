@@ -35,6 +35,41 @@ func ask(t *testing.T, agent string, v Vault, p Policy, event any) (string, map[
 
 type obj = map[string]any
 
+// Codex and Gemini CLI take a text in the place of an output. What a tool has
+// answered in parts or in fields has to be read as easily there.
+func TestAnOutputInPartsAsText(t *testing.T) {
+	_, project, policy := testHome(t)
+	text := func(s string) obj { return obj{"type": "text", "text": s} }
+	picture := obj{"type": "image", "data": strings.Repeat("iVBORw0KGgo", 50), "mimeType": "image/png"}
+	const left = "[a picture or a sound, which claimtag had to leave out]"
+	for _, c := range []struct {
+		what   string
+		output any
+		want   string
+	}{
+		{"the text of an MCP tool", obj{"content": []any{text("user: app\nK=" + secret)}, "structuredContent": obj{"rows": 1}, "isError": false}, "user: app\nK=" + mask},
+		{"a text and a picture", obj{"content": []any{text("K=" + secret), picture}}, "K=" + mask + "\n" + left},
+		{"parts as Gemini CLI has them", []any{obj{"text": "a"}, obj{"text": "K=" + secret}, obj{"inlineData": obj{"mimeType": "image/png", "data": "iVBORw0KGgo"}}}, "a\nK=" + mask + "\n" + left},
+		{"one part", obj{"text": "K=" + secret}, "K=" + mask},
+		{"a file of an MCP server", obj{"content": []any{text("found"), obj{"type": "resource", "resource": obj{"uri": "db://a", "text": "K=" + secret}}}},
+			"found\n" + `{"resource":{"text":"K=` + mask + `","uri":"db://a"},"type":"resource"}`},
+		{"fields", obj{"status": 500, "ok": false, "body": "<b>K=" + secret + "</b>"}, `{"body":"<b>K=` + mask + `</b>","ok":false,"status":500}`},
+		{"rows", []any{obj{"id": 1, "text": "K=" + secret}, obj{"id": 2, "text": "b"}}, `[{"id":1,"text":"K=` + mask + `"},{"id":2,"text":"b"}]`},
+		{"a list of texts", []any{"a", "K=" + secret}, "a\nK=" + mask},
+	} {
+		for agent, event := range map[string]obj{
+			"codex":      {"hook_event_name": "PostToolUse", "cwd": project, "tool_name": "mcp__db__query", "tool_input": obj{}, "tool_response": c.output},
+			"gemini-cli": {"hook_event_name": "AfterTool", "cwd": project, "tool_name": "mcp_db_query", "tool_input": obj{}, "tool_response": obj{"llmContent": c.output}},
+		} {
+			_, answer := ask(t, agent, &fakeVault{}, policy, event)
+			reason, _ := answer["reason"].(string)
+			if _, got, _ := strings.Cut(reason, "with masks in place:\n"); got != c.want {
+				t.Errorf("%s: %s: got %q, want %q", agent, c.what, got, c.want)
+			}
+		}
+	}
+}
+
 // What looks like a secret and is not in the vault does not reach the model
 // in tool output.
 func TestUnknownSecretsInOutput(t *testing.T) {

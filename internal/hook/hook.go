@@ -1530,11 +1530,24 @@ func stringsIn(v any, depth int) []string {
 	return nil
 }
 
-// flatten writes a masked output as plain text.
+// flatten writes a masked output as plain text, for a tool that takes nothing
+// else in its place. What is no text keeps its form: it becomes JSON.
 func flatten(v any) string {
 	switch t := v.(type) {
-	case string:
-		return t
+	case nil:
+		return ""
+	case []any:
+		texts, parts := make([]string, len(t)), false
+		for i, item := range t {
+			text, ok := partText(item)
+			if !ok {
+				text = asJSON(item)
+			}
+			texts[i], parts = text, parts || ok
+		}
+		if parts {
+			return strings.Join(texts, "\n")
+		}
 	case map[string]any:
 		// A shell result: what the command printed.
 		_, hasOut := t["stdout"]
@@ -1547,8 +1560,46 @@ func flatten(v any) string {
 			}
 			return out
 		}
+		if list, ok := t["content"].([]any); ok && len(list) > 0 { // what an MCP tool answers
+			return flatten(list)
+		}
 	}
-	return strings.Join(stringsIn(v, 0), "\n")
+	if text, ok := partText(v); ok {
+		return text
+	}
+	return asJSON(v)
+}
+
+// partText returns the text of one part of an answer. A picture or a sound
+// cannot go along as text, and is only named.
+func partText(v any) (text string, ok bool) {
+	part, _ := v.(map[string]any)
+	kind, typed := part["type"].(string)
+	switch t := v.(type) {
+	case string:
+		return t, true
+	case map[string]any:
+		if !typed && len(t) != 1 {
+			return "", false
+		}
+	}
+	if text, ok = part["text"].(string); ok && (!typed || strings.HasSuffix(kind, "text")) {
+		return text, true
+	}
+	if strings.Contains(kind, "image") || strings.Contains(kind, "audio") || part["inlineData"] != nil {
+		return "[a picture or a sound, which claimtag had to leave out]", true
+	}
+	return "", false
+}
+
+func asJSON(v any) string {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(v) != nil {
+		return strings.Join(stringsIn(v, 0), "\n")
+	}
+	return strings.TrimSuffix(b.String(), "\n")
 }
 
 // Run handles one event from the named tool and returns the answer for it.
