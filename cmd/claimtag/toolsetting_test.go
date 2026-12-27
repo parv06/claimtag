@@ -155,7 +155,7 @@ func TestGuardOfTheSummaryOfCline(t *testing.T) {
 	policy.Guard = g
 	judge := func(tool string, input map[string]any) string {
 		raw, _ := json.Marshal(map[string]any{"event": "before", "cwd": project.dir, "tool": tool, "input": input})
-		return string(hook.Run("cline", raw, hook.Hint{Cwd: project.dir}, &quietVault{}, policy).Stdout)
+		return string(hook.Run("cline", raw, hook.Hint{Cwd: project.dir}, &openVault{}, policy).Stdout)
 	}
 	sh := func(command string) string {
 		return judge("run_commands", map[string]any{"commands": []string{command}})
