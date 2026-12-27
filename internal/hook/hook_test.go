@@ -78,7 +78,7 @@ func fillPaths(home, project string) *strings.Replacer {
 // administrator or with Developer Mode on.
 func needsLink(t *testing.T, project, event string) {
 	t.Helper()
-	if !strings.Contains(event, "innocent/") {
+	if !strings.Contains(event, "innocent") {
 		return
 	}
 	if info, err := os.Lstat(filepath.Join(project, "innocent")); err != nil || info.Mode()&os.ModeSymlink == 0 {

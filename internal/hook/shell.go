@@ -26,31 +26,62 @@ func escapeByte() byte {
 // shellCommands splits a command line into its simple commands, each a
 // list of words. Operators such as ; | && ( ) and line breaks end a simple
 // command; redirections end a word.
-func shellCommands(text string) [][]string { return shellCommandsIn(text, 0) }
+func shellCommands(text string) [][]string {
+	var out [][]string
+	for _, cmd := range simpleCommands(text, 0) {
+		out = append(out, cmd.words)
+	}
+	return out
+}
+
+// simple is one simple command.
+type simple struct {
+	words []string
+	// written says of each word whether it follows a ">": the shell itself
+	// writes to that file, whatever the program does.
+	written []bool
+	// quoted says of each word whether every wildcard in it is in quotes. The
+	// shell leaves such a word as it is, and the program is given the text.
+	quoted []bool
+}
+
+func (c *simple) add(word string, written, quoted bool) {
+	c.words, c.written, c.quoted = append(c.words, word), append(c.written, written), append(c.quoted, quoted)
+}
 
 // maxGroups is how deep groups in parentheses inside a word are read.
 const maxGroups = 8
 
-func shellCommandsIn(text string, depth int) [][]string {
+func simpleCommands(text string, depth int) []simple {
 	var (
-		cmds [][]string
-		cmd  []string
-		word strings.Builder
-		open bool // a word is being read, even if it is empty so far ("")
+		cmds   []simple
+		cmd    simple
+		word   strings.Builder
+		open   bool // a word is being read, even if it is empty so far ("")
+		target bool // the next word follows a ">"
+		// Wildcards of the word that are in quotes, and that are not.
+		quoted, bare bool
+		// Here-documents whose text begins on the next line, with the number
+		// of the command that each belongs to.
+		docs []hereDoc
 	)
 	esc := escapeByte()
 	endWord := func() {
 		if open {
-			cmd = append(cmd, word.String())
+			cmd.add(word.String(), target, quoted && !bare)
 			word.Reset()
-			open = false
+			open, target, quoted, bare = false, false, false, false
 		}
+	}
+	inQuotes := func(s string) {
+		word.WriteString(s)
+		quoted = quoted || hasMeta(s)
 	}
 	endCmd := func() {
 		endWord()
-		if len(cmd) > 0 {
+		if len(cmd.words) > 0 {
 			cmds = append(cmds, cmd)
-			cmd = nil
+			cmd = simple{}
 		}
 	}
 	for i := 0; i < len(text); i++ {
@@ -59,18 +90,18 @@ func shellCommandsIn(text string, depth int) [][]string {
 		case c == esc && i+1 < len(text):
 			i++
 			if text[i] != '\n' { // an escaped line break joins two lines
-				word.WriteByte(text[i])
+				inQuotes(text[i : i+1])
 				open = true
 			}
 		case c == '\'':
 			open = true
 			end := strings.IndexByte(text[i+1:], '\'')
 			if end < 0 {
-				word.WriteString(text[i+1:])
+				inQuotes(text[i+1:])
 				i = len(text)
 				break
 			}
-			word.WriteString(text[i+1 : i+1+end])
+			inQuotes(text[i+1 : i+1+end])
 			i += end + 1
 		case c == '$' && i+1 < len(text) && text[i+1] == '\'' && !backslashes:
 			// $'...': the escapes of C, which a shell undoes.
@@ -82,7 +113,7 @@ func shellCommandsIn(text string, depth int) [][]string {
 				}
 				end++
 			}
-			word.WriteString(ansiC(text[i+2 : min(end, len(text))]))
+			inQuotes(ansiC(text[i+2 : min(end, len(text))]))
 			i = end
 		case c == '"':
 			open = true
@@ -93,26 +124,56 @@ func shellCommandsIn(text string, depth int) [][]string {
 						continue
 					}
 				}
-				word.WriteByte(text[i])
+				inQuotes(text[i : i+1])
 			}
 		case c == ' ' || c == '\t' || c == '\r':
 			endWord()
+		case c == '(' && i > 0 && text[i-1] == '$' && i+1 < len(text) && text[i+1] == '(':
+			// $((2 * 3)): a sum. What stands in it is text, not a pattern.
+			end := strings.Index(text[i:], "))")
+			if end < 0 {
+				end = len(text) - i
+			}
+			inQuotes(text[min(i+2, i+end) : i+end])
+			i += end + 1
+		case c == '<' && strings.HasPrefix(text[i:], "<<") && !strings.HasPrefix(text[i:], "<<<"):
+			endWord()
+			var doc hereDoc
+			doc, i = hereDocAt(text, i+2)
+			doc.of = len(cmds)
+			docs = append(docs, doc)
+		case c == '<' && strings.HasPrefix(text[i:], "<<<"):
+			endWord()
+			i += 2
+		case c == '\n' && len(docs) > 0:
+			endWord()
+			for _, doc := range docs {
+				var body string
+				body, i = doc.read(text, i)
+				if doc.of < len(cmds) {
+					cmds[doc.of].add(body, false, true)
+				} else {
+					cmd.add(body, false, true)
+				}
+			}
+			docs = nil
+			endCmd()
 		case c == '(' && open && text[i-1] != '$':
 			// A group in the middle of a word is a pattern: ~/.(ssh|x) in
 			// zsh, ~/.@(ssh|x) in bash. It is read as "any name". What is
 			// inside is also read as commands, for the case that it is not
 			// a pattern after all.
-			depth, end := 1, i+1
-			for ; end < len(text) && depth > 0; end++ {
+			unclosed, end := 1, i+1
+			for ; end < len(text) && unclosed > 0; end++ {
 				switch text[end] {
 				case '(':
-					depth++
+					unclosed++
 				case ')':
-					depth--
+					unclosed--
 				}
 			}
 			inner := text[i+1 : end]
-			if depth == 0 {
+			if unclosed == 0 {
 				inner = text[i+1 : end-1]
 			}
 			if w := word.String(); w != "" && strings.IndexByte("@+?!", w[len(w)-1]) >= 0 {
@@ -121,20 +182,99 @@ func shellCommandsIn(text string, depth int) [][]string {
 			}
 			word.WriteByte('*')
 			if depth < maxGroups {
-				cmds = append(cmds, shellCommandsIn(inner, depth+1)...)
+				cmds = append(cmds, simpleCommands(inner, depth+1)...)
 			}
 			i = end - 1
 		case c == '\n' || c == ';' || c == '|' || c == '&' || c == '(' || c == ')' || c == '`' && !backslashes:
 			endCmd()
+			// ">|FILE" and ">&FILE" write to a file as well.
+			target = target && i > 0 && text[i-1] == '>' && (c == '|' || c == '&')
 		case c == '<' || c == '>':
 			endWord()
+			target = c == '>'
 		default:
 			word.WriteByte(c)
 			open = true
+			bare = bare || c == '*' || c == '?' || c == '['
 		}
 	}
 	endCmd()
 	return cmds
+}
+
+// hereDoc is a text that a command line gives to a program: "<<EOF", and all
+// lines up to one that says EOF.
+type hereDoc struct {
+	end  string
+	tabs bool // "<<-": the lines may be indented with tabs
+	of   int  // the command it belongs to
+}
+
+// hereDocAt reads the word after "<<" and returns the place of its last
+// character.
+func hereDocAt(text string, i int) (hereDoc, int) {
+	var doc hereDoc
+	if i < len(text) && text[i] == '-' {
+		doc.tabs = true
+		i++
+	}
+	for i < len(text) && (text[i] == ' ' || text[i] == '\t') {
+		i++
+	}
+	var word strings.Builder
+	for quote := byte(0); i < len(text) && text[i] != '\n'; i++ {
+		c := text[i]
+		if quote == 0 && strings.IndexByte(" \t;|&<>()", c) >= 0 {
+			break
+		}
+		switch {
+		case c == quote:
+			quote = 0
+		case quote == 0 && (c == '\'' || c == '"'):
+			quote = c
+		case c != '\\' || quote == '\'':
+			word.WriteByte(c)
+		}
+	}
+	doc.end = word.String()
+	return doc, i - 1
+}
+
+// read returns the text of the document, which begins after the line end at i,
+// and the place of the line end before what follows it.
+func (d hereDoc) read(text string, i int) (body string, end int) {
+	start := i + 1
+	for at := start; at <= len(text); {
+		stop := strings.IndexByte(text[at:], '\n')
+		if stop < 0 {
+			stop = len(text) - at
+		}
+		line := strings.TrimSuffix(text[at:at+stop], "\r")
+		if d.tabs {
+			line = strings.TrimLeft(line, "\t")
+		}
+		if line == d.end {
+			return text[start:at], at + stop
+		}
+		at += stop + 1
+	}
+	return text[min(start, len(text)):], len(text)
+}
+
+// shells are the programs that run a text they are given as a command line of
+// its own.
+var shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "mksh": true, "ash": true, "fish": true,
+	"csh": true, "tcsh": true, "eval": true, "source": true, ".": true, "su": true, "ssh": true, "script": true, "watch": true,
+	"parallel": true, "pwsh": true, "powershell": true, "cmd": true, "iex": true, "invoke-expression": true, "invoke-command": true}
+
+// runsText reports whether a simple command hands a text to a shell.
+func runsText(words []string) bool {
+	for _, w := range words {
+		if len(w) < 200 && shells[program(w)] {
+			return true
+		}
+	}
+	return false
 }
 
 // ansiC undoes the escapes inside $'...'.

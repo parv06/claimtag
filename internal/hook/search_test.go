@@ -469,6 +469,7 @@ func TestHugeCommandsAreStillRead(t *testing.T) {
 // A slash alone is the top folder, as everywhere, and a search that starts
 // there is one that goes through everything.
 func TestWalksReadsWindowsSwitches(t *testing.T) {
+	unfinished.Wait()
 	was := backslashes
 	backslashes = true
 	defer func() { backslashes = was }()

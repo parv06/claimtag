@@ -231,8 +231,10 @@ func printedIn(command, at string, p Policy, depth int) []string {
 			}
 		case name == "cd" || name == "pushd" || name == "chdir" || name == "set-location" || name == "sl":
 			if len(args) > 0 && args[0] != "-" && !hasMeta(args[0]) {
-				at = p.absolute(args[0], at)
-				vars["PWD"] = at
+				if to := p.absolute(args[0], at); len(to) <= maxWord {
+					at = to
+					vars["PWD"] = at
+				}
 			}
 		}
 	}

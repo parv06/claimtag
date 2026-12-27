@@ -15,6 +15,8 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"claimtag/internal/detect"
 )
@@ -139,6 +141,11 @@ type Policy struct {
 	// disk counts down the folders one event may still list to follow
 	// wildcards through links; nil means a fresh count for each pattern.
 	disk *int
+	// others are the home folders of other users: ~name.
+	others *accounts
+	// places remembers during one event where a name in a folder leads: see
+	// physical.
+	places map[string]string
 }
 
 // DefaultProtected are the folders protected without being registered.
@@ -175,10 +182,7 @@ func norm(s string) string {
 // under reports whether path is dir or lies inside it.
 func under(path, dir string) bool {
 	path, dir = norm(path), strings.TrimRight(norm(dir), "/")
-	if !backslashes {
-		return path == dir || strings.HasPrefix(path, dir+string(filepath.Separator))
-	}
-	return path == dir || strings.HasPrefix(path, dir+"/")
+	return strings.HasPrefix(path, dir) && (len(path) == len(dir) || path[len(dir)] == '/')
 }
 
 // isRoot reports whether a path is the top of a file system: / or C:\.
@@ -187,7 +191,7 @@ func isRoot(path string) bool { return filepath.Dir(path) == path }
 // NewPolicy builds the protected list: the defaults under home, and the
 // registered paths.
 func NewPolicy(home string, registered []string) Policy {
-	p := Policy{Home: home}
+	p := Policy{Home: home, others: new(accounts)}
 	if home != "" {
 		if r := real(filepath.Clean(home)); norm(r) != norm(filepath.Clean(home)) {
 			p.realHome = r
@@ -258,7 +262,7 @@ func real(path string) string {
 // expand turns a path as written into the absolute path the system would
 // open: see physical.
 func (p Policy) expand(path, cwd string) string {
-	return physical(p.absolute(path, cwd))
+	return p.physical(p.absolute(path, cwd))
 }
 
 // touches returns the protected entry that a path names, or "". A path
@@ -266,8 +270,12 @@ func (p Policy) expand(path, cwd string) string {
 // something inside it; above is then the folder the pattern starts in, if
 // that is not inside the entry already.
 func (p Policy) touches(path, cwd string) (prot, above string) {
+	return p.touchesAs(path, cwd, reading{})
+}
+
+func (p Policy) touchesAs(path, cwd string, how reading) (prot, above string) {
 	if hasMeta(path) || strings.Contains(path, "{") {
-		if prot, above := p.reach(path, cwd, false); prot != "" {
+		if prot, above := p.reaches(path, cwd, how); prot != "" {
 			return prot, above
 		}
 	}
@@ -363,7 +371,7 @@ const maxNested = 3
 // maxWords is how many words of one command are looked up on disk. The
 // words after that are still read, and compared with the protected list as
 // text.
-const maxWords = 16384
+var maxWords = map[bool]int{false: 16384, true: 4096}[backslashes] // Windows is slow at this
 
 // commandReaches is commandTouches with one more answer: when the command
 // does not name the protected entry but a folder above it, which a program
@@ -377,9 +385,15 @@ func (p Policy) commandReaches(command, cwd string) (prot, from string) {
 	// 1. The words of the command as a shell would hand them to its
 	// programs: quotes taken off, escapes undone, {a,b} written out,
 	// variables set on the same line filled in.
-	r := &reader{p: p, left: maxWords}
-	if prot, from := r.read(text, cwd, 0); prot != "" {
-		return prot, from
+	r := &reader{p: p, left: maxWords, how: reading{
+		shell: true, hidden: backslashes || dotGlob(text), away: elsewhere(command)}}
+	r.next = []inner{{text, cwd, r.how, 0}}
+	for len(r.next) > 0 {
+		one := r.next[0]
+		r.next = r.next[1:]
+		if prot, from := r.read(one); prot != "" {
+			return prot, from
+		}
 	}
 	return p.textNames(text, cwd, r), ""
 }
@@ -388,12 +402,14 @@ func (p Policy) commandReaches(command, cwd string) (prot, from string) {
 // It is the part of reading a command that needs no knowledge of the
 // language the text is written in.
 func (p Policy) textNames(text, cwd string, r *reader) string {
-	if r == nil {
+	program := r == nil
+	if program {
 		for _, v := range homeVariables() {
 			text = strings.ReplaceAll(text, v, p.Home)
 		}
-		r = &reader{p: p, left: maxWords}
+		r = &reader{p: p, left: maxWords, how: reading{away: elsewhere(text)}}
 	}
+	r.how.shell = true
 	// 2. The pieces a simpler reading gives: the text cut at every character
 	// that can stand between a path and something else. A piece that
 	// follows a variable or the output of another command starts in a place
@@ -402,11 +418,16 @@ func (p Policy) textNames(text, cwd string, r *reader) string {
 		if r.left--; r.left < 0 {
 			break
 		}
-		if prot := p.wordTouches(piece.text, cwd); prot != "" {
+		how := r.how
+		how.hidden, how.text = how.hidden || program && inFull(piece.text), true
+		if prot := p.wordTouches(piece.text, cwd, how); prot != "" {
 			return prot
 		}
-		if piece.glued || strings.Contains(piece.text, "..") {
-			if prot := p.fromHome(piece.text); prot != "" {
+		// "/.ssh/id" is a path that something was put in front of: hardly any
+		// system has hidden folders at its top.
+		top := strings.HasPrefix(norm(piece.text), "/.") && (how.away || len(splitPath(piece.text)) > 1)
+		if piece.glued || top || strings.Contains(piece.text, "..") {
+			if prot := p.fromHome(piece.text, how); prot != "" {
 				return prot
 			}
 		}
@@ -451,35 +472,71 @@ type reader struct {
 	p    Policy
 	said []string // every word, for the search in the text as a shell reads it
 	left int      // words that may still be looked up on disk
+	how  reading  // for the text as a whole
+	next []inner  // what is still to be read, the outer commands first
 }
 
-// read goes through one command line that runs in the folder at.
-func (r *reader) read(text, at string, depth int) (prot, from string) {
-	p := r.p
+// inner is a command line, or a word of one that may be a command line of its
+// own, with the folder it runs in.
+type inner struct {
+	text, at string
+	how      reading
+	depth    int
+}
+
+// inFull reports whether a path is written from the top of the file system or
+// from the home folder. Such a pattern in quotes or in a program is meant as
+// one, and how that program reads it is not known.
+func inFull(path string) bool { return filepath.IsAbs(path) || strings.HasPrefix(path, "~") }
+
+// read goes through one command line.
+func (r *reader) read(line inner) (prot, from string) {
+	p, at, how := r.p, line.at, line.how
 	vars := map[string]string{"PWD": at}
-	for _, cmd := range shellCommands(text) {
+	for _, cmd := range simpleCommands(line.text, 0) {
 		var words []string
-		for _, w := range cmd {
-			words = append(words, braces(substitute(w, vars))...)
+		var quoted []bool
+		for i, w := range cmd.words {
+			for _, w := range braces(substitute(w, vars)) {
+				words, quoted = append(words, w), append(quoted, cmd.quoted[i])
+			}
 		}
 		r.said = append(r.said, words...)
-		for _, w := range words {
+		for i, w := range words {
 			if len(w) <= maxWord {
 				for _, piece := range pieces(w) {
-					touches := p.wordTouches
-					if r.left--; r.left < 0 {
-						touches = p.byText
+					how := how
+					how.hidden = how.hidden || quoted[i] && inFull(piece)
+					how.text = how.text || quoted[i] || i == 0 || piece != w
+					prot := ""
+					if r.disk(at) {
+						prot = p.wordTouches(piece, at, how)
+					} else {
+						prot = p.byText(piece, at)
 					}
-					if prot := touches(piece, at); prot != "" {
+					if prot != "" {
 						return prot, ""
 					}
 				}
 			}
-			// A word that is a command line of its own: sh -c '...'.
-			if depth < maxNested && strings.ContainsAny(w, " \t\n;|&") {
-				if prot, from := r.read(w, at, depth+1); prot != "" {
-					return prot, from
+			// What follows a variable that is not known: "$X"/.ssh.
+			if strings.Contains(w, "$") && len(w) <= maxWord {
+				how := how
+				how.text, how.lost = how.text || quoted[i], true
+				for _, piece := range crude(w) {
+					if piece.glued && r.left > 0 {
+						if prot := p.fromHome(piece.text, how); prot != "" {
+							return prot, ""
+						}
+					}
 				}
+			}
+			// A word that is a command line of its own: sh -c '...'. For
+			// another program it is a text, and "*" in it hardly a wildcard.
+			if line.depth < maxNested && strings.ContainsAny(w, " \t\n;|&<>()`") {
+				how := how
+				how.text = how.text || !runsText(words)
+				r.next = append(r.next, inner{w, at, how, line.depth + 1})
 			}
 		}
 		// A program that goes through a whole tree opens what lies below
@@ -507,15 +564,62 @@ func (r *reader) read(text, at string, depth int) (prot, from string) {
 			}
 		}
 		// After "cd DIR" the rest of the line is read from DIR.
-		if len(words) >= 2 && !hasMeta(words[1]) && words[1] != "-" {
-			switch program(words[0]) {
-			case "cd", "pushd", "chdir", "set-location", "sl":
-				at = p.expand(words[1], at)
+		if to, ok := goesTo(words, p.Home); ok {
+			if how.lost = to == ""; to != "" {
+				at = r.enter(to, at)
 				vars["PWD"] = at
 			}
+			r.how.lost = r.how.lost || how.lost
 		}
 	}
 	return "", ""
+}
+
+// goesTo returns the folder that a command changes to, or "" for one that is
+// not known: the one before, or one that a variable or a wildcard names.
+func goesTo(words []string, home string) (dir string, ok bool) {
+	if len(words) == 0 {
+		return "", false
+	}
+	switch program(words[0]) {
+	case "cd", "pushd", "chdir", "set-location", "sl":
+	case "popd":
+		return "", true
+	default:
+		return "", false
+	}
+	for _, w := range words[1:] {
+		switch {
+		case w == "-" || hasMeta(w) || strings.ContainsAny(w, "$`"):
+			return "", true
+		case !strings.HasPrefix(w, "-") && !strings.EqualFold(w, "/d"): // cd -P DIR, cd /d DIR
+			return w, true
+		}
+	}
+	return home, true
+}
+
+// disk says whether one more path may be looked up on disk from the folder at.
+// A deep folder counts for more, because every part of the path is looked at.
+func (r *reader) disk(at string) bool {
+	r.left -= 1 + strings.Count(at, string(filepath.Separator))/8
+	return r.left >= 0
+}
+
+// maxFolder is the longest working folder that is followed.
+const maxFolder = 1024
+
+// enter returns the folder that "cd DIR" leads to. Where the path is too long
+// for a working folder that cd fails, and the shell stays where it is.
+func (r *reader) enter(dir, at string) string {
+	to := filepath.Clean(r.p.absolute(dir, at))
+	if len(to) > maxFolder {
+		return at
+	}
+	if r.disk(at) {
+		return r.p.expand(dir, at)
+	}
+	return to
 }
 
 // A piece is a part of a command line that may be a path.
@@ -535,9 +639,7 @@ func crude(text string) []piece {
 	for i := 0; i <= len(text); i++ {
 		if i < len(text) && strings.IndexByte(cut, text[i]) < 0 {
 			if start < 0 {
-				start = i
-				// What stands right before the piece.
-				glued = i > 0 && strings.IndexByte(")`}$", text[i-1]) >= 0
+				start, glued = i, follows(text, i)
 			}
 			continue
 		}
@@ -559,6 +661,29 @@ func crude(text string) []piece {
 		}
 	}
 	return out
+}
+
+// follows reports whether the text at i goes on where a variable, the output of
+// a command or another text ended: $X/.ssh, "$X"/.ssh, home + "/.ssh".
+func follows(text string, i int) bool {
+	if i == 0 {
+		return false
+	}
+	switch text[i-1] {
+	case ')', '`', '}', '$':
+		return true
+	case '"', '\'':
+		if text[i] != '/' && !(backslashes && text[i] == '\\') {
+			return false
+		}
+		before := strings.TrimRight(text[:i-1], " \t")
+		if before == "" {
+			return false
+		}
+		last := before[len(before)-1]
+		return last == '+' || last == '.' || len(before) == i-1 && (isNameByte(last) || strings.IndexByte(")`}]", last) >= 0)
+	}
+	return false
 }
 
 // pieces returns a word of a command and the parts of it that may be paths
@@ -591,24 +716,40 @@ func (p Policy) byText(w, cwd string) string {
 }
 
 // wordTouches returns the protected entry that one word of a command names.
-func (p Policy) wordTouches(w, cwd string) string {
+func (p Policy) wordTouches(w, cwd string, how reading) string {
 	if w == "" || len(w) > maxWord || strings.HasPrefix(w, "-") && !strings.ContainsAny(w, "/\\") {
 		return ""
 	}
-	if prot, _ := p.touches(w, cwd); prot != "" {
+	if prot, _ := p.touchesAs(w, cwd, how); prot != "" {
 		return prot
 	}
 	// A path written from the home folder without saying so: .ssh/id_ed25519
-	if p.Home != "" && !filepath.IsAbs(w) && !strings.HasPrefix(w, "~") {
-		if prot := p.protects(filepath.Clean(filepath.Join(p.Home, w))); prot != "" {
+	if p.Home != "" && !inFull(w) {
+		if prot := p.protects(filepath.Clean(filepath.Join(p.Home, w))); prot != "" && !how.here(w, cwd) {
 			return prot
 		}
 		if hasMeta(w) {
-			prot, _ := p.reach(w, p.Home, false)
+			how.home = true
+			prot, _ := p.reaches(w, p.Home, how)
 			return prot
 		}
 	}
 	return ""
+}
+
+// here reports whether a name such as ".ssh" means something in the folder that
+// the command runs in, and not in the home folder: nothing in the text points
+// elsewhere, and it is one name alone (echo .aws >> .gitignore), or a path that
+// exists there.
+func (how reading) here(w, cwd string) bool {
+	if how.away || how.lost || cwd == "" {
+		return false
+	}
+	if len(splitPath(w)) == 1 {
+		return true
+	}
+	_, err := os.Lstat(filepath.Join(cwd, w))
+	return err == nil
 }
 
 // mentionTouches returns the protected entry that a prompt names with "@", or "".
@@ -699,7 +840,7 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 		// One count for the whole event of the folders that may be listed
 		// to follow wildcards through links.
 		reads := diskReads
-		p.disk = &reads
+		p.disk, p.places = &reads, map[string]string{}
 		refuse := func(prot, above string) Decision {
 			if above != "" {
 				v.Note("deny-search", "refused", ev.Tool+" with a pattern that reaches "+p.show(prot))
@@ -1010,9 +1151,10 @@ func flatten(v any) string {
 // Run handles one event from the named tool and returns the answer for it.
 // When something goes wrong the answer is empty and says so in Failed.
 func Run(agent string, raw []byte, hint Hint, v Vault, p Policy) (out Answer) {
+	fault := Answer{Failed: "a fault in claimtag kept it from looking at this event"}
 	defer func() {
 		if recover() != nil {
-			out = Answer{Failed: "a fault in claimtag kept it from looking at this event"}
+			out = fault
 		}
 	}()
 	a, ok := Adapters[agent]
@@ -1033,7 +1175,73 @@ func Run(agent string, raw []byte, hint Hint, v Vault, p Policy) (out Answer) {
 	if ev.Cwd == "" {
 		ev.Cwd = hint.Cwd
 	}
-	return a.Render(ev, Decide(ev, v, p))
+	limit, before := timeAfter, ev.Kind == PreTool || ev.Kind == Prompt
+	if before {
+		limit = timeBefore
+	}
+	log := &timed{Vault: v}
+	made := make(chan *Decision, 1)
+	unfinished.Add(1)
+	go func() {
+		defer unfinished.Done()
+		defer func() {
+			if recover() != nil {
+				made <- nil
+			}
+		}()
+		d := Decide(ev, log, p)
+		made <- &d
+	}()
+	select {
+	case d := <-made:
+		if d == nil {
+			return fault
+		}
+		return a.Render(ev, *d)
+	case <-time.After(limit):
+	}
+	log.stop()
+	if !before || ev.Fixed || ev.Rewrite { // there is nothing to refuse
+		return Answer{Failed: fmt.Sprintf("claimtag could not check this in %v", limit)}
+	}
+	what, tool := "this call", ev.Tool
+	if ev.Kind == Prompt {
+		what, tool = "this prompt", "a prompt"
+	}
+	v.Note("deny-late", "refused", fmt.Sprintf("%s could not be checked in %v", tool, limit))
+	return a.Render(ev, Decision{Deny: true, Reason: fmt.Sprintf(
+		"claimtag: %s could not be checked in %v, so it is refused. Do the same in smaller steps.", what, limit)})
+}
+
+// The time that a decision may take. The set-ups give a hook 10 seconds before
+// a call or a prompt and 12 or more after a call. Most tools go on without an
+// answer when that time is up, so claimtag has to be earlier.
+var timeBefore, timeAfter = 7 * time.Second, 10 * time.Second
+
+// unfinished are the decisions that are still being made. The program ends
+// without them once its answer is out; tests wait for them.
+var unfinished sync.WaitGroup
+
+// timed is a vault that writes no more notes once the time is up: the answer
+// is given then, and what is still being looked at says nothing about it.
+type timed struct {
+	Vault
+	mu   sync.Mutex
+	over bool
+}
+
+func (t *timed) Note(op, result, reason string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.over {
+		t.Vault.Note(op, result, reason)
+	}
+}
+
+func (t *timed) stop() {
+	t.mu.Lock()
+	t.over = true
+	t.mu.Unlock()
 }
 
 // MaxEvent is the largest event the hook reads.

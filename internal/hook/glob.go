@@ -6,7 +6,9 @@ import (
 	"os/user"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
 )
 
 // physical turns an absolute path into the one the system would open: links
@@ -18,9 +20,18 @@ import (
 // On Windows a path has more spellings than links account for: see whole
 // and plainWindows. There every part that exists is replaced by the name
 // the system has for it.
-func physical(abs string) string {
+func physical(abs string) string { return physicalWith(abs, nil) }
+
+// physical is the function of that name that asks the system only once in an
+// event where a name leads: a command can hold thousands of words.
+func (p Policy) physical(abs string) string { return physicalWith(abs, p.places) }
+
+func physicalWith(abs string, known map[string]string) string {
 	if backslashes {
 		abs = plainWindows(abs)
+	}
+	if abs = shorter(abs); len(abs) > maxPath {
+		return abs // it names nothing on any disk
 	}
 	vol := filepath.VolumeName(abs)
 	cur := vol + string(filepath.Separator)
@@ -36,12 +47,33 @@ func physical(abs string) string {
 			continue
 		}
 		next := filepath.Join(cur, part)
-		if r, ok := resolvePart(next); ok {
-			next = r
+		to, seen := known[next]
+		if !seen {
+			to = next
+			if r, ok := resolvePart(next); ok {
+				to = r
+			}
+			if known != nil {
+				known[next] = to
+			}
 		}
-		cur = next
+		cur = to
 	}
 	return cur
+}
+
+// maxPath is the longest path that a system opens: 4096 bytes on Linux, less
+// on macOS, 32767 characters on Windows.
+var maxPath = map[bool]int{false: 4096, true: 32768}[backslashes]
+
+// shorter takes out of a path that is too long to be opened what changes
+// nothing in it: "a/./b", "a/x/../b". Many programs do that before they open a
+// file, so what counts is the path that is left.
+func shorter(path string) string {
+	if len(path) > maxPath {
+		return filepath.Clean(path)
+	}
+	return path
 }
 
 // plainWindows rewrites the other ways Windows has of writing a path on a
@@ -183,13 +215,40 @@ func (p Policy) homeOf(name, cwd string) string {
 	case p.Home != "" && norm(name) == norm(filepath.Base(p.Home)):
 		return p.Home
 	}
-	if strings.ContainsAny(name, " \t*?[$") {
+	return p.others.home(name)
+}
+
+// accounts remembers where the home folders of other users are. The system may
+// have to ask a directory service in a network for a name, so one event asks
+// for a few names only: a text can hold thousands of words such as "~5".
+type accounts struct {
+	mu   sync.Mutex
+	dirs map[string]string
+}
+
+// maxAccounts is how many names are looked up.
+const maxAccounts = 8
+
+var accountName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.@-]{0,63}$`)
+
+func (a *accounts) home(name string) string {
+	if a == nil || !accountName.MatchString(name) {
 		return ""
 	}
-	if u, err := user.Lookup(name); err == nil {
-		return u.HomeDir
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	dir, known := a.dirs[name]
+	if known || len(a.dirs) >= maxAccounts {
+		return dir
 	}
-	return ""
+	if u, err := user.Lookup(name); err == nil {
+		dir = u.HomeDir
+	}
+	if a.dirs == nil {
+		a.dirs = map[string]string{}
+	}
+	a.dirs[name] = dir
+	return dir
 }
 
 // diskReads is how many folders one event may list to follow wildcards
@@ -208,12 +267,221 @@ const diskReads = 128
 // namesOnly is for a search that lists names and opens nothing: a link that
 // the last part of the pattern matches is then only named, not followed.
 func (p Policy) reach(pattern, cwd string, namesOnly bool) (prot, above string) {
+	return p.reaches(pattern, cwd, reading{namesOnly: namesOnly})
+}
+
+// reading says how the wildcards of a pattern are taken.
+type reading struct {
+	namesOnly bool
+	// shell is set for a pattern in a command line or in a program. A "*"
+	// there is a product, a regular expression or the end of a comment far
+	// more often than a wildcard. So it is read by a shell's own rules: a
+	// "[" without its "]" is an ordinary character, and a wildcard at the
+	// start of a name does not stand for a dot.
+	shell bool
+	// hidden is for a shell or a program that was told otherwise, or whose
+	// rules are not known.
+	hidden bool
+
+	// The rest says how sure it is that the text names a path at all, and in
+	// which folder: see enough and here.
+
+	// text is set for what no shell expands: a word in quotes, or a piece cut
+	// out of a longer text.
+	text bool
+	// home is set while a path is tried in the home folder, because the folder
+	// it is meant for may be another one than the command runs in.
+	home bool
+	// lost is set when the command went to a folder that is not known: cd "$X".
+	lost bool
+	// away is set when the text speaks of another folder than the one it runs
+	// in: see elsewhere.
+	away bool
+}
+
+// elsewhere reports whether a text shows that it is about another folder than
+// the one it runs in: the home folder, a variable, the output of a command, a
+// folder given as an option.
+func elsewhere(text string) bool {
+	if strings.ContainsAny(text, "~$`%") {
+		return true
+	}
+	lower := strings.ToLower(text)
+	for _, sign := range []string{"..", "home", "user", "root", "passwd", "getpw", "chdir", "cwd", "set-location", "--dir", "--prefix"} {
+		if strings.Contains(lower, sign) {
+			return true
+		}
+	}
+	for _, before := range []string{" ", "\t", "\n", `"`, "'"} { // git -C DIR, ["git", "-C", "DIR"]
+		if strings.Contains(text, before+"-C") {
+			return true
+		}
+	}
+	return false
+}
+
+// dotGlob reports whether something in a command lets "*" stand for a hidden
+// name as well: a setting of bash, zsh or ksh, or zsh's *(D). In the shells of
+// Windows it always does.
+func dotGlob(text string) bool {
+	plain := strings.ReplaceAll(strings.ToLower(text), "_", "") // zsh reads GLOB_DOTS like globdots
+	return strings.Contains(plain, "dotglob") || strings.Contains(plain, "globdots") || strings.Contains(plain, "globignore") || dotFlag.MatchString(text)
+}
+
+var dotFlag = regexp.MustCompile(`\*[^\s()]*\([^\s()]*D[^\s()]*\)`)
+
+// matches reports whether one part of a pattern can name one part of a path.
+func (how reading) matches(pattern, name string) bool {
+	if !how.shell {
+		return partMatches(pattern, name)
+	}
+	if !how.hidden && strings.HasPrefix(name, ".") && !strings.HasPrefix(strings.TrimPrefix(pattern, `\`), ".") {
+		return false
+	}
+	return wild(norm(pattern), norm(name))
+}
+
+// inside are the names of files that hardly any folder has but the protected
+// ones.
+var inside = regexp.MustCompile(`(?i)^(id_(rsa|dsa|ecdsa|ed25519|\*).*|authorized_keys|known_hosts|credentials|credentials\.db|access_tokens\.db|application_default_credentials\.json)$`)
+
+// enough reports whether a pattern that begins with a wildcard says enough to
+// be tried. An unquoted one always does in the folder that the command runs in:
+// the shell writes it out there. Anywhere else it has to spell a part of the
+// first name (".ss*/x") or to end on a file that a protected folder holds
+// ("*/id_rsa"), which "*", ".*" and "**/*.py" do not.
+func (how reading) enough(parts []string) bool {
+	deep := len(parts) > 1
+	names := spells(parts[0]) || inside.MatchString(parts[len(parts)-1])
+	switch {
+	case !how.home && !how.text:
+		return true
+	case how.home && how.text && !how.away && !how.lost:
+		return false
+	case how.home && how.lost && !how.text:
+		return names || deep && strings.HasPrefix(parts[0], ".")
+	}
+	return deep && names
+}
+
+// spells reports whether a part of a pattern has a letter or a digit in it that
+// stands for itself: not one of a set, and not \s or \w of a regular expression.
+func spells(part string) bool {
+	set, escaped := false, false
+	for _, c := range part {
+		switch {
+		case escaped:
+			escaped = false
+			continue
+		case c == '\\':
+			escaped = true
+		case c == '[' || c == ']':
+			set = c == '['
+		}
+		if !set && (c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
+			return true
+		}
+	}
+	return false
+}
+
+// startsWild reports whether the first name in a path as it is written holds a
+// wildcard.
+func startsWild(path string) bool {
+	parts := splitPath(path)
+	return !inFull(path) && len(parts) > 0 && hasMeta(parts[0])
+}
+
+// wild reports whether a shell pattern without a slash matches a name: "*",
+// "?", "[a-z]", "[!a-z]", and a backslash before a character that is meant as
+// it is. A set with a class in it, such as [[:alpha:]], stands for any
+// character.
+func wild(pattern, name string) bool {
+	p, n := []rune(pattern), []rune(name)
+	i, j := 0, 0
+	star, from := -1, 0 // the last "*", and where in the name it began to match
+	for j < len(n) {
+		if i < len(p) && p[i] == '*' {
+			star, from = i, j
+			i++
+			continue
+		}
+		if i < len(p) {
+			if next, ok := oneOf(p, i, n[j]); ok {
+				i = next
+				j++
+				continue
+			}
+		}
+		if star < 0 {
+			return false
+		}
+		from++
+		i, j = star+1, from
+	}
+	for i < len(p) && p[i] == '*' {
+		i++
+	}
+	return i == len(p)
+}
+
+// oneOf matches one character with what stands at p[i], and returns the
+// place after it.
+func oneOf(p []rune, i int, c rune) (next int, ok bool) {
+	switch p[i] {
+	case '?':
+		return i + 1, true
+	case '\\':
+		if i+1 < len(p) {
+			return i + 2, p[i+1] == c
+		}
+	case '[':
+		j, not := i+1, false
+		if j < len(p) && (p[j] == '!' || p[j] == '^') {
+			not = true
+			j++
+		}
+		hit := false
+		for first := j; j < len(p); j++ {
+			if p[j] == ']' && j > first {
+				return j + 1, hit != not
+			}
+			if p[j] == '[' && j+1 < len(p) && strings.ContainsRune(":.=", p[j+1]) {
+				for k := j + 2; k+1 < len(p); k++ {
+					if p[k] == p[j+1] && p[k+1] == ']' {
+						hit, not, j = true, false, k+1
+						break
+					}
+				}
+				continue
+			}
+			lo := p[j]
+			if j+2 < len(p) && p[j+1] == '-' && p[j+2] != ']' {
+				j += 2
+			}
+			hit = hit || lo <= c && c <= p[j]
+		}
+		// No end: the bracket is an ordinary character.
+	}
+	return i + 1, p[i] == c
+}
+
+func (p Policy) reaches(pattern, cwd string, how reading) (prot, above string) {
 	budget := p.disk
 	if budget == nil {
 		n := diskReads
 		budget = &n
 	}
-	for _, one := range braces(pattern) {
+	pattern = shorter(pattern)
+	all := braces(pattern)
+	if len(all) == 1 && strings.Contains(pattern, "{") {
+		// Not written out: no comma in it, or too many. The names in it are
+		// read one by one then.
+		if prot := p.textNames(pattern, cwd, &reader{p: p, left: maxWords}); prot != "" {
+			return prot, ""
+		}
+	}
+	for _, one := range all {
 		abs := p.absolute(one, cwd)
 		vol := filepath.VolumeName(abs)
 		parts := splitPath(abs[len(vol):])
@@ -222,11 +490,22 @@ func (p Policy) reach(pattern, cwd string, namesOnly bool) (prot, above string) 
 		for n < len(parts) && !hasMeta(parts[n]) {
 			n++
 		}
-		base := physical(vol + string(filepath.Separator) + strings.Join(parts[:n], string(filepath.Separator)))
+		base := p.physical(vol + string(filepath.Separator) + strings.Join(parts[:n], string(filepath.Separator)))
 		if prot := p.protects(base); prot != "" {
 			return prot, "" // the pattern starts inside the entry
 		}
-		if prot := p.reachFrom(base, tidy(parts[n:]), budget, namesOnly); prot != "" {
+		how, tail := how, tidy(parts[n:])
+		if how.shell && len(tail) > 0 {
+			switch {
+			case startsWild(one) && !how.enough(tail):
+				continue
+			case inside.MatchString(tail[len(tail)-1]):
+				how.hidden = true
+			case isRoot(base):
+				how.hidden = false // "/**" begins a comment
+			}
+		}
+		if prot := p.reachFrom(base, tail, budget, how); prot != "" {
 			return prot, base
 		}
 	}
@@ -236,7 +515,7 @@ func (p Policy) reach(pattern, cwd string, namesOnly bool) (prot, above string) 
 // reachFrom reports whether a pattern, read in the folder dir, can name a
 // protected entry: by its text, or through a link that one of its
 // wildcards matches on this machine.
-func (p Policy) reachFrom(dir string, tail []string, budget *int, namesOnly bool) string {
+func (p Policy) reachFrom(dir string, tail []string, budget *int, how reading) string {
 	if prot := p.protects(dir); prot != "" {
 		return prot
 	}
@@ -245,27 +524,27 @@ func (p Policy) reachFrom(dir string, tail []string, budget *int, namesOnly bool
 	}
 	// By its text: the entry lies below dir, and the pattern can spell the way to it.
 	for _, prot := range p.Protected {
-		if prot != dir && under(prot, dir) && canMatch(tail, splitPath(prot[len(dir):])) {
+		if prot != dir && under(prot, dir) && how.canMatch(tail, splitPath(prot[len(dir):])) {
 			return prot
 		}
 	}
-	return p.throughLinks(dir, tail, budget, namesOnly)
+	return p.throughLinks(dir, tail, budget, how)
 }
 
 // throughLinks follows a pattern through the folders that exist and looks
 // at the links its wildcards match. What is not a link was already judged
 // by its text.
-func (p Policy) throughLinks(dir string, tail []string, budget *int, namesOnly bool) string {
-	if len(tail) == 0 {
+func (p Policy) throughLinks(dir string, tail []string, budget *int, how reading) string {
+	if len(tail) == 0 || len(dir) > maxPath {
 		return ""
 	}
 	part, rest := tail[0], tail[1:]
 	if !hasMeta(part) {
 		next := filepath.Join(dir, part)
 		if info, err := os.Lstat(next); err == nil && info.Mode()&os.ModeSymlink != 0 {
-			return p.reachFrom(physical(next), rest, budget, namesOnly)
+			return p.reachFrom(p.physical(next), rest, budget, how)
 		}
-		return p.throughLinks(next, rest, budget, namesOnly)
+		return p.throughLinks(next, rest, budget, how)
 	}
 	if *budget <= 0 {
 		return ""
@@ -278,25 +557,25 @@ func (p Policy) throughLinks(dir string, tail []string, budget *int, namesOnly b
 	if part == "**" {
 		// No folder at all, or any number of real ones. A search that goes
 		// through a tree does not follow the links in it.
-		if prot := p.throughLinks(dir, rest, budget, namesOnly); prot != "" {
+		if prot := p.throughLinks(dir, rest, budget, how); prot != "" {
 			return prot
 		}
 		for _, e := range entries {
 			if e.IsDir() {
-				if prot := p.throughLinks(filepath.Join(dir, e.Name()), tail, budget, namesOnly); prot != "" {
+				if prot := p.throughLinks(filepath.Join(dir, e.Name()), tail, budget, how); prot != "" {
 					return prot
 				}
 			}
 		}
 		return ""
 	}
-	if len(rest) == 0 && namesOnly {
+	if len(rest) == 0 && how.namesOnly {
 		return "" // what the pattern ends on is named, and no more
 	}
 	// Links first: they are what this is looking for.
 	for _, e := range entries {
-		if e.Type()&os.ModeSymlink != 0 && partMatches(part, e.Name()) {
-			if prot := p.reachFrom(physical(filepath.Join(dir, e.Name())), rest, budget, namesOnly); prot != "" {
+		if e.Type()&os.ModeSymlink != 0 && how.matches(part, e.Name()) {
+			if prot := p.reachFrom(p.physical(filepath.Join(dir, e.Name())), rest, budget, how); prot != "" {
 				return prot
 			}
 		}
@@ -305,8 +584,8 @@ func (p Policy) throughLinks(dir string, tail []string, budget *int, namesOnly b
 		return ""
 	}
 	for _, e := range entries {
-		if e.IsDir() && partMatches(part, e.Name()) {
-			if prot := p.throughLinks(filepath.Join(dir, e.Name()), rest, budget, namesOnly); prot != "" {
+		if e.IsDir() && how.matches(part, e.Name()) {
+			if prot := p.throughLinks(filepath.Join(dir, e.Name()), rest, budget, how); prot != "" {
 				return prot
 			}
 		}
@@ -315,12 +594,12 @@ func (p Policy) throughLinks(dir string, tail []string, budget *int, namesOnly b
 }
 
 // tidy takes "." and "name/.." out of the part of a pattern that follows
-// its first wildcard.
+// its first wildcard, and makes one "**" of several.
 func tidy(parts []string) []string {
 	var out []string
 	for _, part := range parts {
 		switch {
-		case part == ".":
+		case part == ".", part == "**" && len(out) > 0 && out[len(out)-1] == "**":
 		case part == ".." && len(out) > 0 && out[len(out)-1] != "..":
 			out = out[:len(out)-1]
 		default:
@@ -332,7 +611,9 @@ func tidy(parts []string) []string {
 
 // canMatch reports whether a pattern, part by part, can name the path rel
 // or something below it.
-func canMatch(pattern, rel []string) bool {
+func canMatch(pattern, rel []string) bool { return reading{}.canMatch(pattern, rel) }
+
+func (how reading) canMatch(pattern, rel []string) bool {
 	if len(rel) == 0 {
 		return true // the pattern is at the protected entry, or goes on inside it
 	}
@@ -340,9 +621,9 @@ func canMatch(pattern, rel []string) bool {
 		return false // the pattern ends above the entry
 	}
 	if pattern[0] == "**" {
-		return canMatch(pattern[1:], rel) || canMatch(pattern, rel[1:])
+		return how.canMatch(pattern[1:], rel) || how.matches("*", rel[0]) && how.canMatch(pattern, rel[1:])
 	}
-	return partMatches(pattern[0], rel[0]) && canMatch(pattern[1:], rel[1:])
+	return how.matches(pattern[0], rel[0]) && how.canMatch(pattern[1:], rel[1:])
 }
 
 // partMatches reports whether one part of a pattern can name one part of a
@@ -414,7 +695,7 @@ func (p Policy) holds(dir string) string {
 // follows its last ".." is tried from the home folder. "$X/.ssh/id" and
 // "../../.ssh/id" both end in a path that, from the home folder, is
 // protected.
-func (p Policy) fromHome(piece string) string {
+func (p Policy) fromHome(piece string, how reading) string {
 	if p.Home == "" {
 		return ""
 	}
@@ -433,7 +714,8 @@ func (p Policy) fromHome(piece string) string {
 		return prot
 	}
 	if hasMeta(rest) {
-		prot, _ := p.reach(rest, p.Home, false)
+		how.home = true
+		prot, _ := p.reaches(rest, p.Home, how)
 		return prot
 	}
 	return ""

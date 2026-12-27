@@ -12,6 +12,7 @@ func TestProtectedPathsIgnoreCaseWhereTheFileSystemDoes(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	unfinished.Wait()
 	old := foldCase
 	defer func() { foldCase = old }()
 
@@ -44,6 +45,7 @@ func TestProtectedPathsIgnoreCaseWhereTheFileSystemDoes(t *testing.T) {
 
 // Windows paths: either slash, any case.
 func TestUnderWithWindowsPaths(t *testing.T) {
+	unfinished.Wait()
 	oldB, oldF := backslashes, foldCase
 	defer func() { backslashes, foldCase = oldB, oldF }()
 	backslashes, foldCase = true, true

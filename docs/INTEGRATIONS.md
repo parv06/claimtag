@@ -104,8 +104,16 @@ A protected path is refused whether the call names it or only reaches it. The ch
 | A file tool (`Read`, `Edit`, `Write`, a notebook) | The path as the system would open it: links are followed, and `..` after a link means the folder above the place the link leads to | The path is a protected path or lies inside one |
 | A search for file names (`Glob`) | The pattern, read from the folder the search starts in. `*` stands for any name, also one that starts with a dot; `**` for any number of folders; `{a,b}`, `?` and `[...]` are read as a shell reads them | The pattern can name a protected path or something inside one: `~/.ss*/*`, `*/*.pem` from the home folder, `**/*` from the home folder |
 | A search of file contents (`Grep`) | The folder it starts in. Given none, that is the folder the AI tool works in | The folder is inside a protected path, or a protected path lies below it |
-| A shell command | As a shell reads it: quotes and escapes taken off, `{a,b}` written out, `$HOME`, `$PWD` and variables set on the same line filled in, `cd` followed, a command inside `sh -c '...'` read as a command of its own | A word names a protected path, a pattern can name one, or a program that goes through a whole tree starts above one |
-| A tool whose arguments are not known (an MCP tool, a tool newer than this version) | Every text in its input, however deep, is read as a path. A text under `command`, `cmd`, `script` and the like is read as a shell command, also when it is a list of words. A text under `code` and the like is searched for the protected paths. A tool that is a file search by its name (`search_files`, `directory_tree`) is treated as one | As above |
+| A shell command | As a shell reads it: quotes and escapes taken off, `{a,b}` written out, `$HOME`, `$PWD` and variables set on the same line filled in, `cd` followed, a here-document read as the text it is, a command inside `sh -c '...'` or `$(...)` read as a command of its own | A word names a protected path, a pattern can name one, or a program that goes through a whole tree starts above one |
+| A program in a command (`python3 -c`, a here-document for `node`) | Its text is searched for the protected paths, also for one that is put together in a common way: `home + "/.ssh/id"`, `join(home, '.ssh')`, `"$X"/.ssh/id` | It names a protected path |
+| A tool whose arguments are not known (an MCP tool, a tool newer than this version) | Every text in its input, however deep, is read as a path. A text under `command`, `cmd`, `script` and the like is read as a shell command, also when it is a list of words. A text under `code` and the like is read as a program. A tool that is a file search by its name (`search_files`, `directory_tree`) is treated as one | As above |
+
+A `*` in a command is a product, a regular expression or the end of a comment more often than a pattern for file names, and a guard that is in the way of ordinary work gets switched off. So it counts for as much as the shell would make of it:
+
+- Without quotes it is read in the folder that the command runs in, and it does not stand for a dot at the start of a name: `ls *` in the home folder lists `~/.ssh` in no shell. It does when the command says so (`shopt -s dotglob`, `setopt globdots`, zsh's `*(D)`), when the pattern ends on a name such as `id_rsa` or `credentials`, and on Windows, where such names are not hidden. A shell that was told so in its start-up file is not known to the hook.
+- In quotes and in programs it counts when it spells a part of a protected name and has a folder in it (`'~/.ss*/*'`, `glob(".aw*/cred*")`), or ends on one of those names (`"*/id_rsa"`).
+
+A name such as `.ssh` or `.aws/credentials` without a folder in front is also tried in the home folder, because `git -C ~`, a `cd` to a folder that is not known and a program can all mean that one. One name alone (`echo .aws >> .gitignore`) is taken for the one in the project, unless something in the command points elsewhere.
 
 The programs that count as going through a whole tree: `find`, `bfs`, `fd`, `rg`, `ag`, `ack`, `ug`, `tree`, `du`, `ncdu`, `tar`, `7z`, `rsync`, `git grep`, and with the option that makes them do so `grep -r`, `ls -R`, `cp -r`, `scp -r`, `zip -r`, and on Windows `Get-ChildItem -Recurse`, `Copy-Item -Recurse`, `findstr /s`, `xcopy /s`, `robocopy /s`. The program is looked for where a shell would run it, also after `sudo`, `env`, `xargs`, `timeout` and their like, so `echo find` and `apt install tree` are not searches.
 
@@ -118,13 +126,15 @@ A link inside a project that leads into a protected path is followed for every p
 
 What this reading cannot see, and no reading of a command's text can:
 
-- A path that only exists when the command runs: built by a program (`python3 -c "..."`), read from a file, or taken from a variable that was set earlier in the session.
+- A path that only exists when the command runs: built by a program in another way than those above, read from a file, or taken from a variable that was set earlier in the session.
 - A program that goes through a tree and is not in the list above.
 - A file that reaches the model without a tool call. That is what the next section is about.
 
 On Linux the file-open guard (`claimtag-guard`) is the check that does not depend on reading text: it sees the file being opened, whoever asks. The hook is the layer in front of it.
 
-Limits of the work the hook does for one call: at most 16,384 words of a command are looked up on disk (the rest is still read and compared with the protected list as text), a word longer than 4,096 bytes is not read as a path, 128 folders may be listed to follow wildcards through links, and 512 texts of an unknown tool's input are read as paths.
+Limits of the work the hook does for one call: at most 16,384 words of a command (4,096 on Windows) are looked up on disk, those of the command itself before those of a text in it (the rest is still read and compared with the protected list as text), a word longer than 4,096 bytes is not read as a path, 128 folders may be listed to follow wildcards through links, 512 texts of an unknown tool's input are read as paths, and the system is asked for the home folders of 8 other users (`~name`).
+
+**A check that takes too long is a refusal.** Most tools run a call when a hook has not answered in time. claimtag gives itself 7 seconds before a call or a prompt, and 10 after a call, which is less than the tools wait. A call or a prompt that could not be checked by then is refused (`hook:deny-late` in the log), and for an output the hook fails, with what that means in each tool (see below). An ordinary check takes a few thousandths of a second.
 
 The arguments of a tool are read by name where the tool's page gives the names, and otherwise as for a tool whose arguments are not known. A file search that is given no folder starts in the folder the AI tool works in, and the hook treats it so when the tool's name is one of `grep`, `glob`, `rg`, `ripgrep`, `find`, `tree`, `search_file_content`, `grep_search`, `file_search`, `codebase_search`, `glob_file_search`, `find_files`, `search_files`, `directory_tree`, `find_by_name` and `semantic_search`. **Not verified:** these names were collected from the tools' pages and from memory, not checked one by one against each tool's current page. A search tool under another name is still refused when the call names a folder above a protected path, as long as its name holds `grep`, `search`, `glob`, `find`, `tree`, `codebase` or `walk`; given no folder, it is let through.
 
@@ -230,7 +240,7 @@ What happens with hooks in your own settings, and with the plugins for Claude Co
 | Auggie | the tool call is stopped | carries on | the same |
 | Antigravity | the turn or the tool call is stopped | carries on | the command line, which prints a refusal |
 
-The time limits that claimtag sets are 10 seconds, and 20 for output; 12 for the group of results in Qwen Code, which waits 15.
+The time limits that claimtag sets are 10 seconds, and 20 for output; 12 for the group of results in Qwen Code, which waits 15. claimtag's own limits are shorter: see "How a tool call is checked against the protected list".
 
 Seen with the real program for Claude Code, Codex and Gemini CLI; the rest is what each tool's page says. **On Windows** Codex, Gemini CLI, Windsurf, Kiro, Trae and Auggie carry on when claimtag is missing or fails: what the shells that they use there make of the longer command line was not tried, so they get the plain one.
 
