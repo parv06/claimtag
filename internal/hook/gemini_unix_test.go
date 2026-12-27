@@ -6,7 +6,7 @@ import (
 	"bytes"
 	"os"
 	"os/exec"
-	"runtime"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -48,16 +48,15 @@ func TestHalfALineIsTakenAway(t *testing.T) {
 		t.Skip(err)
 	}
 	limit := before
-	limit.Cur = 10
-	if runtime.GOOS != "darwin" {
-		// macOS counts from where the program stands in the file, which is its
-		// beginning, also when it writes at the end. Others count from the end.
-		limit.Cur += uint64(size)
-	}
+	limit.Cur = uint64(size) + 10
 	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &limit); err != nil {
 		t.Skip(err)
 	}
-	done := addSummary(name, "hello")
+	// macOS counts from where the program stands in the file, which is its
+	// beginning, also when it writes at the end. Others count from the end. With a
+	// line that is longer than the file, both stop in the middle of it. And macOS
+	// cuts no file to a length above the limit, so that has to be the larger one.
+	done := addSummary(name, strings.Repeat("hello ", int(size)))
 	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &before); err != nil {
 		t.Fatal(err)
 	}
