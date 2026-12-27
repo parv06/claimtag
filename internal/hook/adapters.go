@@ -294,14 +294,14 @@ func patchPaths(patch string) []string {
 // Source: https://code.claude.com/docs/en/hooks
 
 type claudeEvent struct {
-	Event    string         `json:"hook_event_name"`
-	Source   string         `json:"source"`
-	Cwd      string         `json:"cwd"`
-	Tool     string         `json:"tool_name"`
-	Input    map[string]any `json:"tool_input"`
-	Response any            `json:"tool_response"`
-	Prompt   string         `json:"prompt"`
-	Calls    []claudeEvent  `json:"tool_calls"`
+	Event    string        `json:"hook_event_name"`
+	Source   string        `json:"source"`
+	Cwd      string        `json:"cwd"`
+	Tool     string        `json:"tool_name"`
+	Input    callInput     `json:"tool_input"`
+	Response any           `json:"tool_response"`
+	Prompt   string        `json:"prompt"`
+	Calls    []claudeEvent `json:"tool_calls"`
 	// Transcript is the file in which the tool keeps this session, and Call
 	// the number that this call has in it.
 	Transcript string `json:"transcript_path"`
@@ -317,6 +317,21 @@ type claudeEvent struct {
 	// Two fields by which Grok Build shows itself: see guest.
 	Terminal string `json:"hookEventName"`
 	Window   string `json:"cursor_version"`
+}
+
+// callInput are the arguments of a call. The page of Codex allows for any value
+// of JSON; one that is no object is looked at under a name of its own.
+type callInput map[string]any
+
+func (c *callInput) UnmarshalJSON(raw []byte) error {
+	var v any
+	if err := decode(raw, &v); err != nil {
+		return err
+	}
+	if *c = object(v); *c == nil && v != nil {
+		*c = callInput{"text": v}
+	}
+	return nil
 }
 
 // guest names the tool that really sent an event to the hooks of Claude Code.

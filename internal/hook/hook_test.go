@@ -211,6 +211,24 @@ func TestTable(t *testing.T) {
 	}
 }
 
+// The arguments of a call can be any value of JSON. One that is no object is
+// looked at like the others, and does not end the look at the event.
+func TestArgumentsOfAnyKind(t *testing.T) {
+	_, project, policy := testHome(t)
+	for input, deny := range map[string]bool{
+		`"buy milk"`: false, `["README.md", 4]`: false, `7`: false, `true`: false, `null`: false, `{}`: false,
+		`"~/.ssh/id_ed25519"`: true, `["README.md", ["~/.ssh/id_ed25519"]]`: true,
+	} {
+		for _, agent := range []string{"claude-code", "codex"} {
+			event := `{"hook_event_name":"PreToolUse","cwd":` + string(mustJSON(project)) + `,"tool_name":"mcp__notes__add","tool_input":` + input + `}`
+			out := Run(agent, []byte(event), Hint{}, &fakeVault{}, policy)
+			if out.Failed != "" || strings.Contains(string(out.Stdout), `"deny"`) != deny {
+				t.Errorf("%s, %s: got %s %s", agent, input, out.Stdout, out.Failed)
+			}
+		}
+	}
+}
+
 func jsonInner(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b[1 : len(b)-1])
