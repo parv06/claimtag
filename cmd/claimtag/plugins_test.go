@@ -202,7 +202,76 @@ func TestGuardOfPlugins(t *testing.T) {
 	}
 }
 
+func TestDoctorOnPluginsThatAreNotLoaded(t *testing.T) {
+	_, home := places(t)
+	d := &doctor{home: home.dir, lookup: func(name string) (string, error) { return name, nil }}
+	look := func(tool, version string) string {
+		d.checks = nil
+		d.run = func(name string, args ...string) string { return version }
+		d.unloaded(tool)
+		if len(d.checks) == 0 {
+			return ""
+		}
+		return d.checks[0].Level + " " + d.checks[0].What
+	}
+	for _, c := range []struct{ tool, version, variable, value, want string }{
+		{"opencode", "1.19.6\n", "", "", ""},
+		{"opencode", "1.18.29", "", "", ""},
+		{"opencode", "2.0.0", "", "", ""},
+		{"opencode", "local", "", "", ""}, // built by hand
+		{"opencode", "1.18.28", "", "", "warn OpenCode 1.18.28 is older than 1.18.29"},
+		{"opencode", "1.19.6", "OPENCODE_PURE", "1", "warn OpenCode: OPENCODE_PURE is set"},
+		{"opencode", "1.19.6", "OPENCODE_PURE", "True", "warn OpenCode: OPENCODE_PURE is set"},
+		{"opencode", "1.19.6", "OPENCODE_PURE", "0", ""},
+		{"opencode", "1.19.6", "KILO_PURE", "1", ""},
+		{"kilo", "1.0.0", "", "", ""}, // its versions are its own
+		{"kilo", "7.11.3", "KILO_PURE", "1", "warn Kilo Code: KILO_PURE is set"},
+		{"amp", "0.1.0", "OPENCODE_PURE", "1", ""},
+	} {
+		t.Setenv("OPENCODE_PURE", "")
+		t.Setenv("KILO_PURE", "")
+		if c.variable != "" {
+			t.Setenv(c.variable, c.value)
+		}
+		if got := look(c.tool, c.version); !strings.HasPrefix(got, c.want) || c.want == "" && got != "" {
+			t.Errorf("%s %s, %s=%s: %q", c.tool, c.version, c.variable, c.value, got)
+		}
+	}
+}
+
 // A project's plugin of the same name takes the place of the user's own in Amp.
+func TestDoctorOnChangedPlugins(t *testing.T) {
+	_, home := places(t)
+	program := filepath.Join(home.dir, "claimtag")
+	os.WriteFile(program, nil, 0o755)
+	for _, name := range []string{"opencode", "kilo", "amp", "cline"} {
+		quiet(t, func() error { return applyChanges(changesFor(setupFiles(name, program, home), home), true) })
+		look := func() (what []string) {
+			d := &doctor{home: home.dir, project: t.TempDir()}
+			if !d.hooked(name) {
+				t.Errorf("%s: not found", name)
+			}
+			for _, c := range d.checks {
+				what = append(what, c.Level+" "+c.What)
+			}
+			return what
+		}
+		if got := look(); len(got) != 1 || !strings.HasPrefix(got[0], "ok ") {
+			t.Errorf("%s: %q", name, got)
+		}
+		// Such as a file whose writing was cut off. OpenCode and Kilo Code go on
+		// without a word then.
+		for _, f := range hookPlaces(name, home) {
+			if data, err := os.ReadFile(f.path); err == nil {
+				os.WriteFile(f.path, data[:len(data)*3/4], 0o600)
+			}
+		}
+		if got := look(); len(got) != 2 || !strings.HasPrefix(got[1], "warn ") || !strings.Contains(got[1], "leave out a plugin that it cannot load") {
+			t.Errorf("%s, cut off: %q", name, got)
+		}
+	}
+}
+
 func TestDoctorOnReplacedPlugins(t *testing.T) {
 	project, home := places(t)
 	program := filepath.Join(home.dir, "claimtag")

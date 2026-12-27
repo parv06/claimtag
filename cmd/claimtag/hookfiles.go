@@ -167,6 +167,8 @@ type hookSetup struct {
 	// apart are options of the tool with which it starts without the plugin or
 	// that setting, and the word that has to follow, where there is one.
 	apart map[string]string
+	// pure is a variable that makes the tool leave out every plugin.
+	pure string
 }
 
 // switchFiles are the files of a place that may hold such a setting.
@@ -549,14 +551,14 @@ var hookSetups = map[string]hookSetup{
 	// https://opencode.ai/v1/docs/plugins/. One file serves both.
 	"opencode": {
 		programs: []string{"opencode"}, folders: []string{".config/opencode", ".local/share/opencode"}, inProject: []string{".opencode", "opencode.json", "opencode.jsonc"},
-		off: []string{"plugins=-claimtag", "plugins=-claimtag-project", "plugins=-*"}, moves: [2]string{"XDG_CONFIG_HOME", ".config"},
+		off: []string{"plugins=-claimtag", "plugins=-claimtag-project", "plugins=-*"}, moves: [2]string{"XDG_CONFIG_HOME", ".config"}, pure: "OPENCODE_PURE",
 		offIn: []string{".config/opencode/opencode.json", ".config/opencode/opencode.jsonc", "opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc"},
 		files: pluginIn("opencode/plugins", ".opencode/plugins"), places: pluginIn("opencode/plugins opencode/plugin", ".opencode/plugins .opencode/plugin"),
 	},
 
 	// https://kilo.ai/docs/automate/extending/plugins
 	"kilo": {
-		programs: []string{"kilo", "kilocode"}, folders: []string{".config/kilo", ".local/share/kilo"}, inProject: []string{".kilo", ".kilocode", "kilo.json", "kilo.jsonc"},
+		programs: []string{"kilo", "kilocode"}, folders: []string{".config/kilo", ".local/share/kilo"}, inProject: []string{".kilo", ".kilocode", "kilo.json", "kilo.jsonc"}, pure: "KILO_PURE",
 		files: pluginIn("kilo/plugin", ".kilo/plugin"), places: pluginIn("kilo/plugin kilo/plugins", ".kilo/plugin .kilo/plugins .kilocode/plugin .kilocode/plugins"),
 	},
 

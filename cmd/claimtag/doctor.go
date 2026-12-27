@@ -63,6 +63,10 @@ func (d *doctor) add(level, what, fix string) {
 // ("onFailure": "block").
 var minClaudeCode = [3]int{2, 1, 332}
 
+// minOpenCode is the first OpenCode that loads a plugin in the form that
+// claimtag's has.
+var minOpenCode = [3]int{1, 18, 29}
+
 var versionRE = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
 
 func olderThan(version string, min [3]int) (parsed, older bool) {
@@ -416,6 +420,7 @@ func (d *doctor) agents() {
 			d.aside(name)
 			d.replaced(name)
 			d.needed(name)
+			d.unloaded(name)
 			continue
 		}
 		level := "warn"
@@ -489,7 +494,11 @@ func (d *doctor) hooked(name string) bool {
 					if at.user {
 						again += " --user"
 					}
-					d.add("info", title+": the hooks "+where+" are not the ones that this version of claimtag writes. They are from another version, or somebody has changed them",
+					level, more := "info", ""
+					if f.whole != nil { // a plugin file
+						level, more = "warn", ". An AI tool may leave out a plugin that it cannot load without saying so"
+					}
+					d.add(level, title+": the hooks "+where+" are not the ones that this version of claimtag writes. They are from another version, or somebody has changed them"+more,
 						"Run '"+again+"': it shows what is different before it writes.")
 				}
 			}
@@ -579,6 +588,23 @@ func (d *doctor) managedOnly(name string) {
 	if set, path := managedOnly(name); set != "" {
 		d.add("warn", installers[name].title+": the setting "+set+" in "+path+" keeps claimtag's hooks in your settings, in a project and in a plugin from running",
 			"Set the hooks up for every user of this machine: sudo claimtag agents install "+name+" --system")
+	}
+}
+
+// unloaded says why a tool does not load claimtag's plugin although the file is
+// where it belongs.
+func (d *doctor) unloaded(name string) {
+	title, pure := installers[name].title, hookSetups[name].pure
+	if v := strings.ToLower(os.Getenv(pure)); pure != "" && (v == "1" || v == "true") {
+		d.add("warn", title+": "+pure+" is set, and with it "+title+" leaves out every plugin, claimtag's too. The option --pure does the same",
+			"Take the variable out of your shell's settings. Without a plugin, a gate can still check what goes to the AI service: docs/GATE.md.")
+	}
+	if name != "opencode" || !d.onPath(name) {
+		return
+	}
+	v := d.run(name, "--version")
+	if parsed, older := olderThan(v, minOpenCode); parsed && older {
+		d.add("warn", title+" "+versionRE.FindString(v)+" is older than 1.18.29 and cannot load claimtag's plugin. Nothing is checked", "Update "+title+".")
 	}
 }
 
