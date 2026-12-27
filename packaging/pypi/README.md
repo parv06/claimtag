@@ -1,4 +1,4 @@
-# claimtag
+# <img src="https://raw.githubusercontent.com/parv06/claimtag/main/docs/media/logo.svg" alt="claimtag" width="320">
 
 claimtag keeps real secrets away from AI tools. Project files hold random masks; a local vault holds the originals and lets one out only for a destination you approved.
 
