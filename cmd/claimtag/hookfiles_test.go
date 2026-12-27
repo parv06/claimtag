@@ -660,6 +660,40 @@ func TestAPlaceThatIsNoProject(t *testing.T) {
 	}
 }
 
+// Antigravity keeps hooks in groups that have a name. A hook that somebody has
+// put into claimtag's group is theirs still, and claimtag's hooks are found in
+// a group that got another name.
+func TestTheirHookInOurGroup(t *testing.T) {
+	_, home := places(t)
+	files := setupFiles("antigravity", "/opt/claimtag", home)
+	path := files[0].path
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	const old = `{"command": "claimtag hook --agent antigravity"}`
+	os.WriteFile(path, []byte(`{"claimtag": {"enabled": false, "SessionStart": [{"command": "/a.sh"}, `+old+`], "Stop": [{"command": "/b.sh"}, `+old+`]}, "mine": {"Stop": [`+old+`]}}`), 0o600)
+	if _, err := quiet(t, func() error { return applyChanges(changesFor(files, home), true) }); err != nil {
+		t.Fatal(err)
+	}
+	now, _ := os.ReadFile(path)
+	doc, err := readObject(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := doc.get("claimtag").(*object)
+	if start := group.get("SessionStart").([]any); len(start) != 2 || group.get("enabled") != false || len(group.get("Stop").([]any)) != 1 || !group.has("PreToolUse") {
+		t.Errorf("%s", now)
+	}
+	if again := changesFor(files, home); len(again) != 0 {
+		t.Errorf("a second run would change %v", again[0].summary)
+	}
+	if _, err := quiet(t, func() error { return applyChanges(removalsFor(files, home), true) }); err != nil {
+		t.Fatal(err)
+	}
+	now, _ = os.ReadFile(path)
+	if doc, err = readObject(now); err != nil || !sameJSON(doc, obj("claimtag", obj("enabled", false, "SessionStart", []any{obj("command", "/a.sh")}, "Stop", []any{obj("command", "/b.sh")}))) {
+		t.Errorf("%v\n%s", err, now)
+	}
+}
+
 // One file that has to be changed by hand hides nothing of what is left to do
 // for the others, and the text for it is shown.
 func TestWhatIsLeftForTheOwner(t *testing.T) {

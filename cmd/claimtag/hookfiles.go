@@ -825,12 +825,12 @@ func (f hookFile) into(doc *object) (added, renewed []string, err error) {
 		for _, event := range hooks.keys {
 			entries, isList := hooks.get(event).([]any)
 			if !isList { // Antigravity: all hooks stand under claimtag's name
-				if had := target.has(event); !had || !sameJSON(target.get(event), hooks.get(event)) {
-					target.set(event, hooks.get(event))
-					for _, e := range hooks.get(event).(*object).keys {
-						note(had, e)
-					}
+				inner := hookFile{key: event, hooks: hooks.get(event)}
+				a, r, err := inner.into(target)
+				if err != nil {
+					return nil, nil, err
 				}
+				added, renewed = append(added, a...), append(renewed, r...)
 				continue
 			}
 			list, err := target.list(event)
@@ -853,7 +853,7 @@ func (f hookFile) into(doc *object) (added, renewed []string, err error) {
 // nothing is left that somebody else put there.
 func (f hookFile) outOf(doc *object) (gone []string, empty bool) {
 	target := doc
-	switch hooks := f.hooks.(type) {
+	switch f.hooks.(type) {
 	case nil: // goose: the file that only gives the plugin its name
 		if doc.get("name") != f.beside.get("name") {
 			return nil, false
@@ -876,23 +876,13 @@ func (f hookFile) outOf(doc *object) (gone []string, empty bool) {
 		if target == nil {
 			return nil, false
 		}
-		for _, event := range slices.Clone(target.keys) {
-			switch v := target.get(event).(type) {
-			case []any:
-				rest, had := renew(v, nil)
-				if !had {
-					continue
-				}
-				gone = append(gone, event)
-				if len(rest) == 0 {
-					target.drop(event)
-				} else {
-					target.set(event, rest)
-				}
-			case *object:
-				if hooks.has(event) && ours(v) {
-					gone = append(gone, event)
-					target.drop(event)
+		gone = outOfLists(target)
+		for _, name := range slices.Clone(target.keys) {
+			// Antigravity: hooks stand in groups with a name.
+			if g, ok := target.get(name).(*object); ok && f.key == "" && ours(g) {
+				gone = append(gone, outOfLists(g)...)
+				if !slices.ContainsFunc(g.keys, func(k string) bool { _, list := g.get(k).([]any); return list }) {
+					target.drop(name)
 				}
 			}
 		}
@@ -907,6 +897,24 @@ func (f hookFile) outOf(doc *object) (gone []string, empty bool) {
 		}
 	}
 	return gone, empty
+}
+
+// outOfLists takes claimtag's hooks out of the lists for each event.
+func outOfLists(target *object) (gone []string) {
+	for _, event := range slices.Clone(target.keys) {
+		list, _ := target.get(event).([]any)
+		rest, had := renew(list, nil)
+		if !had {
+			continue
+		}
+		gone = append(gone, event)
+		if len(rest) == 0 {
+			target.drop(event)
+		} else {
+			target.set(event, rest)
+		}
+	}
+	return gone
 }
 
 // sharedIn names the events with a hook that starts claimtag together with
