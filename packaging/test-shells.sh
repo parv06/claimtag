@@ -2,11 +2,13 @@
 # Holds the hook's reading of command lines against the shells of this machine.
 #
 #   packaging/test-shells.sh [seconds] [seed]
+#   packaging/test-shells.sh [lines]x [seed]
 #
 # The command lines of the hook's tests are changed at random. Those that the
 # hook allows are run in bash, dash, zsh and busybox, as far as they are
 # installed, also typed in as in a terminal, and none may open the protected
-# file. Another seed makes other lines.
+# file. Another seed makes other lines. So many lines of one seed are the same
+# lines on every machine; how many fit into a second is not.
 #
 # Nobody has read what is run here. So it runs in a container that has no
 # network, no rights, and of this machine only the programs, read-only.

@@ -117,7 +117,8 @@ jobs:
       - run: sh packaging/test-vcs.sh
 
   # What the hook takes a command line for, against what real shells make of it:
-  # lines changed at random, in a container without network.
+  # lines changed at random, in a container without network. They are the same
+  # lines at every push. CONTRIBUTING.md says how to play others.
   shells:
     name: command lines against real shells (in a container)
     runs-on: ubuntu-24.04
@@ -127,7 +128,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh busybox-static
-      - run: sh packaging/test-shells.sh 60
+      - run: sh packaging/test-shells.sh 8000x
 
   # The .deb is built, then installed, used, removed and purged in a
   # container, and both services are started by a real systemd in another.

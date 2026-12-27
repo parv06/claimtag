@@ -35,7 +35,7 @@ The scripts in the table below need Docker, and the program that they are about.
 | `packaging/test-agents.sh` | Claude Code, Codex and Gemini CLI of this machine, against a service that the test plays |
 | `packaging/test-isolation.sh` | the same tools with `claimtag run --isolated` |
 
-A change to how the hook reads a command (`internal/hook/shell.go`, `texts.go`, `glob.go`) is also held against real shells: `packaging/test-shells.sh 300 SEED` changes the command lines of the tests at random, runs those that the hook allows, and fails when one of them opened the protected file. GitHub runs it for a minute, always with the same lines; take another seed and more time. What it finds goes into `openedAfterAll` in `texts_test.go`.
+A change to how the hook reads a command (`internal/hook/shell.go`, `texts.go`, `glob.go`) is also held against real shells: `packaging/test-shells.sh 300 SEED` changes the command lines of the tests at random, runs those that the hook allows, and fails when one of them opened the protected file. GitHub plays the same 8,000 lines at every push (`packaging/test-shells.sh 8000x`). Take another seed yourself: in ten to twenty thousand new lines there is still about one rare form that nobody has read right yet. What it finds goes into `openedAfterAll` in `texts_test.go`.
 
 ## Tests of the tests
 

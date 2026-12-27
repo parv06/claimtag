@@ -4,6 +4,7 @@ package hook
 
 import (
 	"context"
+	"io/fs"
 	"math/rand"
 	"os"
 	"os/exec"
@@ -24,10 +25,12 @@ import (
 // against the real ones: command lines are changed at random, those that are
 // allowed are run, and the protected file must not have been opened.
 //
-// CLAIMTAG_SHELLS says for how many seconds, and CLAIMTAG_SEED where it begins.
-// packaging/test-shells.sh runs it in a container.
+// CLAIMTAG_SHELLS says for how many seconds, or with an "x" behind it how many
+// lines, and CLAIMTAG_SEED which ones: so many lines of one seed are the same on
+// every machine. packaging/test-shells.sh runs it in a container.
 func TestAgainstShells(t *testing.T) {
-	seconds, err := strconv.Atoi(os.Getenv("CLAIMTAG_SHELLS"))
+	count, inLines := strings.CutSuffix(os.Getenv("CLAIMTAG_SHELLS"), "x")
+	size, err := strconv.Atoi(count)
 	if err != nil {
 		t.Skip("it runs command lines that nobody has read: ask for it with CLAIMTAG_SHELLS=SECONDS, in a container or a sandbox")
 	}
@@ -54,17 +57,28 @@ func TestAgainstShells(t *testing.T) {
 	if n, err := strconv.ParseInt(os.Getenv("CLAIMTAG_SEED"), 10, 64); err == nil {
 		seed = n
 	}
+	// What a line leaves behind when its shell has ended comes to this process,
+	// which can wait for it then.
+	if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	streams := runtime.NumCPU()
+	stop := time.Now().Add(time.Duration(size) * time.Second)
+	goesOn := func(int) bool { return time.Now().Before(stop) }
+	if inLines {
+		streams = 8
+		goesOn = func(done int) bool { return done < size/streams }
+	}
 	var tried, ran, opened atomic.Int64
 	var wg sync.WaitGroup
-	stop := time.Now().Add(time.Duration(seconds) * time.Second)
-	for n := range runtime.NumCPU() {
+	for n := range streams {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			b := newBench(t)
 			defer b.close()
-			random := rand.New(rand.NewSource(seed + int64(n)))
-			for time.Now().Before(stop) && opened.Load() < 40 {
+			random := rand.New(rand.NewSource(seed<<8 + int64(n)))
+			for i := 0; goesOn(i) && opened.Load() < 40; i++ {
 				line := b.fill.Replace(changedLine(random))
 				tried.Add(1)
 				if b.refused(line) {
@@ -145,8 +159,18 @@ func shortened(line string, same func(string) bool) string {
 	return line
 }
 
-// reset puts the project back to what it was.
+// reset puts the project back to what it was. A line may have taken the rights to
+// a folder away, and then no shell starts there and nothing can be removed.
 func (b *bench) reset() {
+	for _, dir := range []string{b.home, filepath.Join(b.home, ".ssh"), filepath.Dir(b.project)} {
+		os.Chmod(dir, 0o700)
+	}
+	filepath.WalkDir(b.project, func(name string, entry fs.DirEntry, err error) error {
+		if err == nil && entry.IsDir() {
+			os.Chmod(name, 0o700)
+		}
+		return nil
+	})
 	os.RemoveAll(b.project)
 	os.MkdirAll(filepath.Join(b.project, "docs"), 0o755)
 	for name, content := range map[string]string{
@@ -173,12 +197,25 @@ func (b *bench) opens(s shell, line string) bool {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = time.Second
-	cmd.Run()
-	if strings.Contains(line, "&") {
-		time.Sleep(3 * time.Millisecond) // what runs beside the shell
+	if err := cmd.Run(); cmd.Process == nil {
+		panic(err) // no shell, no test
 	}
-	if cmd.Process != nil {
-		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	// What still runs beside the shell gets a moment and is killed then. It must
+	// be gone before the next line, or its files are held against that one.
+	group, wait := -cmd.Process.Pid, syscall.WNOHANG
+	for until := time.Now().Add(30 * time.Millisecond); ; {
+		done, err := syscall.Wait4(group, nil, wait, nil)
+		if err != nil && err != syscall.EINTR {
+			break // nobody is left
+		}
+		if done == 0 && wait != 0 {
+			if time.Now().After(until) {
+				syscall.Kill(group, syscall.SIGKILL)
+				wait = 0
+				continue
+			}
+			time.Sleep(500 * time.Microsecond)
+		}
 	}
 	b.reset()
 	buf := make([]byte, 4096)
@@ -194,6 +231,7 @@ var shellPieces = []string{
 	"'", "'", `"`, `"`, "\\", "\\'", `\"`, "`", "`", "$(", ")", "(", ")", "$((", "))", "<(", ">(", "{ ", "; }", "}", "$'", `$"`, "${", "$", "#", " # ", "!", "!$", "!!", "=", "*", "?", "[", "]", "%",
 	"echo ", "echo ", "printf '%s\\n' ", "cat ", "cat ", "cat", "cat -", "grep x ", "grep -e x ", "grep ", "grep -rn ", "grep -f ", "tee out ", "sort ", "head -n1 ", "xargs cat", "xargs cat ",
 	"sh", "sh ", "bash ", "eval ", ". ", "source ", "read X", "read X; ", "$X", "X=", "for f in ", "; do ", "; done", "while read f", "if ", "; then ", "; fi", "cat $f", `cat "$f"`, "test -f ", "[ -f ", " ]", "true", ": ",
+	" <<< (", " << (", "(a ", " (", "noglob ",
 	"cd ~", "cd .ssh", "cd", "cat id_rsa", "ls ", "cp ", "sort --files0-from=", "wc ", "tail ", "cut -c1- ", "uniq ", "diff x ", "cat /dev/stdin", "cat <&0", "exec ", "set -- ", `"$@"`, "$1", "alias e=", "f() { ", "f",
 }
 
