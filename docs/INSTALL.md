@@ -1,6 +1,6 @@
 # Install
 
-claimtag runs on Linux, macOS and Windows. Linux is the tested system. **macOS and Windows support is experimental**: it compiles and its unit tests pass, but it has not been run on a real Mac or Windows machine by the author. [PLATFORMS.md](PLATFORMS.md) says what differs and what is weaker.
+claimtag runs on Linux, macOS and Windows. Linux is the tested system. **macOS and Windows support is experimental**: its tests run on Mac and Windows machines at GitHub, and no person has used it there day to day yet. [PLATFORMS.md](PLATFORMS.md) says what differs, what is weaker and what the last runs showed.
 
 No package has been published yet, so every install below builds from the source. You need [Go](https://go.dev/dl/) and git: Go 1.27.5 or newer, or an older one from 1.21 on, which fetches that version by itself.
 
@@ -33,9 +33,7 @@ Install Go and git first, for example with Homebrew: `brew install go git`.
     claimtag service install         # shows a launchd agent, asks, then starts the vault
     claimtag init                    # sets the passphrase
 
-The vault's files are in `~/Library/Application Support/claimtag/`, its log in `~/Library/Logs/claimtag/`.
-
-To remove it: `claimtag agents remove all --user` if you set up hooks for AI tools (they stop every prompt when the program is gone), `claimtag service uninstall`, then delete the three programs from `~/.local/bin` and, if you no longer need the secrets, the folder above.
+The vault's files are in `~/Library/Application Support/claimtag/`, its log in `~/Library/Logs/claimtag/`. [Remove claimtag](#remove-claimtag) says how to take it away again.
 
 ## Windows
 
@@ -45,23 +43,21 @@ Windows 10 (a recent build) or Windows 11. Install Go and git first, for example
     cd claimtag
     powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 
-The script builds the three programs into `%LOCALAPPDATA%\Programs\claimtag` and adds that folder to your own `PATH`. It asks for no admin rights. Open a **new** terminal, then:
+The script builds the programs into `%LOCALAPPDATA%\Programs\claimtag` and adds that folder to your own `PATH`. It asks for no admin rights. Open a **new** terminal, then:
 
     claimtag service install         # shows a registry value, asks, then starts the vault
     claimtag init                    # sets the passphrase
 
-The vault's files are in `%LOCALAPPDATA%\claimtag\`. On Windows the passphrase is always typed at the console; `--passphrase-fd` does not work there.
-
-To remove it: `claimtag agents remove all --user` if you set up hooks for AI tools, `claimtag service uninstall`, end `claimtagd` in Task Manager, then delete `%LOCALAPPDATA%\Programs\claimtag` and, if you no longer need the secrets, `%LOCALAPPDATA%\claimtag`.
+The vault's files are in `%LOCALAPPDATA%\claimtag\`. On Windows the passphrase is always typed at the console; `--passphrase-fd` does not work there. [Remove claimtag](#remove-claimtag) says how to take it away again.
 
 ## After the install, on every system
 
     claimtag add STRIPE_KEY          # the value is asked for, hidden; it is never an argument
     claimtag mask-file .env          # the file now holds masks
-    claimtag agents                  # the AI tools claimtag can guard
-    claimtag agents install claude-code
-    claimtag agents install claude-code --system     # instead, for every user of this machine
-    claimtag status
+    claimtag agents                  # the AI tools that claimtag can guard, and which of them are here
+    claimtag agents install all --user               # hooks for each of them, in your own settings
+    claimtag agents install claude-code --system     # Claude Code and Codex: for every user of this machine instead
+    claimtag doctor                  # is everything in place?
 
 After you sign out or restart, the vault is locked. `claimtag unlock` opens it.
 
@@ -191,7 +187,7 @@ What this does and does not give is in [CRYPTO.md](CRYPTO.md), "Binding to the s
     sudo apt remove claimtag             # keeps the vault, the log and the settings
     sudo apt purge claimtag              # deletes them, and the user claimtag
 
-Before you purge, `claimtag reveal NAME` gives you back any secret you still need. There is no other copy.
+Before you purge, `claimtag reveal NAME` gives you back any secret you still need. There is no other copy. Hooks in a project, the hooks in repositories, the clipboard guard and the browser's bridge are yours and not the package's: [Remove claimtag](#remove-claimtag) has them.
 
 ## Development setup, by hand
 
@@ -215,10 +211,37 @@ Neither package has been published yet. When they are, both will carry the same 
 
 | Part | How to install it |
 | --- | --- |
-| AI tools | `claimtag agents` lists them; `claimtag agents install NAME` shows what it would write and asks. With `--system` the hooks of Claude Code or Codex hold for every user, in a file that belongs to root: claimtag shows it and prints the command to run. Take that file away before you remove claimtag by hand, or Claude Code stops every prompt; removing the `.deb` does it for you ([docs/INTEGRATIONS.md](INTEGRATIONS.md), "Hooks for every user of a machine"). The plugins for Claude Code and Codex are in `/usr/share/claimtag/plugins` (or `plugins/` in the source) |
-| Browser extension | Load the package for your browser, then run `claimtag browser install --extension-id ID` (Chrome, Edge, Brave) or `claimtag browser install --browser firefox` |
+| AI tools | `claimtag agents` lists them; `claimtag agents install all --user` sets up each one that is on this machine, and `install NAME` a single one. Every change is shown first, and you are asked. With `--system` the hooks of Claude Code or Codex hold for every user, in a file that belongs to root: claimtag shows it and prints the command to run. Take that file away before you remove claimtag by hand, or Claude Code stops every prompt; removing the `.deb` does it for you ([docs/INTEGRATIONS.md](INTEGRATIONS.md), "Hooks for every user of a machine"). The plugins for Claude Code and Codex are in `/usr/share/claimtag/plugins` (or `plugins/` in the source) |
+| Browser extension | Build it (`npm install && npm run build` in `extension/`, with [Node.js](https://nodejs.org) and Go), load it into your browser, then run `claimtag browser install --extension-id ID` (Chrome, Edge, Brave) or `claimtag browser install --browser firefox` |
 | VS Code | `code --install-extension claimtag-vscode.vsix` |
 | JetBrains IDEs | Settings, Plugins, the gear menu, "Install Plugin from Disk", and pick `claimtag-jetbrains-<version>.zip` |
+
+## Remove claimtag
+
+Take the hooks out before the programs go. Most AI tools stop every prompt when the program behind a hook is gone. Type these lines yourself: claimtag refuses most of them to an AI tool.
+
+    claimtag reveal NAME                 # first: every original you still need. The masks in your files stay masks
+    claimtag agents remove all --user    # the hooks in your AI tools
+    claimtag agents remove all           # in each project that has hooks of its own
+    claimtag agents remove all --system  # if you set some up for the whole machine: prints the line for sudo
+    claimtag precommit uninstall         # in each repository that has claimtag's hooks
+    claimtag clipboard uninstall         # the clipboard guard, on Linux
+    claimtag service uninstall           # the start at sign-in. On Linux and macOS it also stops the vault
+
+A plugin goes with the tool's own command: `claude plugin uninstall claimtag@claimtag`. The extension and the editor plugins are removed in the browser and in the editor. `claimtag doctor`, run before the last line, shows whether a hook is left.
+
+For the `.deb`, `sudo apt remove claimtag` or `purge` does the rest ([Remove](#remove)). For the other installs these are the files to delete:
+
+| | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| The programs, `claimtag` and what begins with that name | `~/.local/bin` | `~/.local/bin` | `%LOCALAPPDATA%\Programs\claimtag`, and that folder in your `PATH`. End `claimtagd` in Task Manager first |
+| **The vault, with every original** | `~/.local/share/claimtag` | `~/Library/Application Support/claimtag` | `%LOCALAPPDATA%\claimtag` |
+| The log | `~/.local/state/claimtag` | `~/Library/Logs/claimtag` | beside the vault |
+| The list of protected paths | `~/.config/claimtag` | beside the vault | `%APPDATA%\claimtag` |
+| The bridge for the browser, `io.claimtag.host.json` | `NativeMessagingHosts` in the browser's folder below `~/.config`; for Firefox `~/.mozilla/native-messaging-hosts` | the same below `~/Library/Application Support` | the key `io.claimtag.host` under the browser's `NativeMessagingHosts` in `HKEY_CURRENT_USER\Software` |
+| What AI tools kept in the isolated run | `~/.local/share/claimtag-isolated`, and in Docker the image `node:22-bookworm` | | |
+
+A deleted vault cannot be brought back: claimtag keeps no copy of it. The blocks that `claimtag ignore sync` wrote into a project's ignore files stay; they do no harm, and you can take them out by hand.
 
 ## Check the install
 
