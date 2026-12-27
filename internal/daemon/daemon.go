@@ -174,12 +174,14 @@ func (s *Server) tryPass(check func() error) error {
 }
 
 // ownerOnly are the requests that only the owner may make: they let an
-// original out, say where one may go, or destroy one.
+// original out, say where one may go, destroy one, or keep the hooks from
+// recognising them.
 var ownerOnly = map[string]string{
 	ipc.OpInit:    "creating the vault and choosing its passphrase",
 	ipc.OpReveal:  "seeing an original",
 	ipc.OpBind:    "saying where a secret may be sent",
 	ipc.OpRemove:  "deleting a secret",
+	ipc.OpLock:    "locking the vault, without which claimtag's hooks do not know your secrets,",
 	ipc.OpSeal:    "changing what opens the vault",
 	ipc.OpRecover: "opening the vault with the recovery key",
 }

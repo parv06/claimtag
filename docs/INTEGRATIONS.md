@@ -211,7 +211,7 @@ Each command puts the program that is installed on your machine into a container
 
 Seen on 27 December 2026 with Claude Code 2.1.358, Codex 0.164.0 and Gemini CLI 0.65.0, with the plugin, with hooks in the user's own settings, with hooks for the whole machine and for Gemini CLI with hooks in a project: no request held a secret, in clear or in base64, in any of these: output of commands, of file tools, of an MCP server, of a subagent, of a command in the background or still running, of a command that failed; a secret in the prompt; a file named with `@`; instruction files; slash commands and skills; a command typed with `!`; `/compact`. The two known gaps, `/btw` and the typed command without the setting for it, are scenarios too and are shown as gaps.
 
-Two scenarios are about claimtag itself, with hooks in the user's own settings: the program is not there from the start, and a command that the model runs takes it away in the middle of a session. All three tools then stopped before anything was sent.
+Some scenarios are about claimtag itself, with hooks in the user's own settings. The program is not there from the start, or a script that the model runs takes it away in the middle of a session: all three tools then stopped before anything was sent. Calls that would take the program or the hooks away, or start a session without hooks, were refused. In Claude Code a script also took the hooks out of the settings while the session ran, and another one switched all hooks off in the project: the session kept its hooks, and what came after was masked. Without claimtag's hook for `ConfigChange` the secrets left in both of these.
 
 The same scenarios are played with a [gate](GATE.md) and no hooks (`sh packaging/test-agents.sh claude gate:`), with a key and with an account, and no request held a secret. `/btw` is closed there. In all set-ups together these were 149 runs with Claude Code, 70 with Codex and 49 with Gemini CLI. `sh packaging/test-isolation.sh` plays the theft that a [container](ISOLATION.md) is there to stop.
 
@@ -225,8 +225,8 @@ Not tried: the other eleven tools, the desktop apps and editor extensions of the
 - **A stopped prompt was still typed.** It can remain in the tool's own history files on disk.
 - **Sizes.** A tool's output is masked at any depth of its structure, in the names of fields as well as in values. One text of more than 8 MiB is not checked, because the vault takes no more in one message: the rest of the output is still masked, and the audit log gets a line (`hook:mask-output`, or `hook:check-input` for what a tool is about to write). For secrets the vault does not know, 8 MiB of each event are searched, which takes about a second and a half; the log says when there was more. An event of more than 32 MiB is not read at all. Before a tool runs, and for a prompt, such an event is refused with a message that says so, since nothing in it was judged; after a tool has run, its output goes on as it is and the log says so.
 - **The hooks of a plugin or a project need the `claimtag` command on PATH**, and so does the MCP server. A tool that you start from the desktop may have another PATH than your terminal. Hooks in your own settings name the program by its full path.
-- **A program the tool starts can ask the vault for things.** `reveal`, `bind` and `remove` are refused to it, and `claimtag unprotect` and `claimtag agents remove` refuse to run under it. `bind` and `reveal` need the passphrase as well, which is the gate that holds when the program has cut its link to the tool.
-- **The AI tool can write to its own settings.** Where a tool lets the model edit the file that holds the hooks, the model can take them out. Ask to be asked before such an edit; only the hooks for the whole machine are out of reach.
+- **A program the tool starts can ask the vault for things.** `reveal`, `bind`, `remove` and `lock` are refused to it, and `claimtag unprotect`, `claimtag agents remove` and `claimtag service install` and `uninstall` refuse to run under it. `bind` and `reveal` need the passphrase as well, which is the gate that holds when the program has cut its link to the tool.
+- **An AI tool can reach its own settings.** A call that would take claimtag's hooks out of them is refused: see [What an AI tool may do with its own settings](#what-an-ai-tool-may-do-with-its-own-settings). A script can still do it, and then the next session starts without. Only the hooks for the whole machine are out of reach.
 
 ## When the hook itself fails
 
@@ -263,7 +263,7 @@ If claimtag ever locks you out (every prompt answered with a word about a failed
 
 | Tool | Setting |
 | --- | --- |
-| Claude Code | `"disableAllHooks": true` in any of its settings files. **A project can bring it along**: in `.claude/settings.json` it stops the plugin's hooks and the ones in your own settings. Only the hooks for the whole machine stay |
+| Claude Code | `"disableAllHooks": true` in any of its settings files. **A project can bring it along**: in `.claude/settings.json` it stops the plugin's hooks and the ones in your own settings. Only the hooks for the whole machine stay. The same goes for the plugin set to `false` in `enabledPlugins`, and for a `PATH` in `env` that leads the plugin to another program called `claimtag`; hooks in your own settings name theirs by its full path |
 | GitHub Copilot | `"disableAllHooks": true` in its settings, or in a hook file |
 | Qwen Code | `"disableAllHooks": true`, or claimtag's name in `hooks.disabled` |
 | Droid | `"hooksDisabled": true`. The project's word counts more than yours |
@@ -272,6 +272,21 @@ If claimtag ever locks you out (every prompt answered with a word about a failed
 | goose | claimtag's name in `disabledPlugins` |
 
 `claimtag doctor` looks for these in your home folder and in the project it is run in, and warns. Look at a project's settings before you let an AI tool work in it, or use the hooks for the whole machine, a [gate](GATE.md) or a [container](ISOLATION.md): no project can switch those off.
+
+## What an AI tool may do with its own settings
+
+The hooks stand in files that the AI tool can change, and a hidden instruction in a web page or an issue could make it do that. Claude Code even drops the hooks of a running session as soon as the file changes. So claimtag refuses a tool call that would
+
+- take one of claimtag's entries out of such a file or change it, or delete, move or overwrite the file or its folder;
+- put a setting from the table above into it, or a variable that claimtag goes by;
+- start an AI tool without the hooks (`claude --bare`, `codex -c features.hooks=false`, another `CLAUDE_CONFIG_DIR`), or take the plugin out with the tool's own command;
+- change the `claimtag` program, put another one of that name into a folder where programs are looked for, uninstall it, or stop the vault.
+
+It watches the files of all fourteen tools, whichever of them makes the call. Everything else in these files can be changed: an edit with a file tool goes through when claimtag's entries are the same before and after it. A command that writes to a file with claimtag's hooks in it, such as `sed -i` or `jq ... > settings.json`, is refused, because the text of the command does not tell what the file will hold. The answer says so, and names the way that works.
+
+**A running session of Claude Code keeps its hooks**, whoever changes the file. Claude Code asks claimtag before it takes a changed settings file over. If the change would end claimtag's hooks, the session goes on with the settings it has. The change stays in the file, and the next session starts with it. `claimtag doctor` shows it then, and so does `claimtag log` (`hook:keep-hooks`).
+
+Its limits are those of every check that reads a command. What a script does is not seen in the command that starts it, and in tools other than Claude Code nobody tells claimtag about a changed file. The hook files of a project go when git changes to a branch that does not have them. You can do all of this yourself, in a terminal that no AI tool controls.
 
 ## Tools that start Claude Code's hooks
 
@@ -301,6 +316,7 @@ Check: `claude plugin validate plugins/claude-code` passes (one warning: no icon
 | `PreSkillShellCommand` | As `PreToolUse`: a command in the text of a skill is refused when it would print a secret |
 | `PostToolBatch` | `decision: "block"` with `reason` when the output of a call that failed holds a secret. The turn ends there and the output is not sent |
 | `PreCompact` | `decision: "block"` with `reason` when the session holds a secret that was not masked |
+| `ConfigChange` (user, project and local settings) | `decision: "block"` with `reason` when the change would end claimtag's hooks. The session keeps its settings |
 
 `PreSkillShellCommand` came with version 2.1.332. That is why the plugin needs it.
 

@@ -21,6 +21,9 @@
     ],
     "PostToolBatch": [
       { "hooks": [ {"type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code", "--strict"], "timeout": 20, "onFailure": "block"} ] }
+    ],
+    "ConfigChange": [
+      { "matcher": "user_settings|project_settings|local_settings", "hooks": [ {"type": "command", "command": "claimtag", "args": ["hook", "--agent", "claude-code", "--strict"], "timeout": 10} ] }
     ]
   }
 }

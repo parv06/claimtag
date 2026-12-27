@@ -553,7 +553,7 @@ func TestUserSettingsOfClaudeCode(t *testing.T) {
 	quiet(t, func() error { return applyChanges(changes, true) })
 	doc := readDoc(t, path)
 	hooks := doc["hooks"].(map[string]any)
-	if len(hooks) != 8 || doc["model"] != "x" || doc[hook.NoShellReply] != false || doc["env"].(map[string]any)[hook.NoFileMentions] != "1" {
+	if len(hooks) != 9 || doc["model"] != "x" || doc[hook.NoShellReply] != false || doc["env"].(map[string]any)[hook.NoFileMentions] != "1" {
 		t.Errorf("%v", doc)
 	}
 	raw, _ := os.ReadFile(path)
@@ -682,6 +682,8 @@ func TestHooksThatAreSwitchedOff(t *testing.T) {
 		{"goose", ".config/goose/settings.json", `{"disabledPlugins": ["claimtag"]}`, true},
 		{"goose", ".config/goose/settings.json", `{"disabledPlugins": []}`, false},
 		{"goose", ".config/goose/settings.json", `[1`, false},
+		{"codex", ".codex/config.toml", "[plugins.\"claimtag@claimtag\"]\nenabled = false\n", true},
+		{"claude-code", ".claude/settings.json", `{"env": {"NODE_ENV": "test", "CLAIMTAG_PERSONAL": "on"}}`, false},
 	} {
 		for _, inProject := range []bool{true, false} {
 			d := &doctor{home: t.TempDir(), project: t.TempDir()}
@@ -694,6 +696,27 @@ func TestHooksThatAreSwitchedOff(t *testing.T) {
 			if d.switches(c.tool); (len(d.checks) == 1 && d.checks[0].Level == "warn" && strings.Contains(d.checks[0].What, path)) != c.off || !c.off && len(d.checks) != 0 {
 				t.Errorf("%s with %s in %s: %v", c.tool, c.text, path, d.checks)
 			}
+		}
+	}
+
+	// What only a project should not do.
+	for text, level := range map[string]string{
+		`{"env": {"CLAIMTAG_HIDE_UNKNOWN": "FAKEvalue"}}`:  "info",
+		`{"enabledPlugins": {"claimtag@claimtag": false}}`: "",
+	} {
+		d := &doctor{home: t.TempDir(), project: t.TempDir()}
+		for _, dir := range []string{d.home, d.project} {
+			os.MkdirAll(filepath.Join(dir, ".claude"), 0o755)
+			os.WriteFile(filepath.Join(dir, ".claude", "settings.json"), []byte(text), 0o600)
+		}
+		d.switches("claude-code")
+		for _, c := range d.checks {
+			if inProject := strings.Contains(c.What, d.project); inProject != (c.Level == "warn") || !inProject && c.Level != level || strings.Contains(c.What+c.Fix, "FAKEvalue") {
+				t.Errorf("%s: %v", text, c)
+			}
+		}
+		if want := map[bool]int{true: 2, false: 1}[level != ""]; len(d.checks) != want {
+			t.Errorf("%s: %v", text, d.checks)
 		}
 	}
 }

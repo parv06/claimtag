@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"claimtag/internal/broker"
+	"claimtag/internal/identity"
 	"claimtag/internal/ipc"
 	"claimtag/internal/paths"
 )
@@ -74,6 +75,12 @@ func cmdService(args []string) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
+	}
+	// Without the service the hooks do not know the secrets, and its options
+	// say what the broker and the gate let out. Best effort: see
+	// identity.AITool.
+	if tool := identity.AITool(identity.Self()); tool != "" && args[0] != "status" {
+		return fmt.Errorf("this command was started by %s, and changing the vault's service is for you alone. Run it yourself, in a terminal that no AI tool controls", tool)
 	}
 	switch args[0] {
 	case "install":

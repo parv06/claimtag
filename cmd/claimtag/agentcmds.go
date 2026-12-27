@@ -232,6 +232,7 @@ func cmdHook(args []string) error {
 		// environment of the AI tool, which a command that the tool runs does
 		// not change.
 		p.KnownOnly = os.Getenv("CLAIMTAG_HIDE_UNKNOWN") == "off"
+		p.Guard = newGuard(p.Home)
 		p.Personal = personal
 		out = hook.Run(*agent, raw, hint, client, p)
 	}

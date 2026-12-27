@@ -198,6 +198,7 @@ func TestProgramsStartedByAnAIToolAreRefused(t *testing.T) {
 		{"bind", bind, fx.Passphrase},
 		{"reveal", []string{"reveal", "--allow-pipe", secret.Name}, fx.Passphrase},
 		{"remove", []string{"remove", secret.Name}, ""},
+		{"lock", []string{"lock"}, ""},
 	} {
 		res := w.viaTool(tool, c.pass, c.args...)
 		if res.code == 0 || !strings.Contains(res.stderr, "Claude Code") {
@@ -220,8 +221,8 @@ func TestProgramsStartedByAnAIToolAreRefused(t *testing.T) {
 			refused++
 		}
 	}
-	if refused != 3 {
-		t.Errorf("the log shows %d refusals that name the tool, want 3", refused)
+	if refused != 4 {
+		t.Errorf("the log shows %d refusals that name the tool, want 4", refused)
 	}
 
 	// The protected list is the guard on the tools, so they may add to it
@@ -232,6 +233,12 @@ func TestProgramsStartedByAnAIToolAreRefused(t *testing.T) {
 	}
 	if res := w.viaTool(tool, "", "unprotect", dir); res.code == 0 || !strings.Contains(res.stderr, "Claude Code") {
 		t.Errorf("unprotect from the tool: exit %d, %s", res.code, res.stderr)
+	}
+	// Nor may they stop the vault, or start it with other options.
+	for _, args := range [][]string{{"service", "uninstall"}, {"service", "install", "--broker", "127.0.0.1:7777", "--yes"}} {
+		if res := w.viaTool(tool, "", args...); res.code == 0 || !strings.Contains(res.stderr, "Claude Code") {
+			t.Errorf("%v from the tool: exit %d, %s", args, res.code, res.stderr)
+		}
 	}
 	// The list names a folder with every link in its path followed.
 	listed := dir

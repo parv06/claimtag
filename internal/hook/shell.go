@@ -177,9 +177,11 @@ func (l *lexer) commands(text string, depth int) []simple {
 			}
 			i += len(line) - 1
 		case l.whole && (c == '`' || strings.HasPrefix(text[i:], "$(")):
-			end := ticksEnd(text, i)
+			var end int
 			if c == '$' {
 				end = groupEnd(text, i+1, 0)
+			} else {
+				end = ticksEnd(text, i)
 			}
 			read.WriteString(text[i:end])
 			open, runs = true, true

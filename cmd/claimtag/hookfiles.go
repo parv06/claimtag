@@ -147,6 +147,21 @@ type hookSetup struct {
 	// that may hold them, in a project and in the home folder. What a project
 	// says counts for the user's own hooks as well.
 	off, offIn []string
+	// moves is a variable that puts a folder of the tool somewhere else, and
+	// the name that the folder has in the home folder.
+	moves [2]string
+}
+
+// switchFiles are the files of a place that may hold such a setting.
+func (s hookSetup) switchFiles(at scope) (out []string) {
+	for _, rel := range s.offIn {
+		path := at.in(rel)
+		if rest, inside := strings.CutPrefix("/"+rel, "/"+s.moves[1]); inside && s.moves[0] != "" {
+			path = filepath.Join(at.movable(s.moves[0], s.moves[1]), filepath.FromSlash(rest))
+		}
+		out = append(out, path)
+	}
+	return out
 }
 
 // switchedOff returns the setting in a file that keeps claimtag's hooks from
@@ -160,7 +175,7 @@ func (s hookSetup) switchedOff(path string, raw []byte) string {
 				return setting
 			}
 		}
-	} else if json.Unmarshal(raw, &doc) == nil {
+	} else if json.Unmarshal(raw, &doc) == nil || json.Unmarshal(withoutComments(raw), &doc) == nil {
 		for _, setting := range s.off {
 			name, value, _ := strings.Cut(setting, "=")
 			v := doc
@@ -212,7 +227,7 @@ func (r runner) blocking(h *object, key string, value any) *object {
 var hookSetups = map[string]hookSetup{
 	"claude-code": {
 		programs: []string{"claude"}, folders: []string{".claude"}, pluginOnly: true, windows: noShell,
-		off: []string{"disableAllHooks=true"}, offIn: []string{".claude/settings.json", ".claude/settings.local.json"},
+		off: []string{"disableAllHooks=true"}, offIn: []string{".claude/settings.json", ".claude/settings.local.json"}, moves: [2]string{"CLAUDE_CONFIG_DIR", ".claude"},
 		files: func(r runner, at scope) []hookFile {
 			return []hookFile{{path: filepath.Join(at.movable("CLAUDE_CONFIG_DIR", ".claude"), "settings.json"), key: "hooks", hooks: claudeHooks(r, true)}}
 		},
@@ -220,7 +235,7 @@ var hookSetups = map[string]hookSetup{
 
 	"codex": {
 		programs: []string{"codex"}, folders: []string{".codex"}, pluginOnly: true, windows: cmdExe,
-		off: []string{"features.hooks=false", "features.codex_hooks=false"}, offIn: []string{".codex/config.toml"},
+		off: []string{"features.hooks=false", "features.codex_hooks=false"}, offIn: []string{".codex/config.toml"}, moves: [2]string{"CODEX_HOME", ".codex"},
 		files: func(r runner, at scope) []hookFile {
 			return []hookFile{{path: filepath.Join(at.movable("CODEX_HOME", ".codex"), "hooks.json"), key: "hooks", hooks: codexHooks(r)}}
 		},
@@ -231,6 +246,7 @@ var hookSetups = map[string]hookSetup{
 		programs: []string{"copilot"}, folders: []string{".copilot"}, inProject: []string{".github/hooks"}, windows: noShell,
 		off:   []string{"disableAllHooks=true"},
 		offIn: []string{".github/hooks/claimtag.json", ".github/copilot/settings.json", ".github/copilot/settings.local.json", ".copilot/settings.json", ".copilot/hooks/claimtag.json"},
+		moves: [2]string{"COPILOT_HOME", ".copilot"},
 		files: func(r runner, at scope) []hookFile {
 			entry := func(event string, seconds int) []any {
 				if at.user {
@@ -286,12 +302,12 @@ var hookSetups = map[string]hookSetup{
 
 	"gemini-cli": {
 		programs: []string{"gemini"}, folders: []string{".gemini/settings.json"}, inProject: []string{".gemini"}, windows: powerShell,
-		off: []string{"hooksConfig.enabled=false", "hooksConfig.disabled=claimtag"}, offIn: []string{".gemini/settings.json"},
+		off: []string{"hooksConfig.enabled=false", "hooksConfig.disabled=claimtag"}, offIn: []string{".gemini/settings.json"}, moves: [2]string{"GEMINI_CLI_HOME", ""},
 		files: func(r runner, at scope) []hookFile {
 			entry := func(matcher, line string, seconds int) []any {
 				return group(matcher, obj("name", "claimtag", "type", "command", "command", line, "timeout", seconds*1000))
 			}
-			return []hookFile{{path: at.in(".gemini/settings.json"), key: "hooks", hooks: obj(
+			return []hookFile{{path: filepath.Join(at.movable("GEMINI_CLI_HOME", ""), ".gemini", "settings.json"), key: "hooks", hooks: obj(
 				"SessionStart", entry("", r.line(""), 10),
 				"BeforeAgent", entry("", r.orStop(""), 10),
 				"BeforeTool", entry(".*", r.orStop(""), 10),
@@ -350,6 +366,7 @@ var hookSetups = map[string]hookSetup{
 	// https://antigravity.google/docs/hooks/. Every failure counts as "no
 	// objection" there, so a refusal has to be an answer.
 	"antigravity": {
+		off: []string{"claimtag.enabled=false"}, offIn: []string{".agents/hooks.json", ".gemini/config/hooks.json"},
 		programs: []string{"antigravity", "agy"}, folders: []string{".gemini/antigravity", ".gemini/antigravity-cli", ".gemini/antigravity-ide", ".gemini/config"}, inProject: []string{".agents/hooks.json"}, windows: cmdExe,
 		files: func(r runner, at scope) []hookFile {
 			handler := func(line string, seconds int) *object {
@@ -592,6 +609,9 @@ func claudeHooks(r runner, shared bool) *object {
 		"PostToolUse", entry("*", 20, true),
 		"PostToolBatch", entry("", 20, true),
 		"PreCompact", entry("", 10, true),
+		// Not a stop when it fails: a change of the settings that nobody could
+		// look at would never reach the session then.
+		"ConfigChange", entry("user_settings|project_settings|local_settings", 10, false),
 	)
 }
 

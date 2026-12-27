@@ -460,6 +460,14 @@ func (d *doctor) hooked(name string) bool {
 			}
 			if !here {
 				d.add("ok", title+": hooks are set up "+where+". "+whenGone(name, at.user), "")
+				if changes := changesFor(setupFiles(name, program, at), at); len(changes) > 0 {
+					again := "claimtag agents install " + name
+					if at.user {
+						again += " --user"
+					}
+					d.add("info", title+": the hooks "+where+" are not the ones that this version of claimtag writes. They are from another version, or somebody has changed them",
+						"Run '"+again+"': it shows what is different before it writes.")
+				}
 			}
 			here = true
 		}
@@ -481,19 +489,34 @@ func (d *doctor) scopes() []scope {
 	return []scope{{user: true, dir: d.home}, {dir: d.project}}
 }
 
-// switches reports a setting that keeps the hooks of a tool from running. A
-// project can hold one, and then even the user's own hooks do not run there.
+// switches reports a setting that keeps the hooks of a tool from running, or
+// changes what they do. A project can hold one, and then even the user's own
+// hooks do not run there.
 func (d *doctor) switches(name string) {
-	s := hookSetups[name]
+	title := installers[name].title
+	guard := newGuard(d.home)
 	for _, at := range d.scopes() {
-		for _, rel := range s.offIn {
-			path := at.in(rel)
+		for _, path := range hookSetups[name].switchFiles(at) {
 			raw, ok := d.read(path)
 			if !ok {
 				continue
 			}
-			if setting := s.switchedOff(path, raw); setting != "" {
-				d.add("warn", installers[name].title+": the setting "+setting+" in "+path+" keeps claimtag's hooks from running", "Take that setting out of the file.")
+			for _, one := range guard.switches(guardedFile{tools: []string{name}}, path, raw) {
+				switch {
+				case one.set == pluginOff:
+					if !at.user {
+						d.add("warn", title+": this project switches the claimtag plugin off ("+path+")", "Take the entry for claimtag out of enabledPlugins in that file.")
+					}
+				case strings.HasPrefix(one.set, "env "):
+					level := "warn"
+					if at.user { // the owner may have meant it
+						level = "info"
+					}
+					d.add(level, title+": "+path+" sets "+strings.TrimPrefix(one.set, "env ")+", and claimtag's hooks run with it",
+						"Take the variable out of env in that file if it was not you who put it there.")
+				default:
+					d.add("warn", title+": the setting "+one.set+" in "+path+" keeps claimtag's hooks from running", "Take that setting out of the file.")
+				}
 			}
 		}
 	}

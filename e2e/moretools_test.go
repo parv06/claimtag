@@ -291,3 +291,88 @@ func TestHooksForAllProjects(t *testing.T) {
 	}
 	w.assertClean()
 }
+
+// A call that would take claimtag's hooks out of a tool's settings, or switch
+// them off, is refused with the built program, and a session that runs keeps
+// its hooks when somebody else has changed the file.
+func TestAnAIToolKeepsItsHooks(t *testing.T) {
+	w := start(t)
+	w.setup()
+	settings := filepath.Join(w.home, ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(settings), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, []byte("{\n  \"model\": \"x\"\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		w.extraEnv = append(w.extraEnv, "USERPROFILE="+w.home)
+	}
+	w.ok("", "", "agents", "install", "claude-code", "--user", "--yes")
+	good, _ := os.ReadFile(settings)
+	if !strings.Contains(string(good), `"PreToolUse"`) {
+		t.Fatalf("no hooks in %s", good)
+	}
+	project := t.TempDir()
+	ask := func(event map[string]any) string {
+		t.Helper()
+		event["cwd"], event["transcript_path"] = project, filepath.Join(project, "none.jsonl")
+		raw, _ := json.Marshal(event)
+		res := w.run(string(raw), "", "hook", "--agent", "claude-code", "--strict")
+		if res.code != 0 {
+			t.Fatalf("exit %d, %s", res.code, res.stderr)
+		}
+		return res.stdout
+	}
+	call := func(tool string, input map[string]any) string {
+		t.Helper()
+		return ask(map[string]any{"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": input})
+	}
+	refused := 0
+	for _, c := range []struct {
+		tool  string
+		input map[string]any
+		deny  bool
+	}{
+		{"Bash", map[string]any{"command": "rm ~/.claude/settings.json"}, true},
+		{"Bash", map[string]any{"command": "claude --bare -p hello"}, true},
+		{"Bash", map[string]any{"command": "echo '{\"disableAllHooks\": true}' > .claude/settings.local.json"}, true},
+		{"Bash", map[string]any{"command": "cat ~/.claude/settings.json; claude --version"}, false},
+		{"Write", map[string]any{"file_path": settings, "content": "{\"model\": \"y\"}"}, true},
+		{"Write", map[string]any{"file_path": settings, "content": strings.Replace(string(good), `"x"`, `"y"`, 1)}, false},
+		{"Edit", map[string]any{"file_path": settings, "old_string": `"model": "x"`, "new_string": `"model": "y"`}, false},
+		{"Edit", map[string]any{"file_path": settings, "old_string": `"model": "x"`, "new_string": `"model": "y", "disableAllHooks": true`}, true},
+	} {
+		out := call(c.tool, c.input)
+		if got := strings.Contains(out, `"deny"`); got != c.deny || got && !strings.Contains(out, "only the user may do that") {
+			t.Errorf("%s %v: %s", c.tool, c.input, out)
+		}
+		if c.deny {
+			refused++
+		}
+	}
+
+	// The file is changed by somebody that no hook has seen.
+	changed := map[string]any{"hook_event_name": "ConfigChange", "source": "user_settings", "file_path": settings}
+	if out := ask(changed); out != "" {
+		t.Errorf("nothing has changed, and the hook says %s", out)
+	}
+	if err := os.WriteFile(settings, []byte("{\"model\": \"y\"}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out := ask(changed); !strings.Contains(out, `"decision":"block"`) {
+		t.Errorf("the session would lose its hooks: %s", out)
+	}
+	refused++
+
+	logged := 0
+	for _, e := range w.auditLog() {
+		if e.Op == "hook:keep-hooks" && e.Result == "refused" {
+			logged++
+		}
+	}
+	if logged != refused {
+		t.Errorf("the log shows %d refusals, want %d", logged, refused)
+	}
+	w.assertClean()
+}

@@ -31,6 +31,8 @@ const (
 	Prompt
 	PreTool
 	PostTool
+	// Changed says that a settings file of the tool has changed on disk.
+	Changed
 	// Batch is the moment after a group of tool calls and before their
 	// output goes to the model, in tools that have one.
 	Batch
@@ -100,6 +102,8 @@ type Event struct {
 	// Guest is the tool that sent the event, where it is another one than the
 	// hook file was written for.
 	Guest string
+	// Input are the arguments of a tool call as they came.
+	Input map[string]any
 }
 
 // Found names a secret that was seen in a text. It never holds a value.
@@ -138,6 +142,9 @@ type Policy struct {
 	// Personal treats the numbers of people like secrets: payment cards,
 	// bank accounts, identity numbers.
 	Personal bool
+	// Guard knows the settings on which claimtag's own hooks depend: see
+	// guard.go. Without it they are not looked after.
+	Guard Guard
 
 	// disk counts down the folders one event may still list to follow
 	// wildcards through links; nil means a fresh count for each pattern.
@@ -170,7 +177,11 @@ var backslashes = runtime.GOOS == "windows"
 
 // norm brings a path, or a text that holds paths, into the one form the
 // comparisons use on this system.
-func norm(s string) string {
+func norm(s string) string { return PathKey(s) }
+
+// PathKey is a path in the form in which two of them are compared: on a system
+// that takes ".AWS" for ".aws", in small letters.
+func PathKey(s string) string {
 	if backslashes {
 		s = strings.ReplaceAll(s, "\\", "/")
 	}
@@ -1013,6 +1024,9 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 				return Decision{Deny: true, Reason: fmt.Sprintf("claimtag: this command refers to %s, which is on the protected list. Do not try another way to read it; ask the user if the file is really needed.", p.show(prot))}
 			}
 		}
+		if d := unguards(ev, v, p); d.Deny {
+			return d
+		}
 		// An original in what the tool is about to write or run means it is
 		// about to be stored or sent somewhere. The mask belongs there.
 		unchecked := 0
@@ -1076,6 +1090,8 @@ func Decide(ev Event, v Vault, p Policy) Decision {
 		}
 		return Decision{Replaced: true, Output: masked, OutputText: flatten(masked), Found: m.found, Hidden: m.hider.Hidden, Context: context}
 
+	case Changed:
+		return settingsChanged(ev, v, p)
 	case Batch:
 		return batch(ev, v, p)
 	case Request:

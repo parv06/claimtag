@@ -255,6 +255,10 @@ func removeAgents(name string, opts installOpts, system, yes bool) error {
 		fmt.Println("Nothing to take out: no hooks of claimtag were found " + where + ".")
 		return nil
 	}
+	at, _ := opts.at()
+	if slices.ContainsFunc(changes, func(c change) bool { return c.path == setupFiles("claude-code", "claimtag", at)[0].path }) {
+		fmt.Println("A session of Claude Code that is running keeps the hooks until it ends.")
+	}
 	return applyChanges(changes, yes)
 }
 

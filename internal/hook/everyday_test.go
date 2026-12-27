@@ -290,7 +290,7 @@ func TestNoTextTakesLong(t *testing.T) {
 		"stars from home": fill("~/*/x "), "sets": fill("[a-z]"), "open sets": fill("["), "one long path": "~/" + fill("a/"), "a path of dots": "~/" + fill("./"),
 		"quotes": fill("'a' "), "dollars": fill("$"), "variables": fill("a=x$a$a;"), "backslashes": fill("\\"), "cd": fill("cd a;"), "cd up": fill("cd a/..;"),
 		"greps": fill("grep -r x . ;"), "finds": fill("find ~/x ;"), "redirects": fill("a>b "), "commas": "x " + fill("a,"), "equals": "x " + fill("a="),
-		"patches": fill("*** Update File: a\n"), "addresses": fill("file:///a/%2e%2e/b "), "other users": fill("~a/b "), "nested commands": "sh -c '" + fill("cat a b; ") + "'",
+		"patches": fill("*** Update File: a\n"), "addresses": fill("file:///a/%2e%2e/b "), "other users": fill("~a/b "), "nested commands": "sh -c '" + fill("cat a b; ") + "'", "commands in words": fill("cat $(echo a) `echo b`; "),
 	}
 	limit := timeBefore // generous: it is less than a second on a desk
 	for name, text := range texts {

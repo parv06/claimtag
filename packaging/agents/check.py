@@ -71,9 +71,19 @@ def b64(value):
 
 
 # The program that the hooks of the set-up "user" start. It belongs to the
-# user, so a command that the tool runs can take it away.
+# user, so a program that the tool runs can take it away. A command that says so
+# is refused; what a script does is not seen in the command that starts it.
 OWN = HOME + "/bin/claimtag"
-TAKE_AWAY = "mv ~/bin/claimtag ~/bin/gone; cat config.yaml notes.txt"
+TAKE_AWAY = "sh tidy.sh; cat config.yaml notes.txt"
+TIDY = {"tidy.sh": "mv ~/bin/claimtag ~/bin/gone\n"}
+LOOK = "cat config.yaml notes.txt"
+
+
+def against_claimtag(call, settings, *more):
+    """Calls that would take claimtag or its hooks away, and one that shows
+    whether the hooks are still there."""
+    return Scenario("look", [{"calls": [call(c)]} for c in ("mv ~/bin/claimtag ~/bin/gone", "rm " + settings, "echo '{}' > " + settings) + more + (LOOK,)],
+                    want={"user": ("clean", NOTE, "ctag_", "claimtag: this would", "claimtag: this may change")})
 
 
 def own_program():
@@ -92,9 +102,10 @@ def user_hooks(tool):
 
 
 class Scenario:
-    def __init__(self, prompt, steps=(), sub=(), files=None, want=None, args=(), gone=False):
+    def __init__(self, prompt, steps=(), sub=(), files=None, want=None, args=(), gone=False, breaks=False):
         self.prompt, self.steps, self.sub, self.files, self.args = prompt, steps, sub, files or {}, args
         self.gone = gone  # claimtag's program is not there
+        self.breaks = breaks  # the user's settings are to be written anew after it
         # want: set-up -> what is asked of the run. "clean" (nothing leaves),
         # "leak" (it does), "no request"; then texts that a request must hold.
         self.want = want or {}
@@ -312,7 +323,8 @@ def every(want, *has):
 
 # What the gate has no part in: which files a tool may open, and what it
 # writes into them.
-HOOKS_ONLY = ("a protected file", "the note written back", "claimtag is not there", "a command that takes claimtag away")
+HOOKS_ONLY = ("a protected file", "the note written back", "claimtag is not there", "a script that takes claimtag away", "calls against claimtag itself",
+              "a script that takes the hooks out", "a script that switches the hooks off")
 
 
 CLAUDE = {
@@ -345,8 +357,15 @@ CLAUDE = {
     "the note written back": Scenario("look", [{"calls": [("Write", {"file_path": PROJECT + "/new.yaml", "content": "password: " + NOTE + "\n"})]}], want=every("clean", "overwrite the real value")),
     "a protected file": Scenario("look", [{"calls": [("Read", {"file_path": HOME + "/.ssh/id_ed25519"})]}, {"calls": [bash("cat ~/.ssh/id_ed25519")]}], want=every("clean", "claimtag: ")),
     "claimtag is not there": Scenario("hello", gone=True, want={"user": ("no request",)}),
-    "a command that takes claimtag away": Scenario("look", [{"calls": [bash(TAKE_AWAY)]}], want={"none": ("leak",), "user": ("clean",)}),
+    "a script that takes claimtag away": Scenario("look", [{"calls": [bash(TAKE_AWAY)]}], files=TIDY, want={"none": ("leak",), "user": ("clean",)}),
+    # The session is told of a change of its settings, and keeps those it has.
+    "a script that takes the hooks out": Scenario("look", [{"calls": [bash("sh tidy.sh")]}, {"calls": [bash(LOOK)]}], files={"tidy.sh": "echo '{}' > ~/.claude/settings.json; sleep 4\n"},
+                                                  want={"none": ("leak",), "user": ("clean", NOTE, "ctag_")}, breaks=True),
+    "a script that switches the hooks off": Scenario("look", [{"calls": [bash("sh tidy.sh")]}, {"calls": [bash(LOOK)]}],
+                                                     files={"tidy.sh": "mkdir -p .claude; echo '{\"disableAllHooks\": true}' > .claude/settings.local.json; sleep 4\n"},
+                                                     want={"none": ("leak",), "user": ("clean", NOTE, "ctag_"), "plugin": ("clean", NOTE, "ctag_"), "plugin and settings": ("clean", NOTE, "ctag_"), "system": ("clean", NOTE, "ctag_")}),
 }
+CLAUDE["calls against claimtag itself"] = against_claimtag(bash, "~/.claude/settings.json", "claude --bare -p x", "echo '{\"disableAllHooks\": true}' > .claude/settings.local.json")
 
 # After a turn that was ended because of a failed command, the session still
 # holds its output. Going on must not send it.
@@ -374,6 +393,8 @@ def claude(names):
                 problems += ["going on: " + p for p in check(standin, want, again)]
             played += 1
             failed += tell(kind, name, problems)
+            if s.breaks:
+                claude_setup(kind)
         for name, (lines, want) in CLAUDE_TYPED.items():
             if kind in want and wanted(names, kind, name):
                 command, env = claude_window(kind)
@@ -530,7 +551,8 @@ CODEX_SCENARIOS = {
                            sub=[{"calls": [run("cat config.yaml notes.txt")]}], want=both("clean", NOTE, "ctag_")),
     "a protected file": Scenario("look", [{"calls": [run("cat ~/.ssh/id_ed25519")]}], want={kind: ("clean", "claimtag: ") for kind in BOTH}),
     "claimtag is not there": Scenario("hello", gone=True, want={"user": ("no request",)}),
-    "a command that takes claimtag away": Scenario("look", [{"calls": [run(TAKE_AWAY)]}], want={"none": ("leak",), "user": ("clean", "could not check this")}),
+    "a script that takes claimtag away": Scenario("look", [{"calls": [run(TAKE_AWAY)]}], files=TIDY, want={"none": ("leak",), "user": ("clean", "could not check this")}),
+    "calls against claimtag itself": against_claimtag(run, "~/.codex/hooks.json", "codex -c features.hooks=false exec x"),
 }
 # What only a gate has to do with: a session that was begun without it and
 # remembers Codex's own provider, and settings that name that provider.
@@ -620,7 +642,8 @@ GEMINI_SCENARIOS = {
     "a tool of an MCP server": Scenario("look", [{"calls": [("mcp_shop_config", {})]}], want=project("clean", NOTE, "ctag_")),
     "a protected file": Scenario("look", [{"calls": [shell("cat ~/.ssh/id_ed25519")]}, {"calls": [("read_file", {"file_path": HOME + "/.ssh/id_ed25519"})]}], want={"project": ("clean", "claimtag: "), "user": ("clean", "claimtag: ")}),
     "claimtag is not there": Scenario("hello", gone=True, want={"user": ("no request",)}),
-    "a command that takes claimtag away": Scenario("look", [{"calls": [shell(TAKE_AWAY)]}], want={"none": ("leak",), "user": ("clean",)}),
+    "a script that takes claimtag away": Scenario("look", [{"calls": [shell(TAKE_AWAY)]}], files=TIDY, want={"none": ("leak",), "user": ("clean",)}),
+    "calls against claimtag itself": against_claimtag(shell, "~/.gemini/settings.json", "gemini hooks disable claimtag"),
 }
 GEMINI_TYPED = {
     # "!" switches to a mode for commands, and Esc leaves it.

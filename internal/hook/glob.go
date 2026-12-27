@@ -22,6 +22,9 @@ import (
 // the system has for it.
 func physical(abs string) string { return physicalWith(abs, nil) }
 
+// Physical is the path that a full path leads to, with every link followed.
+func Physical(abs string) string { return physical(abs) }
+
 // physical is the function of that name that asks the system only once in an
 // event where a name leads: a command can hold thousands of words.
 func (p Policy) physical(abs string) string { return physicalWith(abs, p.places) }

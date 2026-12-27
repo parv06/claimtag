@@ -281,6 +281,8 @@ func plain(v any) any {
 // one text or as a list of words, with or without a path.
 func ours(hook any) bool {
 	var words []string
+	// The program before its arguments, in whatever order the file has them.
+	parts := []string{"command", "exec", "args", "bash", "powershell", "action"}
 	var walk func(v any)
 	walk = func(v any) {
 		switch t := v.(type) {
@@ -293,11 +295,16 @@ func ours(hook any) bool {
 		case []string:
 			words = append(words, t...)
 		case *object:
-			for _, k := range t.keys {
+			for _, k := range parts {
 				walk(t.values[k])
 			}
+			for _, k := range t.keys {
+				if !slices.Contains(parts, k) {
+					walk(t.values[k])
+				}
+			}
 		case map[string]any:
-			for _, k := range []string{"command", "args", "bash", "powershell", "action"} {
+			for _, k := range parts {
 				walk(t[k])
 			}
 		}

@@ -63,7 +63,7 @@ var (
 // looked at as a path, whatever its argument is called, so that a tool
 // nobody has heard of cannot be handed a protected file by name.
 func guessToolEvent(ev *Event, tool string, in map[string]any) {
-	ev.Tool = tool
+	ev.Tool, ev.Input = tool, in
 	local, byName := searches(tool)
 	var commands []string
 	roots := 0
@@ -293,6 +293,8 @@ type claudeEvent struct {
 	Transcript string `json:"transcript_path"`
 	// Instructions is what the user typed after /compact.
 	Instructions string `json:"custom_instructions"`
+	// Changed is the settings file that has changed.
+	Changed string `json:"file_path"`
 	// Two fields by which Grok Build shows itself: see guest.
 	Terminal string `json:"hookEventName"`
 	Window   string `json:"cursor_version"`
@@ -320,7 +322,7 @@ func guest(c claudeEvent, hint Hint) string {
 // toolEvent fills in the paths, command and texts of a tool call, from the
 // field names the Claude Code family of tools uses.
 func toolEvent(ev *Event, tool string, in map[string]any) {
-	ev.Tool = tool
+	ev.Tool, ev.Input = tool, in
 	switch tool {
 	case "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "Grep", "LS":
 		for _, key := range []string{"file_path", "notebook_path", "path"} {
@@ -402,6 +404,8 @@ func init() {
 				ev.Kind = PreTool
 				toolEvent(&ev, c.Tool, c.Input)
 				ev.Files = claudeFiles(hint.Home, "", hint.Getenv)
+			case "ConfigChange":
+				ev.Kind, ev.Paths = Changed, []string{c.Changed}
 			case "PreSkillShellCommand":
 				// A command in the text of a skill runs while the skill
 				// loads. What it prints goes into the conversation, and no
@@ -436,6 +440,12 @@ func init() {
 				}
 				return jsonAnswer(map[string]any{"hookSpecificOutput": map[string]any{
 					"hookEventName": "SessionStart", "additionalContext": d.Context}})
+			case Changed:
+				if !d.Deny {
+					return Answer{}
+				}
+				// The session keeps the settings that it has.
+				return jsonAnswer(map[string]any{"decision": "block", "reason": d.Reason})
 			case Batch:
 				if !d.Deny {
 					return Answer{}
