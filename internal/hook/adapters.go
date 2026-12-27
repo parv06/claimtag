@@ -80,11 +80,12 @@ func guessToolEvent(ev *Event, tool string, in map[string]any) {
 			if t == "" {
 				return
 			}
+			if commandKeys[key] {
+				commands = append(commands, t)
+				return // Decide looks for paths and originals in the command itself
+			}
 			ev.Loose = append(ev.Loose, t)
 			switch {
-			case commandKeys[key]:
-				commands = append(commands, t)
-				return // Decide looks for originals in the command itself
 			case scriptKeys[key]:
 				ev.Scripts = append(ev.Scripts, t)
 			case pathKeys[key]:

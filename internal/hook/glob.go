@@ -471,6 +471,14 @@ func oneOf(p []rune, i int, c rune) (next int, ok bool) {
 	return i + 1, p[i] == c
 }
 
+// prose says whether a text with braces in it is a sentence or a line of a
+// program, and no path: "docs: what {name} in ~/.ssh/config is". It has spaces,
+// and no shell would write the braces out.
+func prose(text string) bool {
+	_, list := oneBrace(text)
+	return !list && strings.ContainsAny(text, " \t") && text[0] != '{' && !strings.Contains(text, "..")
+}
+
 func (p Policy) reaches(pattern, cwd string, how reading) (prot, above string) {
 	budget := p.disk
 	if budget == nil {
@@ -479,7 +487,7 @@ func (p Policy) reaches(pattern, cwd string, how reading) (prot, above string) {
 	}
 	pattern = shorter(pattern)
 	all := braces(pattern)
-	if len(all) == 1 && strings.Contains(pattern, "{") {
+	if len(all) == 1 && strings.Contains(pattern, "{") && (how.shell || !prose(pattern)) {
 		// Not written out: no comma in it, or too many. The names in it are
 		// read one by one then.
 		if prot := p.textNames(pattern, cwd, &reader{p: p, left: maxWords}); prot != "" {
