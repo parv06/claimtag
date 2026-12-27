@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -69,6 +70,9 @@ type plugged struct {
 	read func(ev *Event, tool string, in any) bool
 	// from says of a part of an output which call it is the answer to.
 	from func(tool string) func(part map[string]any) (Event, bool)
+	// attached is set when a file that the user names with @ stands in a request
+	// as a part of its own.
+	attached bool
 	// later says how a secret that was taken out of a request goes out all the
 	// same: in a request that the tool shows to no plugin.
 	later func(p Policy, getenv func(string) string) string
@@ -82,7 +86,7 @@ func init() {
 		// Cline gives a hook three seconds, goes on without an answer, and
 		// switches a plugin off that was late five times in a row. The plugin
 		// gives up before that, and the start of this program is part of its time.
-		{name: "cline", fixed: []string{"system"}, wait: 1700 * time.Millisecond, read: clineCall, from: clineParts, later: clineSummary},
+		{name: "cline", fixed: []string{"system"}, wait: 1700 * time.Millisecond, read: clineCall, from: clineParts, attached: true, later: clineSummary},
 	} {
 		Adapters[t.name] = Adapter{Name: t.name, Parse: t.parse, Render: t.render}
 		plugins[t.name] = true
@@ -658,35 +662,75 @@ type Whole struct {
 	// changed. Fixed are those of them that the tool takes no change of.
 	Fields map[string]json.RawMessage
 	Fixed  []string
+	// Attached is set when a file that the user named stands in the conversation
+	// as a part of its own, with its path and its content.
+	Attached bool
 	// Later says how a secret that was in it goes out all the same, or "".
 	Later func(p Policy) string
 }
 
 func (t plugged) whole(q question) *Whole {
-	w := &Whole{Type: q.Type, Fixed: t.fixed}
+	w := &Whole{Type: q.Type, Fixed: t.fixed, Attached: t.attached}
 	if q.Body != nil {
 		w.Body = append([]byte{}, *q.Body...)
 		return w
 	}
-	// The instructions come before the conversation, as they do for the model.
-	for _, one := range []struct {
-		name  string
-		value json.RawMessage
-	}{{"system", q.System}, {"messages", q.Messages}} {
-		if len(one.value) == 0 || string(one.value) == "null" {
+	for name, value := range map[string]json.RawMessage{"system": q.System, "messages": q.Messages} {
+		if len(value) == 0 || string(value) == "null" {
 			continue
 		}
 		if w.Fields == nil {
 			w.Fields, w.Type = map[string]json.RawMessage{}, ""
 		}
-		w.Fields[one.name] = one.value
-		w.Body = append(append(append(append(w.Body, ",\""...), one.name...), "\":"...), one.value...)
+		w.Fields[name] = value
 	}
 	if w.Fields != nil {
-		w.Body[0] = '{'
-		w.Body = append(w.Body, '}')
+		w.Body = bodyOf(w.Fields)
 	}
 	return w
+}
+
+// bodyOf puts the parts of a request together. The instructions come before the
+// conversation, as they do for the model.
+func bodyOf(fields map[string]json.RawMessage) (body []byte) {
+	for _, name := range []string{"system", "messages"} {
+		if value, ok := fields[name]; ok {
+			body = append(append(append(append(body, ",\""...), name...), "\":"...), value...)
+		}
+	}
+	body[0] = '{'
+	return append(body, '}')
+}
+
+// withoutProtected takes the content of protected files out of a conversation:
+// {"type": "file", "path": "/home/me/.ssh/config", "content": "..."}. taken are
+// the entries of the protected list.
+func (p Policy) withoutProtected(messages json.RawMessage, cwd string) (now json.RawMessage, taken []string) {
+	var all []any
+	if !bytes.Contains(messages, []byte(`"file"`)) || decode(messages, &all) != nil {
+		return messages, nil
+	}
+	for _, one := range all {
+		message, _ := one.(map[string]any)
+		parts, _ := message["content"].([]any)
+		for _, one := range parts {
+			part, _ := one.(map[string]any)
+			path := str(part, "path")
+			if str(part, "type") != "file" || path == "" {
+				continue
+			}
+			if prot := p.protects(p.expand(path, cwd)); prot != "" {
+				part["content"] = "[" + takenProtected(p.show(filepath.Clean(p.absolute(path, cwd)))) + "]"
+				if !slices.Contains(taken, prot) {
+					taken = append(taken, prot)
+				}
+			}
+		}
+	}
+	if len(taken) == 0 {
+		return messages, nil
+	}
+	return marshal(all), taken
 }
 
 // outgoing takes the secrets out of a whole request. What went past every other
@@ -707,7 +751,14 @@ func outgoing(ev Event, v Vault, p Policy) Decision {
 	case p.Clean == nil:
 		return stop("this claimtag has nothing to check it with.", "a request could not be checked", Decision{})
 	}
-	clean, hits, hidden, err := p.Clean(w.Body, w.Type)
+	body, taken := w.Body, []string(nil)
+	if w.Attached && w.Fields != nil {
+		fields := maps.Clone(w.Fields)
+		if fields["messages"], taken = p.withoutProtected(w.Fields["messages"], ev.Cwd); len(taken) > 0 {
+			body = bodyOf(fields)
+		}
+	}
+	clean, hits, hidden, err := p.Clean(body, w.Type)
 	if err != nil {
 		return stop("it could not be checked, because "+err.Error()+".", "a request could not be checked: "+err.Error(), Decision{})
 	}
@@ -741,12 +792,29 @@ func outgoing(ev Event, v Vault, p Policy) Decision {
 	}
 	if w.Later != nil && len(changed) > 0 {
 		if why := w.Later(p); why != "" {
-			return stop(fmt.Sprintf("the conversation holds %s. %s", withNames(d).what(), why), "the conversation held "+batchLog(d)+", which would go out later in a request that no plugin sees", d)
+			holds, held := withNames(d).what(), batchLog(d)
+			if len(taken) > 0 {
+				file := "a file on the protected list (" + p.show(taken[0]) + ")"
+				holds, held = and(holds, file), and(held, file)
+			}
+			return stop(fmt.Sprintf("the conversation holds %s. %s", holds, why), "the conversation held "+held+", which would go out later in a request that no plugin sees", d)
 		}
 	}
-	v.Note("mask-request", "ok", "the request held "+batchLog(d))
+	for _, prot := range taken {
+		v.Note("mask-request", "ok", "a file on the protected list was taken out of the request: "+p.show(prot))
+	}
+	if held := batchLog(d); held != "" {
+		v.Note("mask-request", "ok", "the request held "+held)
+	}
 	d.Output = changed
 	return d
+}
+
+func and(one, more string) string {
+	if one == "" {
+		return more
+	}
+	return one + ", and " + more
 }
 
 // withNames gives a name to originals of which only the mask is known.

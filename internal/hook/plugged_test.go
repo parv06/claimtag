@@ -477,6 +477,67 @@ func TestSummaryOfCline(t *testing.T) {
 	}
 }
 
+// Cline reads a file that is named with @ by itself and puts it into the
+// conversation. No plugin is asked before, so a protected one is taken out of
+// the request.
+func TestFilesInTheRequestsOfCline(t *testing.T) {
+	home, project, policy := testHome(t)
+	put(t, filepath.Join(home, ".cargo", "credentials.toml"), "FAKE EXAMPLE, not a login\n")
+	policy = NewPolicy(home, nil)
+	policy.Clean = cleaned
+	clineSettings(t, home, `{"compactionStrategy": "basic"}`)
+	ask := func(files ...string) (map[string]any, []string) {
+		t.Helper()
+		content := []obj{{"type": "text", "text": "what is <in> [file: x] & why?"}}
+		for i := 0; i < len(files); i += 2 {
+			content = append(content, obj{"type": "file", "path": files[i], "content": files[i+1]})
+		}
+		v := &fakeVault{}
+		raw, _ := json.Marshal(obj{"event": "request", "cwd": project, "system": "be good", "messages": []obj{{"role": "user", "content": content, "createdAt": 1798375880327}}})
+		out := Run("cline", raw, Hint{}, v, policy)
+		if out.Failed != "" || strings.Contains(string(out.Stdout)+strings.Join(v.notes, ""), "FAKE-bastion") || strings.Contains(string(out.Stdout)+strings.Join(v.notes, ""), secret) {
+			t.Fatalf("%+v %q", out, v.notes)
+		}
+		m := map[string]any{}
+		if len(out.Stdout) > 0 {
+			if err := decode(out.Stdout, &m); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return m, v.notes
+	}
+	ssh, notes := filepath.Join(home, ".ssh", "config"), filepath.Join(project, "notes.txt")
+	m, said := ask(ssh, "Host FAKE-bastion", notes, "nothing in here", "~/.cargo/credentials.toml", "Host FAKE-bastion", notes, "use "+secret, filepath.Join(project, "innocent", "config"), "Host FAKE-bastion")
+	turns, _ := m["messages"].([]any)
+	if len(turns) != 1 {
+		t.Fatalf("%v", m)
+	}
+	turn := turns[0].(map[string]any)
+	var texts []string
+	for _, part := range turn["content"].([]any) {
+		texts = append(texts, str(part.(map[string]any), "content"))
+	}
+	for i, want := range []string{"", "claimtag took ~/.ssh/config out of this prompt", "nothing in here", "claimtag took ~/.cargo/credentials.toml out of this prompt", "use " + mask, "innocent/config out of this prompt"} {
+		if !strings.Contains(filepath.ToSlash(texts[i]), want) {
+			t.Errorf("part %d: %q", i, texts[i])
+		}
+	}
+	if fmt.Sprint(turn["createdAt"]) != "1798375880327" || str(turn["content"].([]any)[0].(map[string]any), "text") != "what is <in> [file: x] & why?" {
+		t.Errorf("the rest of the message: %v", turn)
+	}
+	if len(said) != 3 || !strings.HasPrefix(said[0], "mask-request:ok:a file on the protected list was taken out of the request: ~/.ssh") || !strings.HasPrefix(said[2], "mask-request:ok:the request held an original") {
+		t.Errorf("the log: %q", said)
+	}
+	if m, said := ask(notes, "nothing in here"); len(m)+len(said) != 0 {
+		t.Errorf("an ordinary file: %v %q", m, said)
+	}
+	// A summary of the conversation would hold the file.
+	clineSettings(t, home, `{}`)
+	if m, said := ask(ssh, "Host FAKE-bastion"); !strings.Contains(fmt.Sprint(m["deny"]), "the conversation holds a file on the protected list (~/.ssh)") || len(said) != 1 || !strings.HasPrefix(said[0], "stop-request:refused:the conversation held a file on the protected list") {
+		t.Errorf("a protected file and a summary: %v %q", m, said)
+	}
+}
+
 // A whole request, as it is about to go out.
 func TestWholeRequests(t *testing.T) {
 	home, project, policy := testHome(t)
