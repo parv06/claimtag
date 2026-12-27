@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -240,5 +241,66 @@ func TestDoctorOnReplacedPlugins(t *testing.T) {
 	}
 	if got := switchedOffAt("opencode", project); len(got) != 0 {
 		t.Errorf("%q", got)
+	}
+}
+
+// Many keep their settings in a folder of their own, with links from the
+// places where the tools look. The plugin goes where the link leads, and comes
+// away from there; if that cannot be, it is said. Nothing goes through a link
+// that came with a project.
+func TestPluginsBehindLinks(t *testing.T) {
+	for name, where := range pluginPlaces {
+		for _, c := range []struct {
+			link  string // what is a link, seen from the file
+			there bool   // whether it leads to something
+		}{{".", true}, {"..", true}, {"../..", true}, {".", false}, {"..", false}} {
+			project, home := places(t)
+			for i, at := range []scope{project, home} {
+				what := fmt.Sprintf("%s, %+v, own settings: %v", name, c, at.user)
+				path := at.in(where[i])
+				link := filepath.Join(path, c.link)
+				real := filepath.Join(t.TempDir(), "dotfiles", filepath.Base(link))
+				rest, _ := filepath.Rel(link, path)
+				behind := filepath.Join(real, rest)
+				files := setupFiles(name, "claimtag", at)
+				old, _ := files[0].whole()
+				old = append(old, "// older\n"...)
+				if c.there {
+					os.MkdirAll(filepath.Dir(behind), 0o755)
+				}
+				if c.there && c.link == "." {
+					os.WriteFile(behind, old, 0o600)
+				}
+				os.MkdirAll(filepath.Dir(link), 0o755)
+				if err := os.Symlink(real, link); err != nil {
+					t.Skip(err)
+				}
+				before, _ := os.ReadFile(behind)
+				out, err := quiet(t, func() error { return applyChanges(changesFor(files, at), true) })
+				after, _ := os.ReadFile(behind)
+				if !at.user || !c.there {
+					if err == nil || !bytes.Equal(before, after) || at.user == strings.Contains(out, "no file through a link") {
+						t.Errorf("%s: %v\n%s", what, err, out)
+					}
+					if _, err := os.Lstat(real); !c.there && err == nil {
+						t.Errorf("%s: %s was made", what, real)
+					}
+				} else if again := changesFor(files, at); err != nil || len(again) != 0 || !bytes.Equal(append(after, "// older\n"...), old) {
+					t.Errorf("%s: %v, %d\n%s", what, err, len(again), out)
+				}
+				if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+					t.Errorf("%s: the link is gone: %v", what, err)
+				}
+				if !c.there {
+					continue
+				}
+				os.WriteFile(behind, old, 0o600)
+				out, err = quiet(t, func() error { return applyChanges(removalsFor(files, at), true) })
+				_, there := os.Stat(behind)
+				if gone := at.user && c.link != "."; gone != (err == nil) || gone != os.IsNotExist(there) || !gone && !strings.Contains(out, "is a link") {
+					t.Errorf("%s: taking it out: %v, %v\n%s", what, err, there, out)
+				}
+			}
+		}
 	}
 }
