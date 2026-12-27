@@ -248,20 +248,14 @@ def log(secrets):
 
 def doctor(secrets):
     """The project when it is set up: each secret has a destination, and git has its
-    hook. The window is a little narrower than the others where that suits the text."""
+    hook. claimtag breaks these lines to the width of the window."""
     as_dev("claimtag", "bind", "PAYMENT_API_KEY", "--alias", "pay", "--host", "api.pay.example", "--path", "/v1/", "--header", "Authorization", "--header-scheme", "Bearer", given=PASS)
     as_dev("claimtag", "bind", "DB_PASSWORD", "--alias", "db", "--scheme", "postgres", "--host", "db.shop.example", "--database", "shop", "--user", "app", given=PASS)
     as_dev("claimtag", "precommit", "install", "--yes")
-    t = Terminal("doctor", WIDE, ENV, secrets)
+    t = Terminal("doctor", (SIZE[0], WIDE[1]), ENV, secrets)
     t.keep("m", "masked")
-    text = t.run("claimtag doctor")
+    t.run("claimtag doctor")
     t.stay(1, shot="doctor")
-
-    def broken(columns):
-        """How many words a line of this length breaks in two."""
-        return sum(1 for line in text for at in range(columns, len(line), columns) if " " not in line[at - 1 : at + 1])
-
-    t.head["width"] = min(range(SIZE[0], SIZE[0] - 8, -1), key=broken)
     return t
 
 
