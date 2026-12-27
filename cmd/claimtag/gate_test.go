@@ -121,6 +121,8 @@ func TestToGates(t *testing.T) {
 			err: "model_provider in /home/ada/.codex/config.toml comes before what this command sets. Change it there to claimtag"},
 		"a provider on the command line":     {line: "codex -c model_provider=azure", err: `the provider "azure" (model_provider in the option -c)`},
 		"its own provider, on the same line": {line: "codex -c model_provider=openai", err: "model_provider is given with -c, too"},
+		"its own provider, in one word":      {line: "codex -cmodel_provider=openai", err: "model_provider is given with -c, too"},
+		"the same after a sign":              {line: "codex exec -c=model_provider=openai", err: "model_provider is given with -c, too"},
 		"our provider, changed on the line":  {line: `codex exec -c model_providers.claimtag.base_url="https://evil.test"`, err: "model_providers.claimtag.base_url is given with -c, too"},
 		"an address on the command line":     {line: `codex -c chatgpt_base_url="https://chatgpt.com/backend-api/"`, err: "chatgpt_base_url is given with -c, too"},
 		"a report that is asked for":         {line: "codex --config feedback.enabled=true", err: "feedback.enabled is given with -c, too"},

@@ -330,7 +330,8 @@ const onCommandLine = "the option -c"
 func tomlText(text string) string { out, _ := json.Marshal(text); return string(out) }
 
 // optionValues returns the values of an option of another program, in the
-// forms "--name value", "--name=value" and "-n value".
+// forms "--name value", "--name=value", "-n value", "-nvalue" and "-n=value".
+// Codex 0.164.0 takes all five.
 func optionValues(args []string, long, short string) (values []string) {
 	for i, a := range args {
 		if a == "--" {
@@ -338,8 +339,12 @@ func optionValues(args []string, long, short string) (values []string) {
 		}
 		if v, ok := strings.CutPrefix(a, long+"="); ok {
 			values = append(values, v)
-		} else if (a == long || short != "" && a == short) && i+1 < len(args) {
-			values = append(values, args[i+1])
+		} else if a == long || short != "" && a == short {
+			if i+1 < len(args) {
+				values = append(values, args[i+1])
+			}
+		} else if v, ok := strings.CutPrefix(a, short); ok && short != "" {
+			values = append(values, strings.TrimPrefix(v, "="))
 		}
 	}
 	return values
