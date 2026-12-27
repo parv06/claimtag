@@ -83,7 +83,7 @@ Your own settings are the better place. For Claude Code and Codex the [plugins](
 | Prompt submitted | Reads the files that go with the prompt although nobody calls a tool for them, and stops the prompt when one holds a secret. The same look goes to output that stands in the session unmasked. See "What reaches the model without a tool call" |
 | Before the session is summed up (`/compact`) | The same look at the session, in Claude Code and Codex: the whole conversation is sent for the summary |
 | Before each request to the model | Gemini CLI shows a hook the texts it is about to send, and Antigravity what was typed. A request that holds a secret is stopped |
-| Before a tool call | Refuses a file tool or shell command that names a protected path: `~/.aws`, `~/.ssh`, `~/.config/gcloud`, paths added with `claimtag protect`, and claimtag's own folders (the vault, the log, the list of protected paths, the socket). An address such as `file:///home/me/.ssh/id_ed25519` is read as the path it stands for |
+| Before a tool call | Refuses a file tool or shell command that names a protected path: `~/.aws`, `~/.ssh`, `~/.config/gcloud`, paths added with `claimtag protect`, the files in which other programs keep their logins (see "Logins of other programs"), and claimtag's own folders (the vault, the log, the list of protected paths, the socket). An address such as `file:///home/me/.ssh/id_ed25519` is read as the path it stands for |
 | Before a tool call | Refuses a search that starts above a protected path, and a pattern that can name something inside one. See "How a tool call is checked against the protected list" |
 | Before a tool call | Refuses a call whose input holds a known original (a file about to be written, a command about to run, a message about to be sent) |
 | Before a tool call | Refuses a call that would write a note of claimtag's (`[hidden by claimtag: ...]`) into a file, or run it in a command: the note stands for a real value and would overwrite it |
@@ -130,6 +130,31 @@ When a search is refused for starting above a protected path, the answer names t
 
 - **An AI tool that works in your home folder cannot search all of it.** `grep -r`, `find .` and `Glob **/*` there are refused, because `~/.ssh` and `~/.aws` lie below. A search of `~/projects` goes through.
 - **A protected path inside a project stops searches of the whole project.** After `claimtag protect ./secrets`, `Grep` without a folder is refused in that project; `Grep` in `src` is not. Where you can, keep such files outside the project.
+
+### Logins of other programs
+
+Git, npm, the command-line programs of the clouds, browsers and the AI tools themselves keep logins in files of their own all over the home folder, and shells keep what was typed into them. Those that exist on your machine are protected without being registered; `claimtag protect` without a path lists them. The places that are looked for:
+
+| Kind | Places below the home folder |
+| --- | --- |
+| Git and code hosts | `.git-credentials`, `.config/git/credentials`, `.netrc` (`_netrc` on Windows), the logins of `gh` and `glab` |
+| Package registries | `.npmrc`, `.yarnrc.yml`, `.pypirc`, Cargo's, RubyGems' and Composer's login files |
+| Clouds and hosting | `.azure`, `.oci`, `.aliyun`, and the login files of Terraform, Vault, `s3cmd`, `gsutil`, `rclone`, `doctl`, Fly.io, Wrangler, Netlify, Vercel, Supabase, ngrok and Stripe |
+| Data | `.pgpass` (`pgpass.conf` on Windows), `.mylogin.cnf`, Databricks, Snowflake, Kaggle, Hugging Face |
+| Keys and password managers | GnuPG's private keys, `.password-store`, 1Password's and Bitwarden's command-line programs, SOPS, wallets of Bitcoin, Ethereum, Foundry, Solana and Electrum, the system's keyring or keychain |
+| AI tools | The logins of Claude Code, Codex, Gemini CLI, Qwen Code, GitHub Copilot, OpenCode and Auggie |
+| What was typed | The histories of bash, zsh, fish and PowerShell, and of the consoles of Python, Node.js, `psql`, `mysql` and `redis-cli` |
+| Browsers | The default profile of Chrome, Chromium, Edge and Brave, and the profiles of Firefox |
+
+They are treated differently from the folders above in three points, because the folders they lie in are worked with every day:
+
+- **A search that starts above one goes on.** `rg derive ~/.cargo` and `find ~/.claude -name '*.md'` pass; what they print is masked like every output. A program that copies or packs everything below a folder is refused when one of these files is in it (`cp -r ~/.cargo x`, `tar czf x.tgz ~/.claude`, `find ~/.cargo -exec ...`), because nobody masks what it makes.
+- **`.npmrc` and `.yarnrc.yml` are names that projects have, too.** They count where they surely lead to the home folder: `~/.npmrc` does, `cd "$DIR" && cat .npmrc` does not.
+- **You can take one off the list:** `claimtag unprotect ~/.npmrc`, or a whole folder with `claimtag unprotect ~/.config/gh`. `claimtag protect` with the same path puts it back. An AI tool cannot do either. `~/.aws`, `~/.ssh` and `~/.config/gcloud` always stay.
+
+Some files with logins are left out, because ordinary commands have to name them: `~/.kube/config` (`kubectl --kubeconfig`), `~/.docker/config.json`, `~/.my.cnf` (`mysql --defaults-file`), `~/.m2/settings.xml` and `~/.gradle/gradle.properties`. What a command prints from them is masked; register them with `claimtag protect` if you want them refused. A second browser profile, a place that a variable such as `CARGO_HOME` moves, and programs that are not named here have to be registered, too. **Not verified:** part of these places come from the programs' own documentation, the others from general knowledge; none of the programs was started to see where it writes.
+
+### Links, and what this reading cannot see
 
 A link inside a project that leads into a protected path is followed for every path the call names, and for the links a wildcard matches on this machine (`cat inn*/id_ed25519`). A search of a whole tree does not follow the links in it, so `Glob **/*.py` in a project that holds such a link is let through, as the search programs themselves do not follow it either.
 

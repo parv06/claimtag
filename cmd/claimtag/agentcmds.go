@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -274,19 +275,58 @@ func cmdProtect(args []string) error {
 		for _, path := range p.Protected {
 			fmt.Println("  " + path)
 		}
+		if len(p.Logins) > 0 {
+			fmt.Println("\nNor these, where other programs keep logins, or what was typed into them. A search")
+			fmt.Println("that starts above one goes on, and its output is masked:")
+			for _, path := range p.Logins {
+				fmt.Println("  " + path)
+			}
+			fmt.Println("\n'claimtag unprotect PATH' takes one of these off the list.")
+		}
 		return nil
 	}
+	list, err := protectAlso(registered, args)
+	if err != nil {
+		return err
+	}
+	return writeRegistered(file, list)
+}
+
+// protectAlso adds paths to the list of registered ones. A file with the logins
+// of another program that was taken off the list comes back by itself.
+func protectAlso(list, args []string) ([]string, error) {
+	home, _ := os.UserHomeDir()
 	for _, a := range args {
 		abs, err := filepath.Abs(a)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if filepath.Dir(abs) == abs { // the top of a file system: / or C:\
-			return errors.New("the whole file system cannot be protected")
+			return nil, errors.New("the whole file system cannot be protected")
 		}
-		registered = append(registered, abs)
+		before := len(list)
+		list = slices.DeleteFunc(list, func(r string) bool { return r == "!"+abs })
+		if len(list) == before || !hook.LiftsLogin(home, abs) {
+			list = append(list, abs)
+		}
 	}
-	return writeRegistered(file, registered)
+	return list, nil
+}
+
+// protectNoLonger takes paths off the list. changed is false when none of them
+// was on it.
+func protectNoLonger(list, args []string) (out []string, changed bool) {
+	home, _ := os.UserHomeDir()
+	for _, a := range args {
+		abs, _ := filepath.Abs(a)
+		before := len(list)
+		list = slices.DeleteFunc(list, func(r string) bool { return r == abs })
+		changed = changed || len(list) < before
+		if hook.LiftsLogin(home, abs) && !slices.Contains(list, "!"+abs) {
+			list, changed = append(list, "!"+abs), true
+		}
+	}
+	return list, changed
 }
 
 func cmdUnprotect(args []string) error {
@@ -299,24 +339,11 @@ func cmdUnprotect(args []string) error {
 		return fmt.Errorf("this command was started by %s, and taking a path off the protected list is for you alone. Run it yourself, in a terminal that no AI tool controls", tool)
 	}
 	file := paths.Resolve().Protected
-	drop := map[string]bool{}
-	for _, a := range args {
-		abs, _ := filepath.Abs(a)
-		drop[abs] = true
+	list, changed := protectNoLonger(hook.ReadRegistered(file), args)
+	if !changed {
+		return errors.New("none of these is on the list of what can be taken off it ('claimtag protect' shows it; ~/.aws, ~/.ssh and ~/.config/gcloud always stay)")
 	}
-	var keep []string
-	removed := 0
-	for _, r := range hook.ReadRegistered(file) {
-		if drop[r] {
-			removed++
-			continue
-		}
-		keep = append(keep, r)
-	}
-	if removed == 0 {
-		return errors.New("none of these is a registered path (the default paths cannot be removed)")
-	}
-	return writeRegistered(file, keep)
+	return writeRegistered(file, list)
 }
 
 func writeRegistered(file string, list []string) error {
@@ -332,7 +359,7 @@ func writeRegistered(file string, list []string) error {
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		return err
 	}
-	body := "# Paths no AI tool with the claimtag hook may open. One absolute path per line.\n" + strings.Join(uniq, "\n") + "\n"
+	body := "# Paths no AI tool with the claimtag hook may open. One absolute path per line.\n# A \"!\" in front takes a file with the logins of another program off the list.\n" + strings.Join(uniq, "\n") + "\n"
 	// In one step: a list cut short by a crash would protect less than the owner asked for.
 	target, _, err := writeTarget(change{path: file})
 	if err != nil {
@@ -341,6 +368,15 @@ func writeRegistered(file string, list []string) error {
 	if err := writeFile(target, []byte(body), 0o600); err != nil {
 		return err
 	}
-	fmt.Printf("%d registered path(s), besides the defaults\n", len(uniq))
+	off := 0
+	for _, l := range uniq {
+		if strings.HasPrefix(l, "!") {
+			off++
+		}
+	}
+	fmt.Printf("%d registered path(s), besides the defaults\n", len(uniq)-off)
+	if off > 0 {
+		fmt.Printf("%d taken off the list of files with logins of other programs\n", off)
+	}
 	return nil
 }

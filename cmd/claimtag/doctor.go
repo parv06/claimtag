@@ -216,7 +216,7 @@ func (d *doctor) hookSelfTest() {
 	})
 	out := hook.Run("claude-code", event, hook.Hint{Getenv: os.Getenv, Cwd: d.project}, noVault{}, p)
 	if strings.Contains(string(out.Stdout), `"deny"`) {
-		d.add("ok", fmt.Sprintf("the hook refuses a read of ~/.ssh (self-test); %d path(s) are protected", len(p.Protected)), "")
+		d.add("ok", fmt.Sprintf("the hook refuses a read of ~/.ssh (self-test); %d path(s) are protected, and %d with logins of other programs", len(p.Protected), len(p.Logins)), "")
 		return
 	}
 	d.add("fail", "the hook did not refuse a read of ~/.ssh in the self-test", "This is a bug in claimtag: please report it with the output of 'claimtag doctor --json'.")

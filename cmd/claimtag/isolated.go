@@ -246,7 +246,7 @@ func projectFolder(p hook.Policy, dir string) (string, error) {
 		rel, err := filepath.Rel(of, path)
 		return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 	}
-	for _, prot := range p.Protected {
+	for _, prot := range slices.Concat(p.Protected, p.Logins) {
 		if inside(dir, prot) {
 			return "", fmt.Errorf("%s is a protected place, and is not given to a tool", prot)
 		}

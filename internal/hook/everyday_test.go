@@ -18,6 +18,8 @@ import (
 func TestEverydayCommands(t *testing.T) {
 	home, project, _ := testHome(t)
 	policy := NewPolicy(home, nil) // nothing visible in the home folder is protected
+	fillLogins(t, home)
+	full := NewPolicy(home, nil)
 	os.Remove(filepath.Join(project, "innocent"))
 	near := filepath.Join(home, "app")
 	os.MkdirAll(filepath.Join(near, "src"), 0o700)
@@ -37,12 +39,20 @@ func TestEverydayCommands(t *testing.T) {
 			if d := Decide(ev, &fakeVault{}, policy); d.Deny {
 				t.Errorf("in %s: %s\n    %s", where, command, d.Reason)
 			}
+			if where == "the home folder" && (strings.Contains(command, ".npmrc") || strings.Contains(command, " .g*")) {
+				continue // that is ~/.npmrc or ~/.git-credentials there
+			}
+			if d := Decide(ev, &fakeVault{}, full); d.Deny {
+				t.Errorf("in %s, with logins in the home folder: %s\n    %s", where, command, d.Reason)
+			}
 		}
 		// The same text as code, for a tool that is not known.
 		ev := Event{Kind: PreTool, Cwd: near}
 		toolEvent(&ev, "mcp__x__run", map[string]any{"code": text, "query": text, "sql": text, "note": text})
-		if d := Decide(ev, &fakeVault{}, policy); d.Deny && !walksHere.MatchString(command) {
-			t.Errorf("as code: %s\n    %s", command, d.Reason)
+		for _, p := range []Policy{policy, full} {
+			if d := Decide(ev, &fakeVault{}, p); d.Deny && !walksHere.MatchString(command) {
+				t.Errorf("as code: %s\n    %s", command, d.Reason)
+			}
 		}
 	}
 }
@@ -275,7 +285,9 @@ func TestWild(t *testing.T) {
 // An AI tool gives a hook some seconds, and many tools run the call when the
 // time is up. So no text may keep the hook busy, also one built to do that.
 func TestNoTextTakesLong(t *testing.T) {
-	home, project, policy := testHome(t)
+	home, project, _ := testHome(t)
+	fillLogins(t, home) // more than any machine has
+	policy := NewPolicy(home, []string{filepath.Join(home, "vaults")})
 	os.Remove(filepath.Join(project, "innocent"))
 	size := 128 << 10 // the longest argument that Linux lets a program have
 	if raced || backslashes {
@@ -760,6 +772,48 @@ ls ~/.local/bin/*
 cat ~/.gitconfig
 cat ~/.npmrc.example
 echo .aws >> .gitignore
+cat .npmrc
+cat packages/app/.npmrc
+echo "registry=https://registry.npmjs.org/" > .npmrc
+cp .npmrc .npmrc.bak && cp .npmrc packages/app/
+cp .npmrc ~/backup/
+git add .npmrc .gitignore
+grep -rn registry --include=.npmrc src
+cd "$(git rev-parse --show-toplevel)" && cat .npmrc
+cd "$DIR" && cat .npmrc
+cd packages/app && npm install --userconfig .npmrc
+docker build --secret id=npmrc,src=.npmrc .
+node -e "console.log(require('fs').readFileSync('.npmrc', 'utf8'))"
+npm config list && npm config get registry
+gh auth status && gh pr list
+git config --global credential.helper store
+ls ~/.cargo/bin
+ls -R ~/.cargo/registry/src | head
+grep -rn "fn main" ~/.cargo/registry/src
+rg derive ~/.cargo
+find ~/.cargo -name '*.rs' | head
+ls ~/.config && ls -la ~/.config/gh
+ls ~/.claude ~/.codex
+find ~/.claude -name '*.md' | head
+grep -rl hooks ~/.claude
+cat ~/.claude/settings.json ~/.codex/config.toml
+cp -r ~/.claude/skills .claude/
+cat ~/.gitconfig
+tail -5 ~/.bashrc ~/.zshrc
+echo 'export PATH="$HOME/bin:$PATH"' >> ~/.bashrc
+echo .bash_history >> .gitignore
+echo .netrc >> .gitignore
+history | tail
+gpg --list-keys && ls ~/.gnupg
+az account show
+kubectl --kubeconfig ~/.kube/config get pods
+KUBECONFIG=$HOME/.kube/config helm list
+cat ~/.docker/config.json
+mysql --defaults-file=~/.my.cnf -e 'show tables'
+curl -n https://example.com/x
+rm -rf ~/.cache/*
+du -sh ~/.cache ~/.cargo
+pass ls
 echo '/.aws' >> .gitignore
 echo ".ssh/" >> .dockerignore
 git commit -m 'ignore .ssh and .aws'

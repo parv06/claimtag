@@ -300,6 +300,8 @@ type reading struct {
 	// away is set when the text speaks of another folder than the one it runs
 	// in: see elsewhere.
 	away bool
+	// code is set when the text asks for the home folder as a program does.
+	code bool
 }
 
 // elsewhere reports whether a text shows that it is about another folder than
@@ -531,6 +533,17 @@ func (p Policy) reachFrom(dir string, tail []string, budget *int, how reading) s
 			return prot
 		}
 	}
+	if !how.namesOnly {
+		for _, prot := range p.Logins {
+			if !under(prot, dir) || how.home && p.logins.usual[prot] && !how.code {
+				continue
+			}
+			rel := splitPath(prot[len(dir):])
+			if how.canMatch(tail, rel) && !p.sweeps(dir, tail[:min(len(tail), len(rel))]) {
+				return prot
+			}
+		}
+	}
 	return p.throughLinks(dir, tail, budget, how)
 }
 
@@ -713,7 +726,7 @@ func (p Policy) fromHome(piece string, how reading) string {
 		return ""
 	}
 	rest := strings.Join(parts, string(filepath.Separator))
-	if prot := p.protects(filepath.Join(p.Home, rest)); prot != "" {
+	if prot := p.guess(rest, how); prot != "" {
 		return prot
 	}
 	if hasMeta(rest) {

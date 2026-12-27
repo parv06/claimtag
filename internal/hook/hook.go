@@ -129,6 +129,9 @@ type Vault interface {
 type Policy struct {
 	Home      string
 	Protected []string // absolute paths, with every link in them followed
+	// Logins are the files in which other programs keep logins: see logins.go.
+	Logins []string
+	logins *loginIndex
 
 	// realHome is Home with every link in it followed, when that is another
 	// path (a home folder on a second disk, /var and /private/var on macOS).
@@ -228,6 +231,9 @@ func NewPolicy(home string, registered []string) Policy {
 		}
 	}
 	sort.Strings(p.Protected)
+	if home != "" {
+		p.addLogins(registered)
+	}
 	return p
 }
 
@@ -310,7 +316,7 @@ func (p Policy) protects(abs string) string {
 			return prot
 		}
 	}
-	return ""
+	return p.logins.covers(abs)
 }
 
 // Real follows every link in a path as far as the path exists. The protected
@@ -425,7 +431,7 @@ func (p Policy) lineReaches(r *reader, l *lexer, cmds []simple, text, cwd string
 			text = rest
 		}
 	}
-	r.said, r.how = nil, reading{shell: true, hidden: backslashes || dotGlob(text), away: p.elsewhere(text)}
+	r.said, r.how = nil, reading{shell: true, hidden: backslashes || dotGlob(text), away: p.elsewhere(text), code: asksForHome.MatchString(text)}
 	r.next = []inner{{cmds: cmds, at: cwd, how: r.how}}
 	if slices.ContainsFunc(cmds, func(c simple) bool { return c.cut }) {
 		whole := lexer{comments: l.comments, whole: true}
@@ -450,7 +456,7 @@ func (p Policy) textNames(text, cwd string, r *reader) string {
 		for _, v := range homeVariables() {
 			text = strings.ReplaceAll(text, v, p.Home)
 		}
-		r = &reader{p: p, left: maxWords, how: reading{away: p.elsewhere(text)}}
+		r = &reader{p: p, left: maxWords, how: reading{away: p.elsewhere(text), code: asksForHome.MatchString(text)}}
 	}
 	r.how.shell = true
 	// 2. The pieces a simpler reading gives: the text cut at every character
@@ -479,6 +485,13 @@ func (p Policy) textNames(text, cwd string, r *reader) string {
 	// other characters: in the text as written, and as a shell reads it.
 	said := strings.Join(r.said, " ")
 	for _, text := range []string{text, said, unset(text), unset(said)} {
+		// On macOS and Windows the text is compared without regard to case,
+		// and on Windows without regard to which slash is used. norm keeps
+		// every character in its place, so positions in text stay valid.
+		text := norm(text)
+		if prot := p.logins.in(text, p.homes()); prot != "" {
+			return prot
+		}
 		for _, prot := range p.Protected {
 			forms := []string{prot}
 			if rel, ok := p.HomeRel(prot); ok {
@@ -488,27 +501,28 @@ func (p Policy) textNames(text, cwd string, r *reader) string {
 					forms = append(forms, filepath.Join(p.Home, filepath.FromSlash(rel)))
 				}
 			}
-			// On macOS and Windows the text is compared without regard to case,
-			// and on Windows without regard to which slash is used. norm keeps
-			// every character in its place, so positions in text stay valid.
-			text := norm(text)
 			for _, f := range forms {
-				f = norm(f)
-				for from := 0; ; {
-					i := strings.Index(text[from:], f)
-					if i < 0 {
-						break
-					}
-					end := from + i + len(f)
-					if end == len(text) || !isNameByte(text[end]) {
-						return prot
-					}
-					from = end
+				if spelledIn(text, norm(f)) {
+					return prot
 				}
 			}
 		}
 	}
 	return ""
+}
+
+// spelledIn reports whether a path stands in a text, and not as the beginning of
+// a longer name.
+func spelledIn(text, path string) bool {
+	for from := 0; ; {
+		i := strings.Index(text[from:], path)
+		if i < 0 {
+			return false
+		}
+		if from += i + len(path); from == len(text) || !isNameByte(text[from]) {
+			return true
+		}
+	}
 }
 
 // reader goes through a command line the way a shell would.
@@ -565,7 +579,7 @@ func (r *reader) read(line inner) (prot, from string) {
 					if r.disk(at) {
 						prot = p.wordTouches(piece, at, how)
 					} else {
-						prot = p.byText(piece, at)
+						prot = p.byText(piece, at, how)
 					}
 					if prot != "" {
 						return prot, ""
@@ -693,6 +707,9 @@ func (r *reader) tree(words, names []string, at string, here bool) (prot, root s
 	}
 	for _, root := range roots {
 		if prot := r.p.holds(root); prot != "" {
+			return prot, root
+		}
+		if prot := r.p.carries(words, root); prot != "" {
 			return prot, root
 		}
 	}
@@ -827,7 +844,7 @@ func pieces(word string) []string {
 
 // byText is wordTouches without a look at the disk, for the words of a
 // command that come after maxWords: links and wildcards are not followed.
-func (p Policy) byText(w, cwd string) string {
+func (p Policy) byText(w, cwd string, how reading) string {
 	if w == "" || len(w) > maxWord {
 		return ""
 	}
@@ -835,7 +852,7 @@ func (p Policy) byText(w, cwd string) string {
 		return prot
 	}
 	if p.Home != "" && !filepath.IsAbs(w) && !strings.HasPrefix(w, "~") {
-		return p.protects(filepath.Clean(filepath.Join(p.Home, w)))
+		return p.guess(w, how)
 	}
 	return ""
 }
@@ -850,7 +867,7 @@ func (p Policy) wordTouches(w, cwd string, how reading) string {
 	}
 	// A path written from the home folder without saying so: .ssh/id_ed25519
 	if p.Home != "" && !inFull(w) {
-		if prot := p.protects(filepath.Clean(filepath.Join(p.Home, w))); prot != "" && !how.here(w, cwd) {
+		if prot := p.guess(w, how); prot != "" && !how.here(w, cwd) {
 			return prot
 		}
 		if hasMeta(w) {
