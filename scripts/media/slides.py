@@ -726,10 +726,10 @@ def others(docs, shots):
          "for the files of a commit, for its message, and for everything that a push would send", "the version control hooks with real git, Git LFS, Mercurial and Subversion", "The browser extension has Playwright tests against a real vault.",
          "A tool that lets you set no address for the service of its model has no gate.", "**Clipboard (Linux).**", "**Key files that cannot be masked (Linux, optional).**")
     said(docs, s.title, "plays a theft from inside the isolated run")
-    said(docs, s.title, "Tried with the real Claude Code, Codex and Gemini CLI.", "Tried with the three tools and a stand-in for a model that was talked into stealing.", file="docs/THREAT-MODEL.md")
+    said(docs, s.title, "Tried with the real Claude Code, Codex, Gemini CLI, OpenCode, Kilo Code and Cline.", "Tried with the three tools and a stand-in for a model that was talked into stealing.", file="docs/THREAT-MODEL.md")
     rows = [("Where", "What stands there", "Tried with"),
-            ("Gate", "Takes the secrets out of what an AI tool sends to its model", "Claude Code, Codex and Gemini CLI, with a stand-in for the model"),
-            ("Container", "An AI tool without a network: only the gate and the hosts you bound. Linux, with Docker", "The same three, and a theft played from inside"),
+            ("Gate", "Takes the secrets out of what an AI tool sends to its model", "The same six tools, with a stand-in for the model"),
+            ("Container", "An AI tool without a network: only the gate and the hosts you bound. Linux, with Docker", "Claude Code, Codex and Gemini CLI, and a theft played from inside"),
             ("Chat sites", "The browser extension masks a secret, or asks you about it", "Chromium, on a test page. No real chat site"),
             ("Version control", "Stops a commit with a secret in it, and with git also a push", "Git, Mercurial and Subversion"),
             ("Editors", "Marks a secret and puts in its mask", "VS Code and IntelliJ IDEA")]
