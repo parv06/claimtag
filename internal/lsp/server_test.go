@@ -179,6 +179,14 @@ func (e *editor) notify(method string, params any) {
 	e.send(map[string]any{"method": method, "params": params})
 }
 
+// listen reads what the server writes. A message that never comes is a failure
+// after a while, and not a test that stands still.
+func listen(t *testing.T, out *io.PipeReader) *reader {
+	late := time.AfterFunc(patience(10*time.Second), func() { out.Close() })
+	t.Cleanup(func() { late.Stop() })
+	return newReader(out)
+}
+
 // next is the next message of the server.
 func (e *editor) next() map[string]any {
 	e.t.Helper()
@@ -702,35 +710,46 @@ func TestStatusForAPlugin(t *testing.T) {
 	outR, outW := io.Pipe()
 	go func() { Serve(inR, outW, Options{Ask: v.ask}); outW.Close() }()
 	defer inW.Close()
-	r := newReader(outR)
+	r := listen(t, outR)
 	say := func(text string) { inW.Write(frame([]byte(text))) }
+	// An open file is looked at again while the question is answered, so its
+	// marks can come before the answer. What was not asked for yet is kept.
+	var early []string
 	hear := func(want string) {
 		t.Helper()
-		for {
-			body, err := r.next()
-			if err != nil {
-				t.Fatalf("the server ended before it said %s", want)
+		for i := 0; ; i++ {
+			if i == len(early) {
+				body, err := r.next()
+				if err != nil {
+					t.Fatalf("the server did not say %s: %v", want, err)
+				}
+				if strings.Contains(string(body), "window/showMessage") {
+					t.Errorf("the plugin shows that by itself: %s", body)
+				}
+				early = append(early, string(body))
 			}
-			if strings.Contains(string(body), "window/showMessage") {
-				t.Errorf("the plugin shows that by itself: %s", body)
-			}
-			if strings.Contains(string(body), want) {
+			if strings.Contains(early[i], want) {
+				early = slices.Delete(early, i, i+1)
 				return
 			}
 		}
+	}
+	change := func(state string) {
+		early = nil // what was said until now does not count for the new state
+		v.set(state)
 	}
 	say(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"initializationOptions":{"showsStatus":true},"capabilities":{}}}`)
 	hear(`"id":1`)
 	say(`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///x","version":1,"text":"` + stripe + `"}}}`)
 	hear(`"params":{"state":"locked"}`)
-	v.set(vaultOpen)
+	change(vaultOpen)
 	say(`{"jsonrpc":"2.0","id":2,"method":"claimtag/status"}`)
 	hear(`"result":{"state":"open","secrets":2}`)
 	hear(`claimtag.original`) // the open file was looked at again
-	v.set(vaultLocked)
+	change(vaultLocked)
 	say(`{"jsonrpc":"2.0","id":3,"method":"claimtag/status"}`)
 	hear(`"params":{"state":"locked"}`)
-	v.set(vaultDown)
+	change(vaultDown)
 	say(`{"jsonrpc":"2.0","id":4,"method":"claimtag/status"}`)
 	hear(`"result":{"state":"down","secrets":0}`)
 }
@@ -853,7 +872,7 @@ func TestTheConversation(t *testing.T) {
 	outR, outW := io.Pipe()
 	ended := make(chan error, 1)
 	go func() { ended <- Serve(inR, outW, Options{Ask: v.ask}); outW.Close() }()
-	r := newReader(outR)
+	r := listen(t, outR)
 	say := func(text string) {
 		t.Helper()
 		if _, err := inW.Write(frame([]byte(text))); err != nil {
@@ -928,12 +947,12 @@ func TestASlowEditor(t *testing.T) {
 	outR, outW := io.Pipe()
 	ended := make(chan error, 1)
 	go func() { ended <- Serve(inR, outW, Options{Ask: v.ask}); outW.Close() }()
+	r := listen(t, outR)
 	inW.Write(frame([]byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}`)))
 	for i := 0; i < 300; i++ {
 		inW.Write(frame([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"nothing"}`, i+2))))
 	}
 	inW.Write(frame([]byte(`{"jsonrpc":"2.0","id":999,"method":"shutdown"}`)))
-	r := newReader(outR)
 	for i := 1; i <= 302; i++ {
 		body, err := r.next()
 		if err != nil {
