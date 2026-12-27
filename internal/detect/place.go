@@ -30,6 +30,8 @@ type place struct {
 	named    bool // it is a file, and its name is known
 	is       Extent
 	personal bool // the numbers of people are looked for, too
+	// unnumbered says that the numbers before its lines were taken off.
+	unnumbered bool
 }
 
 // form is a way of writing logins that one program has for itself.

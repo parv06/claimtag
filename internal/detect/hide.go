@@ -108,7 +108,18 @@ func (h Hidden) String() string {
 	return fmt.Sprintf("[hidden by claimtag: %s (%d)]", h.Name, h.Number)
 }
 
-var standInForm = regexp.MustCompile(`\[hidden by claimtag: [^\[\]()\n]{1,60} \(\d{1,6}\)\]`)
+var (
+	standInForm = regexp.MustCompile(`\[hidden by claimtag: [^\[\]()\n]{1,60} \(\d{1,6}\)\]`)
+	noteFirst   = regexp.MustCompile(`^` + standInForm.String())
+)
+
+// noteAt returns the length of the stand-in that a text begins with, or 0.
+func noteAt(text []byte) int {
+	if len(text) == 0 || text[0] != '[' {
+		return 0
+	}
+	return len(noteFirst.Find(text[:min(len(text), 100)])) // no stand-in is longer
+}
 
 // HoldsStandIn says whether a text holds a stand-in that a Hider wrote.
 // Whoever writes such a text into a file overwrites the value it stands for.

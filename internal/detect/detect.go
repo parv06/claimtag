@@ -218,6 +218,9 @@ type search struct {
 	decoded bool // the text was written in an encoding inside another one
 	out     []Find
 	columns []column // names that may stand at the top of a column, for table
+	// listings are the parts with a number before each line. They have been
+	// judged without the numbers.
+	listings []listing
 
 	// How far each rule has read. A rule that looks ahead does not start
 	// again inside what it has seen, so that a text of nothing but
@@ -230,6 +233,9 @@ func (s *search) add(rule, name, under string, sure Sure, start, end int) {
 	if s.practice && sure > Possible {
 		sure = Possible
 	}
+	if start < end && noteAt(s.text[start:]) > 0 {
+		return // hidden before. It may be the first word only, where a rule expects a value without spaces
+	}
 	if len(s.out) < maxFinds && start < end {
 		s.out = append(s.out, Find{Rule: rule, Name: name, Under: under, Sure: sure, Start: start, End: end})
 	}
@@ -237,6 +243,15 @@ func (s *search) add(rule, name, under string, sure Sure, start, end int) {
 
 func look(text []byte, p place, decoded bool, depth int, left *int) []Find {
 	s := &search{text: text, place: p, decoded: decoded}
+	if !decoded && !p.joined && !p.unnumbered && p.kind != kindLock && texty(text) {
+		s.listings = listings(text, p.named)
+		for _, l := range s.listings {
+			s.unnumbered(l, depth, left)
+			if len(l.lines) > 1 && p.form == 0 && len(bytes.TrimSpace(text[:l.from])) == 0 && len(bytes.TrimSpace(text[l.to:])) == 0 {
+				return s.out // that was all
+			}
+		}
+	}
 	formats := rules.Detect
 	if p.joined {
 		formats = rules.DetectJoined

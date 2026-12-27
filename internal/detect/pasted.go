@@ -24,7 +24,7 @@ func (s *search) pasted(left *int) {
 	}
 	s.judge(place{kind: kindEnv}, s.settings(), left)
 	for _, a := range s.attached() {
-		s.judge(lent(a.Name), a.Lines, left)
+		s.judge(fileOf(a), a.Lines, left)
 	}
 	s.shown(left)
 }
@@ -36,9 +36,8 @@ func (s *search) shown(left *int) {
 	var kinds []place
 	lines := map[place][]Line{}
 	for _, f := range ShownIn(s.text, loginFiles, HoldsLogins) {
-		p := lent(f.Name)
-		if len(f.Lines) <= 3 && secretFile(f.Name) {
-			p.is = Secret
+		p := fileOf(f)
+		if p.is == Secret {
 			s.judge(p, f.Lines, left)
 			continue
 		}
@@ -62,6 +61,15 @@ func lent(name string) place {
 func HoldsLogins(name string) bool {
 	p := placeOf(name)
 	return !p.practice && (p.kind == kindEnv || p.form != 0)
+}
+
+// fileOf is lent, and knows a file with one secret and nothing else.
+func fileOf(f Shown) place {
+	p := lent(f.Name)
+	if len(f.Lines) <= 3 && secretFile(f.Name) {
+		p.is = Secret
+	}
+	return p
 }
 
 // judge looks at lines of the text as if they were those of one file.
@@ -196,6 +204,9 @@ func (s *search) together(end, start int) bool {
 // quotation mark, or before the next space.
 func (s *search) valueEnd(from, end int) int {
 	t := s.text
+	if n := noteAt(t[from:end]); n > 0 {
+		return from + n
+	}
 	if from < end && isQuote(t[from]) {
 		if q := bytes.IndexByte(t[from+1:end], t[from]); q >= 0 {
 			return from + 1 + q + 1
@@ -322,9 +333,18 @@ func (s *search) fileLine(from, to int) (h fileLine, ok bool) {
 	return h, false
 }
 
-// lineNumber is what a tool puts before each line of a file.
-var lineNumber = regexp.MustCompile(`^[ \t]*\d{1,6}[ \t]*(?:\t|→|\||:)[ \t]?`)
+// ofTheTool are lines that a tool adds to those of a file:
+//
+//	<path>.env</path>
+//	<type>file</type>
+//	<content>
+//	1: DB_PASSWORD=...
+//
+//	(End of file - total 1 lines)
+var ofTheTool = regexp.MustCompile(`^(?:<type>[a-z]+</type>|<[a-z_]*contents?>|\([A-Z][^()]* lines?\b[^()]*\))[ \t\r]*$`)
 
+// linesOf returns the lines of a file that a text holds from one place to another,
+// without the empty ones.
 func (s *search) linesOf(from, to int) (out []Line) {
 	for from < to {
 		end := to
@@ -333,10 +353,12 @@ func (s *search) linesOf(from, to int) (out []Line) {
 		}
 		line := s.text[from:end]
 		at := from
-		if n := lineNumber.FindIndex(line); n != nil {
-			at += n[1]
+		if _, begin, sign := lineNumbered(line); sign != 0 {
+			if at += begin; at < end && s.text[at] == ' ' {
+				at++
+			}
 		}
-		if strings.TrimSpace(string(s.text[at:end])) != "" {
+		if strings.TrimSpace(string(s.text[at:end])) != "" && !ofTheTool.Match(line) {
 			out = append(out, Line{at, end})
 		}
 		from = end + 1

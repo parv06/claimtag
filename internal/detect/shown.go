@@ -3,6 +3,8 @@ package detect
 import (
 	"bytes"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 
 	"claimtag/internal/literal"
@@ -16,6 +18,8 @@ import (
 //	==> config/.env <==               head and tail
 //	config/.env                       rg --heading, and the search tools of some AI tools, which
 //	3:DB_PASSWORD=...                 also write "File: " before the name and "Line 3: " or "L3: "
+//	config/.env:3:1                   Cline: line and column of a find, and the lines around it
+//	> 3: DB_PASSWORD=...
 //	+++ b/config/.env                 a diff, and the patches that an AI tool writes
 
 // Shown are the lines of one file in a text that shows several.
@@ -79,8 +83,20 @@ func ShownIn(text []byte, marks *literal.Set, want func(name string) bool) (out 
 		if as == 0 || as == InADiff && bytes.HasPrefix(text[from:], []byte("--- ")) && !bytes.HasPrefix(text[min(end+1, len(text)):], []byte("+++ ")) {
 			return true
 		}
+		found := 0
+		if as == Beside {
+			if found = aFind(text[from:end], rest, text[min(end+1, len(text)):]); found > 0 {
+				as = UnderAName
+			}
+		}
 		i := find(name, as)
 		if i < 0 {
+			return true
+		}
+		if found > 0 {
+			var lines []Line
+			lines, read = around(text, from, end+1, found)
+			out[i].Lines = append(out[i].Lines, lines...)
 			return true
 		}
 		if as == Beside {
@@ -128,6 +144,8 @@ var (
 	aroundFind = regexp.MustCompile(`^-\d{1,7}-`)
 	// what stands before a line below the name of its file
 	findLead = regexp.MustCompile(`^[ \t]*(?:\x1b\[[0-9;]*[A-Za-z])*(?:L|Line )?\d{1,7}(?:, Char \d{1,7})?(?:\x1b\[[0-9;]*[A-Za-z])*[ \t]*(?:[:|\t-]|→)[ ]?`)
+	// what Cline puts before a line around a find
+	aroundLead = regexp.MustCompile(`(?m)\A[> ] (\d{1,7}):(?: |\r?$)`)
 	// a search over the saved output of another: out.txt:5:/home/a/.env:3:TEXT
 	inside = []*regexp.Regexp{regexp.MustCompile(`^.+[:-]\d{1,7}[:-][ \t]*(\S.*)$`), regexp.MustCompile(`^..+:((?:/[^/]|~|[A-Za-z]:[/\\]).*)$`)}
 	inFull = regexp.MustCompile(`^(?:[/\\~]|\.\.?[/\\]|[A-Za-z]:[/\\])`)
@@ -266,6 +284,60 @@ func below(text []byte, from int, name string, as ShownAs) (lines []Line, end in
 		pos = to + 1
 	}
 	return lines, min(pos, len(text))
+}
+
+// aFind returns the number of the line that Cline has found, when heading is
+// NAME:LINE:COLUMN and nothing more, and lines around the find are below it.
+func aFind(heading []byte, rest int, below []byte) int {
+	column := bytes.TrimRight(heading[rest:], "\r")
+	if len(column) == 0 || len(column) > 7 || !digitsOnly(string(column)) || !aroundLead.Match(below[:min(len(below), 20)]) {
+		return 0
+	}
+	before := heading[:rest-1]
+	number, _ := strconv.Atoi(string(before[bytes.LastIndexByte(before, ':')+1:]))
+	return number
+}
+
+// around returns the lines around the find of Cline on line found. The heading
+// begins at from, and the lines below it at next. When ripgrep has searched, an
+// empty line follows each of them, and those before the find stand above the
+// heading.
+func around(text []byte, from, next, found int) (lines []Line, end int) {
+	// take adds a line if it has the number that is wanted, or any for 0.
+	take := func(start, end, want int) (number int) {
+		lead := aroundLead.FindSubmatchIndex(text[start:end])
+		if lead == nil {
+			return 0
+		}
+		number, _ = strconv.Atoi(string(text[start+lead[2] : start+lead[3]]))
+		if want > 0 && number != want {
+			return 0
+		}
+		lines = append(lines, trimmed(text, start+lead[1], end))
+		return number
+	}
+	if bytes.HasSuffix(text[:from], []byte("\n\n\n")) {
+		for to := from - 3; found > 1; found-- {
+			start := bytes.LastIndexByte(text[:to], '\n') + 1
+			if take(start, to, found-1) == 0 || !bytes.HasSuffix(text[:start], []byte("\n\n")) {
+				break
+			}
+			to = start - 2
+		}
+		slices.Reverse(lines)
+	}
+	for want := 0; next < len(text); {
+		if want > 0 && text[next] == '\n' {
+			next++
+		}
+		to := lineEnd(text, next)
+		number := take(next, to, want)
+		if number == 0 {
+			break
+		}
+		want, next = number+1, to+1
+	}
+	return lines, min(next, len(text))
 }
 
 // pathAgain says whether a line is one more path, as in a list of files.

@@ -22,6 +22,8 @@ func (s *search) alone() {
 	switch {
 	case s.is == Secret:
 		s.printed(from, to)
+	case s.inListing(from) && s.inListing(to-1) && len(s.listings) == 1:
+		return
 	case !bytes.ContainsAny(t[from:to], " \t\r\n"):
 		if v, ok := s.unnamed(from, to); !ok {
 			return
@@ -70,6 +72,10 @@ func (s *search) printed(from, to int) {
 			end = at + i
 		}
 		stop := at + len(bytes.TrimRight(s.text[at:end], " \t\r"))
+		if s.inListing(at) {
+			at = end + 1
+			continue
+		}
 		if line := s.text[at:stop]; !bytes.ContainsAny(line, " \t") && (len(line) == 0 || bytes.IndexByte([]byte("{[<#"), line[0]) < 0) {
 			if v, ok := s.unnamed(at, stop); ok && (n == 0 || random(v) || len(v) >= 32 && hexLike.MatchString(v)) {
 				s.add("bare-value", "a value that stands where a secret is kept", "", Likely, at, stop)

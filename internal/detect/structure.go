@@ -386,6 +386,9 @@ func (s *search) passwordFile() {
 		line := bytes.TrimRight(s.text[start:end], "\r")
 		parts := bytes.SplitN(line, []byte(":"), 5)
 		n := len(parts)
+		if s.inListing(start) && (n != 2 || bytes.HasPrefix(parts[1], []byte(" "))) {
+			n = 0 // judged without its number, which may end with a colon as well
+		}
 		if len(line) > 0 && line[0] != '#' && (n == 5 || s.form == formS3fs && (n == 2 || n == 3)) {
 			if sure := s.login(string(parts[n-2]), string(parts[n-1])); sure > 0 {
 				rule, name := "pgpass", "a password in a .pgpass entry"
