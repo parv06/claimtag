@@ -1,5 +1,6 @@
 // The fields of a page: what stands in them, and how to change it so that
 // the page's own editor notices.
+import { cleanHtml } from './clean-html';
 import { apply, inOrder, type Edit } from './edits';
 
 export type Field = HTMLElement;
@@ -188,11 +189,32 @@ export async function change(el: Field, list: Edit[]): Promise<boolean> {
   });
 }
 
-// insert puts text into a field at the cursor.
+// plainOnly says whether a field takes no formatted text where the cursor is:
+// by its kind, by contenteditable="plaintext-only", or by a style that says so.
+function plainOnly(el: Field): boolean {
+  if (plain(el)) return true;
+  const at = selectionIn(el)?.focusNode;
+  const inside = at && el.contains(at) ? (at instanceof Element ? at : at.parentElement) : null;
+  const place = inside ?? el;
+  if (place.closest<HTMLElement>('[contenteditable]')?.contentEditable === 'plaintext-only') return true;
+  return getComputedStyle(place).getPropertyValue('-webkit-user-modify') === 'read-write-plaintext-only';
+}
+
+// insert puts text into a field at the cursor. html is the same text with its
+// format, in the words of the page that it was copied from. That page may mean
+// harm, and insertHTML runs what the browser's own paste would take out. So it
+// never gets html itself, only what cleanHtml makes of it.
 export function insert(el: Field, text: string, html?: string) {
   el.focus();
   const doc = el.ownerDocument;
-  if (html && !plain(el) && doc.execCommand('insertHTML', false, html)) return;
+  if (html && !plainOnly(el)) {
+    try {
+      const clean = cleanHtml(html);
+      if (clean && doc.execCommand('insertHTML', false, clean)) return;
+    } catch {
+      /* a site can forbid it (Trusted Types): it gets the text without its format */
+    }
+  }
   if (doc.execCommand('insertText', false, text)) return;
   if (plain(el)) {
     el.setRangeText(text, el.selectionStart ?? el.value.length, el.selectionEnd ?? el.value.length, 'end');

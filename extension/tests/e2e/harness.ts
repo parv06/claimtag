@@ -33,6 +33,7 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>test chat</title>
 <iframe id="frame" width="400" height="60"></iframe>
 <textarea id="lines" rows="3"></textarea>
 <input id="pass" type="password"> <input id="amount" type="number">
+<div id="only" contenteditable="plaintext-only" style="border:1px solid;min-height:20px"></div>
 <script>
   window.got = { sent: [], files: [], pasted: [], early: [], seen: [] };
   const $ = (id) => document.getElementById(id);
@@ -245,8 +246,10 @@ export async function start(opts: { vault: boolean; bridge?: 'silent' | 'broken'
     for (const s of fixtures.secrets) claimtag(env, ['add', s.name], s.value + '\n');
   }
 
-  const server: Server = createServer((_req, res) => {
-    res.writeHead(200, { 'content-type': 'text/html' });
+  const server: Server = createServer((req, res) => {
+    // A site can forbid that HTML is made out of a text.
+    const strict = req.url === '/strict' ? { 'content-security-policy': "require-trusted-types-for 'script'" } : {};
+    res.writeHead(200, { 'content-type': 'text/html', ...strict });
     res.end(PAGE);
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -259,7 +262,9 @@ export async function start(opts: { vault: boolean; bridge?: 'silent' | 'broken'
       headless: true,
       // The last one lets a test press the extension's button.
       args: [`--disable-extensions-except=${extensionDir}`, `--load-extension=${extensionDir}`, '--enable-unsafe-extension-debugging'],
-      env: { ...process.env, ...env }, // the bridge inherits CLAIMTAG_HOME from the browser
+      // The bridge inherits CLAIMTAG_HOME from the browser. Without a screen
+      // the browser has a clipboard of its own, and cannot reach the machine's.
+      env: { ...process.env, ...env, DISPLAY: '', WAYLAND_DISPLAY: '' },
     });
   const context = await launch();
   const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
@@ -381,10 +386,12 @@ export async function dropText(page: Page, selector: string, text: string) {
 
 // reallyDrop has the browser itself drop text or files on a part of the page,
 // so that it does its own part of the work, too.
-export async function reallyDrop(page: Page, selector: string, what: { text?: string; files?: string[] }) {
+export async function reallyDrop(page: Page, selector: string, what: { text?: string; html?: string; files?: string[] }) {
   const box = (await page.locator(selector).boundingBox())!;
   const cdp = await page.context().newCDPSession(page);
-  const items = what.text === undefined ? [] : [{ mimeType: 'text/plain', data: what.text }];
+  const items = [];
+  if (what.text !== undefined) items.push({ mimeType: 'text/plain', data: what.text });
+  if (what.html !== undefined) items.push({ mimeType: 'text/html', data: what.html });
   const at = { x: box.x + 5, y: box.y + 5, data: { items, files: what.files ?? [], dragOperationsMask: 1 } };
   for (const type of ['dragEnter', 'dragOver', 'drop'] as const) await cdp.send('Input.dispatchDragEvent', { type, ...at });
   await cdp.detach();

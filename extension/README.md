@@ -15,6 +15,8 @@ Enter, and a click anywhere outside the field, wait while a changed text is chec
 
 The page is given a paste or a file only after the check, and then in a form with the masks in it. The original is in nothing that the page can read. The exceptions are fields for a password or a number: they are left alone.
 
+Many sites do something of their own with a paste. Where a site leaves it to the browser, claimtag puts the text in. In a field for formatted text it keeps bold and italic type, headings, lists, tables, code and the addresses of links; colours, sizes and pictures stay behind. The page that you copied from decides what stands on the clipboard as formatted text, and it could hide a script in it. So claimtag takes over none of it as it is, and makes it anew from a short list (`lib/clean-html.ts`).
+
 **What looks like a secret** is found by the same search that guards the AI tools and commits ([docs/DETECTION.md](../docs/DETECTION.md)): keys of well-known services, passwords under a name or inside an address, private keys, and more. It runs inside the extension, as a WebAssembly module built from this repository, so it works with no vault on the machine. If a browser refuses WebAssembly, well-known key formats are still found, and the popup says so.
 
 **The secrets in your vault** are found when `claimtagd` is running and unlocked, and the bridge is set up:
