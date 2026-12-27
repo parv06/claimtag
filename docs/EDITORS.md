@@ -64,6 +64,11 @@ The plugin in [editors/vscode](../editors/vscode/README.md) starts `claimtag lsp
 and needs no settings: `code --install-extension claimtag-vscode.vsix`. It was run inside
 VS Code 1.151.1 on Linux, with a real vault (`packaging/test-vscode.sh`).
 
+To have the masks go in on every save, turn on the plugin's own setting
+`claimtag.maskOnSave`. It is off at first. The plugin looks at the file again after the
+save: if VS Code wrote it before the masks were in, it is saved once more. The JetBrains
+plugin has the same as *Tools | Claimtag | Masks on Every Save*.
+
 ## Settings for other editors
 
 `claimtag` has to be installed and on the `PATH` of the editor. An editor that is

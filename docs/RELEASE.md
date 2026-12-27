@@ -18,6 +18,8 @@ No release has been made yet, so the release workflow has never run on GitHub. I
 - [ ] `packaging/test-postgres.sh` passes. It needs Docker, `psql` and `openssl`: it starts PostgreSQL in a throwaway container with a test certificate and runs queries, cancels, refusals and the password guard through the broker.
 - [ ] `packaging/test-units.sh`, `packaging/test-guard.sh`, `packaging/test-clipboard.sh`, `packaging/test-tpm.sh` and `packaging/test-vcs.sh` pass. They need Docker too.
 - [ ] `packaging/test-clipboard-gnome.sh` passes on a machine that has GNOME Shell. It starts a second GNOME Shell without a screen, with a home folder and message buses of its own, and runs the clipboard commands against the window manager's keeper of the clipboard.
+- [ ] `packaging/test-agents.sh`, `packaging/test-isolation.sh`, `packaging/test-vscode.sh` and `packaging/test-jetbrains.sh` pass. They need Docker and the programs that they are about: Claude Code, Codex and Gemini CLI, VS Code, and the IDE that Gradle fetches for the plugin's build.
+- [ ] `packaging/test-shells.sh 300 SEED` passes with a seed that has not been used yet.
 - [ ] `scripts/repro-check.sh` says "the same".
 
 ## Cutting a release
@@ -55,11 +57,17 @@ The draft holds the npm package and the wheels as files. It uploads them nowhere
 | PyPI | `packaging/build-packages.py` | `dist/pypi/*.whl` | `twine upload dist/pypi/*.whl` |
 | Claude Code plugin | nothing to build | `plugins/claude-code/`, `.claude-plugin/marketplace.json` | users add the repository as a marketplace |
 | Codex plugin | nothing to build | `plugins/codex/`, `.agents/plugins/marketplace.json` | users add the repository as a marketplace |
-| Chrome | `npm run package` in `extension/` | `.output/claimtag-extension-<v>-chrome.zip` | Chrome Web Store (a one-time developer fee) |
+| Chrome | `npm run package` in `extension/`, which needs Go as well as Node.js | `.output/claimtag-extension-<v>-chrome.zip` | Chrome Web Store (a one-time developer fee) |
 | Edge | the same | `…-edge.zip` | Microsoft Edge Add-ons |
-| Firefox | the same | `…-firefox.zip` and `…-sources.zip` | addons.mozilla.org, which asks for the sources zip |
+| Firefox | the same | `…-firefox.zip` and `…-sources.zip` | addons.mozilla.org, which asks for the sources too: see below |
 | VS Code | `npm run package` in `editors/vscode/` | `claimtag-vscode.vsix` | Visual Studio Marketplace and Open VSX |
 | JetBrains | `./gradlew buildPlugin` in `editors/jetbrains/` | `build/distributions/claimtag-jetbrains-<v>.zip` | JetBrains Marketplace, which signs and reviews |
+
+**The sources for Firefox.** Mozilla's reviewers [build the extension again](https://extensionworkshop.com/documentation/publish/source-code-submission/) from the sources that you send, and compare. `…-sources.zip` is not enough for that: it holds the folder `extension/` only, and the search for unknown secrets, which the extension carries as WebAssembly, is made from Go code outside it (`cmd/claimtag-engine` and the packages that it uses). Send the whole repository at the tag instead:
+
+    git archive --format=zip -o claimtag-0.1.0-source.zip v0.1.0
+
+and write into the form what to do with it: Go in the version that `go.mod` names, Node.js 24, then `npm ci && npm run package` in `extension/`.
 
 The npm package and the wheels take the version given to `build-packages.py`. The programs inside take theirs from the git tag, so tag first, then build, and the two agree.
 

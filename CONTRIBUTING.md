@@ -12,18 +12,21 @@ Thank you for looking. This is a small project with a narrow promise, so a few r
 1. **Fake secrets only.** Tests and examples use values that carry `FAKE` or `EXAMPLE`. Never a real key, not even a revoked one.
 2. **Cryptography only from the Go standard library and `golang.org/x/crypto`.** Nothing home-made. A change to the construction changes `docs/CRYPTO.md` in the same commit.
 3. **An original never appears** in an environment variable, a command-line argument, a log line, an error message or test output. The end-to-end tests scan for this.
-4. **No network code** except the broker's upstream call. No telemetry.
+4. **No new way out.** Only the broker and its gates (`internal/broker`) open a connection to another machine. No telemetry, no look for updates, no trying out of a key at its provider.
 5. **Do not weaken a test to make it pass.** If a test is wrong, say why in the pull request.
 6. **Say what a feature cannot do.** A new protection comes with its limits in `docs/THREAT-MODEL.md` or `docs/INTEGRATIONS.md`.
 
 ## Checks
 
+    go build -o bin/ ./cmd/...
     go vet ./... && go test -race ./... && go test -race -tags e2e ./e2e/
-    (cd extension && npm test)
-    (cd editors/vscode && npm test)
+    (cd extension && npm ci && npx playwright install chromium && npm test)
+    (cd editors/vscode && npm ci && npm test)
     (cd editors/jetbrains && ./gradlew test)
 
-These need Docker, and the program that they are about. They run in containers without a network, with empty profiles and fake secrets, and touch none of your own settings. GitHub does not run them, so run the one that belongs to your change:
+Build first: the tests of the extension and of the editor plugins start the programs in `bin/`. The extension itself needs Go too, because the search that it carries is written in it. `make test` runs all of it but the download of Playwright's browser.
+
+The scripts in the table below need Docker, and the program that they are about. They run in containers without a network, with empty profiles and fake secrets, and touch none of your own settings. GitHub does not run them, so run the one that belongs to your change:
 
 | Script | What it runs |
 | --- | --- |
