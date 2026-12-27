@@ -486,6 +486,12 @@ var openedAfterAll = []string{
 	// a shell that is typed into passes over the line with the mistake
 	"&'\ngrep -r 'x y' ~",
 	"echo a) '\ngrep -r 'x y' ~",
+	// zsh ends a group at a "}" that stands alone, and not at one behind a "("
+	`{ echo -r; echo x; echo ~; alias e= } | xargs grep`,
+	`{echo -r x ~;a= }|xargs grep`,
+	`{ echo -r x ~; echo a } | xargs grep`,
+	`grep -r x<<<(} >l ~`,
+	`grep -r x <<< (a}b >l ~`,
 	";; \"\ngrep -r 'x y' ~ # \"",
 	"echo !zz '\ngrep -r 'x y' ~",
 	"&'\n&\"\ngrep -r 'x y' ~",
