@@ -178,7 +178,16 @@ func TestPluginsAsk(t *testing.T) {
 	body, _ := json.Marshal(m{"model": "x", "messages": []m{{"role": "user", "content": "use " + original}, {"role": "assistant", "content": "ok"}}})
 	answer = ask("opencode", m{"event": "request", "body": string(body), "type": "application/json"})
 	has("opencode", answer, "body", "use "+mask)
+	// As it comes, Cline has the model write a summary of a long conversation, in a
+	// request that no plugin sees. So one with a secret in it stops, until Cline is
+	// set to cut it by itself.
 	messages := []m{{"role": "user", "content": []m{{"type": "text", "text": "use " + original}}}}
+	answer = ask("cline", m{"event": "request", "messages": messages, "system": "be good"})
+	has("cline", answer, "deny", "Truncation")
+	has("cline", answer, "deny", mask)
+	settings := filepath.Join(w.home, ".cline", "data", "settings")
+	os.MkdirAll(settings, 0o755)
+	os.WriteFile(filepath.Join(settings, "global-settings.json"), []byte(`{"compactionStrategy": "basic"}`), 0o600)
 	answer = ask("cline", m{"event": "request", "messages": messages, "system": "be good"})
 	has("cline", answer, "messages", "use "+mask)
 	if _, changed := answer["system"]; changed {
