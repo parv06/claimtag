@@ -28,6 +28,7 @@ import subprocess
 import sys
 import termios
 import time
+import zlib
 
 from standin import Standin
 
@@ -200,12 +201,13 @@ def judge(standin):
     return [name for name, value in SECRETS if value in text], text
 
 
-def type_lines(command, env, standin, lines, ready, wait=3.5):
+def type_lines(command, env, standin, lines, ready, wait=3.5, slow=False):
     """Types lines into the window of a tool. Returns for each line how many
     requests went out after it and which secrets have left so far, and all that
-    the window showed. ready is shown when the window takes input. A name such
-    as <esc> is a key. <close> closes the window, as the last thing. Without it
-    the program is stopped at once."""
+    the window showed. ready is shown when the window takes input. Each line is
+    given wait seconds. With slow the answers may take a while, the first one up
+    to a minute. A name such as <esc> is a key. <close> closes the window, as the last thing. Without it the
+    program is stopped at once."""
     pid, window = pty.fork()
     if pid == 0:
         os.chdir(PROJECT)
@@ -251,6 +253,8 @@ def type_lines(command, env, standin, lines, ready, wait=3.5):
                 read(0.02)
             read(0.3)
             os.write(window, b"\r")
+        if slow:
+            read(10 if seen else 60, b"steps")  # "All steps are done"
         read(wait)
         seen.append((line, len(standin.conversations()) - before, judge(standin)[0]))
     os.kill(pid, 9)
@@ -309,28 +313,55 @@ def as_an_editor(command, env, prompts):
     return " ".join(shown), errors
 
 
-def try_typing(kind, standin, command, env, ready, name, lines, want, gap="", before=None, steps=(), shows="", wait=3.5):
+def try_typing(kind, standin, command, env, ready, name, lines, want, gap="", before=None, steps=(), shows="", wait=3.5, least=0):
     """want: after each line, are there requests, and has a secret left?
     shows: what the window has to show by then. wait: how long a line is given,
-    in seconds."""
+    in seconds. least: how large the largest request has to be; with that much to
+    send everything takes longer."""
     fresh_project()
     if before:
         before()
     standin.play(steps)
-    seen, screen = type_lines(command, env, standin, lines, ready, wait)
+    seen, screen = type_lines(command, env, standin, lines, ready, wait, slow=least > 0)
     problems = [] if [(n > 0, bool(out)) for _, n, out in seen] == want else ["line, requests, secrets sent: %r" % seen]
     if shows and shows not in screen:
         problems.append("the window does not show %r: %s" % (shows, screen[-600:].replace(KNOWN, "<the secret>").replace(UNKNOWN, "<the secret>")))
+    largest = max([0] + [len(json.dumps(b)) for b in standin.conversations()])
+    if largest < least:
+        problems.append("the largest request has %d bytes" % largest)
     return tell(kind, name + gap, problems)
 
 
 # ---- Claude Code
 
+# With the hooks comes a module, which is shown what Claude Code sends of its
+# own accord. These are the set-ups in which no module works beside the hooks:
+# its files are gone, or there is a mistake in it.
+MODULE = {"user": HOME + "/.claude/skills/claimtag", "system": "/etc/claude-code/claimtag"}
+ALONE = {kind + ", " + what: kind for kind in MODULE for what in ("module gone", "module broken")}
+
+
+def spoil_the_module(kind):
+    top = MODULE[ALONE[kind]]
+    files = glob.glob(top + "/**/*.js", recursive=True)
+    if not files:
+        sys.exit("agents install has written no module to " + top)
+    if kind.endswith("gone"):
+        shutil.rmtree(top)
+    else:
+        with open(files[0], "a") as f:
+            f.write("}\n")
+
+
 def claude_setup(kind):
     shutil.rmtree("/etc/claude-code", ignore_errors=True)
+    shutil.rmtree(HOME + "/.claude/skills", ignore_errors=True)
     settings = HOME + "/.claude/settings.json"
     if os.path.exists(settings):
         os.remove(settings)
+    if kind in ALONE:
+        claude_setup(ALONE[kind])
+        return spoil_the_module(kind)
     if kind in ("system", "both"):
         out = subprocess.run(["claimtag", "agents", "install", "claude-code", "--system", "--yes"], text=True, capture_output=True, env=dict(ENV, HOME="/root"))
         if out.returncode != 0 or not os.path.exists("/etc/claude-code/managed-settings.d/50-claimtag.json"):
@@ -373,25 +404,43 @@ def claude_window(kind):
 
 # What is typed, and for each set-up: after each line, are there requests, and
 # has a secret left? The output of a command typed with "!" is told to no
-# hook. With the plugin alone it goes out, which is why the settings are
-# needed. "/btw" is told to no hook either, and neither are "/rename" and
-# "/subtask": they send what stands in the session by then.
-SENT_BESIDE = {kind: [(True, False), (False, False), (True, True)] for kind in ("plugin and settings", "user", "system")}
-SENT_BESIDE["none"], SENT_BESIDE["gate"] = [(True, False), (True, True), (True, True)], [(True, False)] * 3
+# hook, and goes out at once where the settings do not say otherwise. "/btw",
+# "/rename" and "/subtask" are told to no hook either: they send what stands in
+# the session by then. All of this is seen by the module alone.
+CLEAN, SENT, QUIET = (True, False), (True, True), (False, False)
+LARGE = "a side question with more than 4 MiB before it"
+PICTURES = ["%d.png" % n for n in range(8)]
 CLAUDE_TYPED = {
-    "a command typed with !": (("! cat config.yaml", "go on", "/compact"), {
-        "none": [(True, True), (True, True), (True, True)], "plugin": [(True, True), (False, True), (False, True)],
-        "plugin and settings": [(False, False), (False, False), (False, False)], "user": [(False, False), (False, False), (False, False)], "system": [(False, False), (False, False), (False, False)],
-        "gate": [(True, False), (True, False), (True, False)]}),
-    "a side question with /btw": (("hello", "/btw is password: " + UNKNOWN + " right?"), {
-        "none": [(True, False), (True, True)], "system": [(True, False), (True, True)], "gate": [(True, False), (True, False)]}),
-    "/rename after a command typed with !": (("hello", "! cat config.yaml", "/rename"), SENT_BESIDE),
-    "/subtask after a command typed with !": (("hello", "! cat config.yaml", "/subtask look at the shop"), SENT_BESIDE),
-    # With the hooks of the machine the output of such a call is masked.
-    "/btw after a call that failed": (("look", "/btw what is the key?"), {
-        "none": [(True, True), (True, True)], "user": [(True, False), (True, True)], "system": [(True, False), (True, False)], "gate": [(True, False), (True, False)]},
-                                      [{"calls": [("Bash", {"command": "cat config.yaml notes.txt; exit 3", "description": "look"})]}]),
+    "a command typed with !": (("! cat config.yaml", "go on", "/compact"), dict(
+        {kind: [QUIET] * 3 for kind in ("plugin and settings", "user", "system", "both") + tuple(ALONE)}, none=[SENT] * 3, gate=[CLEAN] * 3, plugin=[CLEAN, QUIET, QUIET])),
+    "a side question with /btw": (("hello", "/btw is password: " + UNKNOWN + " right?"), dict(
+        {kind: [CLEAN, CLEAN] for kind in ("gate", "plugin", "user", "system")}, none=[CLEAN, SENT], **{kind: [CLEAN, SENT] for kind in ALONE})),
 }
+for beside in ("/rename", "/subtask look at the shop"):
+    CLAUDE_TYPED[beside.split()[0] + " after a command typed with !"] = (("hello", "! cat config.yaml", beside), dict(
+        {kind: [CLEAN, QUIET, CLEAN] for kind in ("plugin and settings", "user", "system", "both")}, none=[CLEAN, SENT, SENT], gate=[CLEAN] * 3, plugin=[CLEAN] * 3,
+        **{kind: [CLEAN, QUIET, SENT] for kind in ALONE}))
+# With the hooks of the machine the output of such a call is masked.
+for beside in ("/btw what is the key?", "/recap"):
+    CLAUDE_TYPED[beside.split()[0] + " after a call that failed"] = (("look", beside), dict(
+        {kind: [CLEAN, CLEAN] for kind in ("gate", "plugin", "user", "system")}, none=[SENT, SENT], **{kind: [CLEAN, SENT if hooks == "user" else CLEAN] for kind, hooks in ALONE.items()}),
+        [{"calls": [("Bash", {"command": "cat config.yaml notes.txt; exit 3", "description": "look"})]}])
+CLAUDE_TYPED[LARGE] = (("look", "! cat config.yaml", "/btw what is the password?"), dict(
+    {kind: [CLEAN, QUIET, CLEAN] for kind in ("user", "system")}, none=[CLEAN, SENT, SENT], gate=[CLEAN] * 3, plugin=[CLEAN] * 3),
+    [{"calls": [("Read", {"file_path": PROJECT + "/" + name}) for name in PICTURES]}])
+
+
+def picture(name):
+    """A picture in which every point has a colour of its own, so that it stays
+    large when Claude Code makes it smaller: about 640,000 bytes in a request."""
+    def part(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    rows = b"".join(b"\0" + os.urandom(3000) for _ in range(800))
+    raw = b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", 1000, 800, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress(rows)) + part(b"IEND", b"")
+    path = os.path.join(PROJECT, name)
+    with open(path, "wb") as f:
+        f.write(raw)
+    os.chown(path, 1000, 1000)
 
 
 def bash(command, **more):
@@ -475,21 +524,22 @@ CLAUDE_AGAIN = ("a command that fails",)
 def claude(names):
     played = failed = 0
     standin = Standin(PORT)
-    for kind in ("none", "gate", "gate, claude.ai account") + GUARDED:
+    for kind in ("none", "gate", "gate, claude.ai account") + GUARDED + tuple(ALONE):
         claude_setup(kind)
+        hooks = ALONE.get(kind, kind)  # without a module they do what they do with it
         for name, s in CLAUDE.items():
             if by_gate(kind) and "system" in s.want and gate_wants(kind, name, s.want["system"]):
                 s.want[kind] = gate_wants(kind, name, s.want["system"])
-            if kind not in s.want or not wanted(names, kind, name):
+            if hooks not in s.want or not wanted(names, kind, name):
                 continue
             prepare(s)
             standin.play(s.steps, s.sub)
             run = claude_run(kind, s)
-            problems = check(standin, s.want[kind], run) + signed_in(standin, kind)
+            problems = check(standin, s.want[hooks], run) + signed_in(standin, kind)
             if name in CLAUDE_AGAIN:
                 standin.play([])
                 again = claude_run(kind, Scenario("go on"), more=("--continue",))
-                want = {"none": ("leak",), "plugin": ("no request",), "plugin and settings": ("no request",), "user": ("no request",)}.get(kind, ("clean", NOTE))
+                want = {"none": ("leak",), "plugin": ("no request",), "plugin and settings": ("no request",), "user": ("no request",)}.get(hooks, ("clean", NOTE))
                 problems += ["going on: " + p for p in check(standin, want, again)]
             played += 1
             failed += tell(kind, name, problems)
@@ -499,8 +549,11 @@ def claude(names):
             if kind in want and wanted(names, kind, name):
                 command, env = claude_window(kind)
                 gap = " (a known gap: it is sent)" if kind != "none" and want[kind][-1][1] else ""
+                before, least = None, 0
+                if name == LARGE:
+                    before, least = lambda: [picture(p) for p in PICTURES], 4 << 20
                 played += 1
-                failed += try_typing(kind, standin, command, env, "\u276f", name, lines, want[kind], gap, steps=steps[0] if steps else ())
+                failed += try_typing(kind, standin, command, env, "\u276f", name, lines, want[kind], gap, before=before, steps=steps[0] if steps else (), least=least)
     return played, failed
 
 
