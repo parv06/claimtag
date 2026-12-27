@@ -254,7 +254,7 @@ The design is the same everywhere. How the operating system is asked differs, an
 | Clipboard guard | X11, and GNOME under Wayland | No | No |
 | File-open guard for key files | Yes (`.deb`, off until turned on) | No | No |
 | Vault bound to the security chip (TPM 2.0) | Yes, when you turn it on | No | No |
-| VS Code plugin reaches the vault | Yes | Expected, not run | No |
+| VS Code plugin reaches the vault | Yes | Expected, not run | Expected, not run |
 
 On Windows, a program running as you can read the vault's memory while it is unlocked. Lock the vault when you are not using it. The full table, with the system calls behind each row and the file locations, is in [docs/PLATFORMS.md](docs/PLATFORMS.md).
 

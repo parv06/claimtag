@@ -3,9 +3,9 @@
 claimtag has two ways into an editor:
 
 - a **plugin** for VS Code and one for the JetBrains IDEs, in `editors/`;
-- a **language server**, `claimtag lsp`, for every other editor that speaks the
+- a **language server**, `claimtag lsp`, for every editor that speaks the
   [Language Server Protocol](https://microsoft.github.io/language-server-protocol/):
-  Neovim, Vim, Helix, Emacs, Sublime Text, Kate and more.
+  Neovim, Vim, Helix, Emacs, Sublime Text, Kate and more. The VS Code plugin uses it too.
 
 Both help the person who writes. Neither stops an AI tool: that is done by the
 hooks ([INTEGRATIONS.md](INTEGRATIONS.md)), the gate ([GATE.md](GATE.md)) and the
@@ -58,7 +58,13 @@ original, and the fix that stores a value sends its place and not the value.
   storing, because what stands in the file is not the value itself. `claimtag add NAME`
   asks for it.
 
-## Settings
+## VS Code
+
+The plugin in [editors/vscode](../editors/vscode/README.md) starts `claimtag lsp` by itself
+and needs no settings: `code --install-extension claimtag-vscode.vsix`. It was run inside
+VS Code 1.151.1 on Linux, with a real vault (`packaging/test-vscode.sh`).
+
+## Settings for other editors
 
 `claimtag` has to be installed and on the `PATH` of the editor. An editor that is
 started from a menu can have another `PATH` than your terminal: give the full path then.

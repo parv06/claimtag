@@ -69,10 +69,11 @@ type server struct {
 
 	mu      sync.Mutex // guards what follows
 	docs    map[string]*document
-	secrets []vault.Meta // names and masks, no original
-	listed  time.Time    // when the vault gave them
-	said    string       // the state of the vault that the user was told last
-	asked   int          // requests of the server's own
+	secrets []vault.Meta      // names and masks, no original
+	listed  time.Time         // when the vault gave them
+	said    string            // the state of the vault that the user was told last
+	asked   int               // requests of the server's own
+	waiting map[string]string // those without an answer yet, with the secret they are about
 
 	client clientCan
 	stage  int // 0 before initialize, 1 after it, 2 after shutdown
@@ -98,12 +99,14 @@ type clientCan struct {
 	applies   bool // it makes edits that the server asks for
 	fixes     bool // it takes a fix with its edit in it
 	markdown  bool // it shows Markdown when the pointer rests on something
+	status    bool // it is a plugin of claimtag's own, and shows how the vault is
 }
 
 type message struct {
 	ID     json.RawMessage `json:"id"`
 	Method string          `json:"method"`
 	Params json.RawMessage `json:"params"`
+	Result json.RawMessage `json:"result"` // of an answer
 }
 
 type responseError struct {
@@ -113,7 +116,7 @@ type responseError struct {
 
 // Serve answers one editor until it ends the conversation.
 func Serve(in io.Reader, out io.Writer, opt Options) error {
-	s := &server{opt: opt, out: newOutbox(out), docs: map[string]*document{}}
+	s := &server{opt: opt, out: newOutbox(out), docs: map[string]*document{}, waiting: map[string]string{}}
 	defer s.stop()
 	r := newReader(in)
 	for {
@@ -151,7 +154,8 @@ func (s *server) handle(m *message) {
 	request := len(m.ID) > 0 && string(m.ID) != "null"
 	switch {
 	case m.Method == "":
-		return // the answer to a request of the server's own: nothing waits for it
+		s.answered(m)
+		return
 	case s.stage == 0 && m.Method != "initialize":
 		if request {
 			s.reply(m.ID, nil, &responseError{codeNotInitialized, "the server was not initialized"})
@@ -238,6 +242,8 @@ func (s *server) handle(m *message) {
 			return
 		}
 		s.reply(m.ID, s.actions(p.TextDocument.URI, p.Range, p.Context.Only), nil)
+	case statusMethod:
+		s.reply(m.ID, s.status(), nil)
 	case "workspace/executeCommand":
 		var p struct {
 			Command   string            `json:"command"`
@@ -279,6 +285,9 @@ type change struct {
 
 func (s *server) initialize(params json.RawMessage) any {
 	var p struct {
+		Options struct {
+			ShowsStatus bool `json:"showsStatus"`
+		} `json:"initializationOptions"`
 		Capabilities struct {
 			General struct {
 				PositionEncodings []string `json:"positionEncodings"`
@@ -304,6 +313,7 @@ func (s *server) initialize(params json.RawMessage) any {
 	}
 	json.Unmarshal(params, &p)
 	c := &s.client
+	c.status = p.Options.ShowsStatus
 	c.versions = p.Capabilities.TextDocument.PublishDiagnostics.VersionSupport
 	c.versioned = p.Capabilities.Workspace.WorkspaceEdit.DocumentChanges
 	c.applies = p.Capabilities.Workspace.ApplyEdit
@@ -465,21 +475,32 @@ func (s *server) publish(uri string, version *int, marks []diagnostic) {
 	s.notify("textDocument/publishDiagnostics", params)
 }
 
-// pathOf is the path of a file that an editor names by its address. For a text
-// that is in no file yet it is what the editor calls it, which has no folder.
+// pathOf is the path of a file that an editor names by its address. A text that
+// is in no file yet, or in one on another machine, has a path that does not
+// begin at the root: its name counts, and no folder here is looked into.
 func pathOf(uri string) string {
-	u, err := url.Parse(uri)
+	// Not url.Parse: that refuses the host names VS Code gives other machines
+	// (vscode-remote://ssh-remote%2Bbox/home).
+	scheme, rest, _ := strings.Cut(uri, ":")
+	if i := strings.IndexAny(rest, "?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	host := ""
+	if after, ok := strings.CutPrefix(rest, "//"); ok {
+		i := strings.IndexByte(after+"/", '/')
+		host, rest = after[:i], after[i:]
+	}
+	path, err := url.PathUnescape(rest)
 	switch {
 	case err != nil:
 		return ""
-	case u.Scheme != "file":
-		return u.Opaque
+	case scheme != "file":
+		return strings.TrimLeft(path, "/\\")
 	}
-	path := u.Path
 	if runtime.GOOS == "windows" {
 		path = strings.TrimPrefix(path, "/") // /c:/Users
-		if u.Host != "" {
-			path = "//" + u.Host + "/" + path
+		if host != "" {
+			path = "//" + host + "/" + path
 		}
 	}
 	return path

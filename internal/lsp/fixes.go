@@ -211,8 +211,30 @@ func (s *server) store(raw json.RawMessage) {
 	s.mu.Lock()
 	s.asked++
 	id := fmt.Sprintf("claimtag-%d", s.asked)
+	s.waiting[id] = a.Name
 	s.mu.Unlock()
 	s.send(map[string]any{"id": id, "method": "workspace/applyEdit", "params": map[string]any{
 		"label": "claimtag: the mask of " + a.Name, "edit": s.edit(a.URI, version, edits)}})
-	s.show(showInfo, a.Name+" is in the vault, and its mask is in the file. A program gets the original through the broker: 'claimtag bind "+a.Name+"' says where it may go.")
+}
+
+// answered takes the editor's answer to an edit it was asked to make.
+func (s *server) answered(m *message) {
+	var id string
+	json.Unmarshal(m.ID, &id)
+	s.mu.Lock()
+	name := s.waiting[id]
+	delete(s.waiting, id)
+	s.mu.Unlock()
+	if name == "" {
+		return
+	}
+	var r struct {
+		Applied bool `json:"applied"`
+	}
+	json.Unmarshal(m.Result, &r)
+	if !r.Applied {
+		s.show(showWarning, name+" is in the vault, but the editor did not put its mask into the file. The original still stands there, and is marked.")
+		return
+	}
+	s.show(showInfo, name+" is in the vault, and its mask is in the file. A program gets the original through the broker: 'claimtag bind "+name+"' says where it may go.")
 }

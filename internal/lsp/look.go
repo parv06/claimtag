@@ -75,11 +75,61 @@ func (s *server) look(d *document) {
 	}
 	d.finds, d.seen = finds, turn
 	s.publish(d.uri, &d.version, s.marks(d))
+	s.tell(state, d)
+}
+
+// statusMethod asks how the vault is. It is no part of the protocol: the
+// plugins of claimtag's own send it, and get it when that changes.
+const statusMethod = "claimtag/status"
+
+type status struct {
+	State   string `json:"state"`
+	Secrets int    `json:"secrets"`
+}
+
+// status asks the vault's service how the vault is, and has the open files
+// looked at again when it has been opened since.
+func (s *server) status() status {
+	out := status{State: vaultDown}
+	if resp, err := s.opt.Ask(&ipc.Request{Op: ipc.OpStatus}); err == nil && resp.Status != nil {
+		out.Secrets = resp.Status.Secrets
+		switch {
+		case !resp.Status.Initialized:
+			out.State = vaultNone
+		case resp.Status.Locked:
+			out.State = vaultLocked
+		default:
+			out.State = vaultOpen
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tell(out.State, nil)
+	return out
+}
+
+// tell says how the vault is when that is another way than before. All files
+// but the one that was just looked at are looked at again: they get the marks of
+// its originals when it was opened, and lose them when it was locked. The caller
+// holds s.mu.
+func (s *server) tell(state string, but *document) {
 	if state == s.said || state == "" {
 		return
 	}
 	was := s.said
 	s.said = state
+	if was != "" {
+		for _, d := range s.docs {
+			if d != but {
+				d.seen = -1
+				s.later(d, 0)
+			}
+		}
+	}
+	if s.client.status {
+		s.notify(statusMethod, map[string]any{"state": state})
+		return
+	}
 	switch state {
 	case vaultLocked:
 		s.show(showWarning, "the vault is locked. Its secrets are not recognised in open files until you run 'claimtag unlock' in a terminal and save or change a file here.")
@@ -88,15 +138,8 @@ func (s *server) look(d *document) {
 	case vaultDown:
 		s.show(showWarning, "the vault's service (claimtagd) is not running. Its secrets are not recognised in open files.")
 	case vaultOpen:
-		if was == "" {
-			break // as it should be
-		}
-		s.show(showInfo, "the vault is open. Open files are checked for its secrets.")
-		for _, other := range s.docs {
-			if other != d {
-				other.seen = -1
-				s.later(other, 0)
-			}
+		if was != "" { // else it is as it should be
+			s.show(showInfo, "the vault is open. Open files are checked for its secrets.")
 		}
 	}
 }

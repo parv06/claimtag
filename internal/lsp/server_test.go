@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -69,6 +70,8 @@ func (v *fakeVault) ask(req *ipc.Request) (*ipc.Response, error) {
 	switch {
 	case v.state == vaultDown:
 		return nil, ipc.ErrNotRunning
+	case req.Op == ipc.OpStatus:
+		return &ipc.Response{OK: true, Status: &ipc.Status{Initialized: v.state != vaultNone, Locked: v.state != vaultOpen, Secrets: len(v.secrets)}}, nil
 	case v.state == vaultNone:
 		return &ipc.Response{Code: ipc.CodeNotInitialized, Error: "no vault yet"}, nil
 	case req.Op == ipc.OpList:
@@ -381,6 +384,7 @@ func TestMarks(t *testing.T) {
 		"a mask in the shape of a key":       {uri, "const key = '" + shapeMask + "';\n", nil, ""},
 		"the name of the file counts":        {"file:///home/dev/shop/.env", "DB_PASSWORD=harborlantern\n", []string{"harborlantern"}, "l"},
 		"and is no guess elsewhere":          {uri, "DB_PASSWORD=harborlantern\n", nil, ""},
+		"on another machine":                 {"vscode-remote://ssh-remote%2Bbox/home/dev/shop/.env", "DB_PASSWORD=harborlantern\n", []string{"harborlantern"}, "l"},
 		"a file that is not saved yet":       {"untitled:Untitled-1", "key: " + stripe, []string{stripe}, "o"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -542,10 +546,11 @@ func TestStore(t *testing.T) {
 	if e.vault.values["db_password"] != unknown {
 		t.Error("the vault did not get the value")
 	}
-	e.send(map[string]any{"id": made["id"], "result": map[string]any{"applied": true}}) // nothing comes of an answer
-	if said := e.until("window/showMessage"); !strings.Contains(said["message"].(string), "db_password is in the vault") {
+	e.send(map[string]any{"id": made["id"], "result": map[string]any{"applied": true}})
+	if said := e.until("window/showMessage"); said["type"] != float64(showInfo) || !strings.Contains(said["message"].(string), "db_password is in the vault, and its mask is in the file") {
 		t.Errorf("%v", said)
 	}
+	e.send(map[string]any{"id": made["id"], "result": map[string]any{"applied": false}}) // a second answer to the same
 
 	// The same once more: the text is another one now.
 	e.change(uri, 2, e.texts[uri])
@@ -668,6 +673,90 @@ func TestStatesOfTheVault(t *testing.T) {
 	}
 	if want := []string{"is not running", "is locked", "is open"}; !slices.Equal(said, want) {
 		t.Errorf("the user was told %q", said)
+	}
+}
+
+// An editor that did not make the edit is not said to have made it.
+func TestStoreWithoutTheEdit(t *testing.T) {
+	e := start(t, newFakeVault(), modern(), nil)
+	marks := e.open(uri, "db_password = '"+unknown+"'\n")
+	c := e.fixes(uri, marks[0].at)[0].action["command"].(map[string]any)
+	e.id++
+	e.send(map[string]any{"id": e.id, "method": "workspace/executeCommand", "params": map[string]any{"command": c["command"], "arguments": c["arguments"]}})
+	for {
+		if m := e.next(); m["method"] == "workspace/applyEdit" {
+			e.send(map[string]any{"id": m["id"], "error": map[string]any{"code": -32803, "message": "no"}})
+			break
+		}
+	}
+	if said := e.until("window/showMessage"); said["type"] != float64(showWarning) || !strings.Contains(said["message"].(string), "The original still stands there") {
+		t.Errorf("%v", said)
+	}
+}
+
+// claimtag's own plugins show how the vault is by themselves, and ask for it.
+func TestStatusForAPlugin(t *testing.T) {
+	v := newFakeVault()
+	v.set(vaultLocked)
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	go func() { Serve(inR, outW, Options{Ask: v.ask}); outW.Close() }()
+	defer inW.Close()
+	r := newReader(outR)
+	say := func(text string) { inW.Write(frame([]byte(text))) }
+	hear := func(want string) {
+		t.Helper()
+		for {
+			body, err := r.next()
+			if err != nil {
+				t.Fatalf("the server ended before it said %s", want)
+			}
+			if strings.Contains(string(body), "window/showMessage") {
+				t.Errorf("the plugin shows that by itself: %s", body)
+			}
+			if strings.Contains(string(body), want) {
+				return
+			}
+		}
+	}
+	say(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"initializationOptions":{"showsStatus":true},"capabilities":{}}}`)
+	hear(`"id":1`)
+	say(`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///x","version":1,"text":"` + stripe + `"}}}`)
+	hear(`"params":{"state":"locked"}`)
+	v.set(vaultOpen)
+	say(`{"jsonrpc":"2.0","id":2,"method":"claimtag/status"}`)
+	hear(`"result":{"state":"open","secrets":2}`)
+	hear(`claimtag.original`) // the open file was looked at again
+	v.set(vaultLocked)
+	say(`{"jsonrpc":"2.0","id":3,"method":"claimtag/status"}`)
+	hear(`"params":{"state":"locked"}`)
+	v.set(vaultDown)
+	say(`{"jsonrpc":"2.0","id":4,"method":"claimtag/status"}`)
+	hear(`"result":{"state":"down","secrets":0}`)
+}
+
+func TestPathOf(t *testing.T) {
+	want := map[string]string{
+		"file:///home/dev/a%20b/c%23.js":                 "/home/dev/a b/c#.js",
+		"untitled:Untitled-1":                            "Untitled-1",
+		"vscode-remote://ssh-remote%2Bbox/home/dev/.env": "home/dev/.env",
+		"vscode-notebook-cell:/home/dev/a.ipynb#W0sZmls": "home/dev/a.ipynb",
+		"file://localhost/etc/a.conf":                    "/etc/a.conf",
+		"file:///a%zz":                                   "",
+		"file://":                                        "",
+		"nothing":                                        "",
+	}
+	if runtime.GOOS == "windows" {
+		want = map[string]string{
+			"file:///c%3A/Users/dev/a.js":        "c:/Users/dev/a.js",
+			"file://server/share/a.js":           "//server/share/a.js",
+			"vscode-remote://wsl%2Bx/c/dev/.env": "c/dev/.env",
+		}
+	}
+	for uri, path := range want {
+		if got := pathOf(uri); got != path {
+			t.Errorf("%s: %q, want %q", uri, got, path)
+		}
 	}
 }
 

@@ -1,15 +1,17 @@
 {
   "name": "claimtag",
   "displayName": "claimtag",
-  "description": "Shows which secret a claimtag mask stands for, and warns when a secret the vault knows is written in clear.",
+  "description": "Marks secrets in open files, puts masks in their place, and shows what a claimtag mask stands for.",
   "version": "0.1.0",
   "publisher": "claimtag",
   "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/parv06/claimtag.git", "directory": "editors/vscode" },
   "private": true,
   "engines": { "vscode": "^1.96.0" },
   "categories": ["Other"],
   "keywords": ["secrets", "security", "env", "mask"],
   "main": "./dist/extension.js",
+  "extensionKind": ["ui", "workspace"],
   "activationEvents": ["onStartupFinished"],
   "capabilities": {
     "untrustedWorkspaces": { "supported": true },
@@ -27,13 +29,26 @@
         "claimtag.checkOpenFiles": {
           "type": "boolean",
           "default": true,
-          "description": "Ask the local vault whether an open file holds a secret it knows. The text goes to the vault on this machine and nowhere else."
+          "scope": "machine",
+          "description": "Look for secrets in open files, and say what the mask under the pointer stands for. A file's text goes to the claimtag programs on this machine and nowhere else."
+        },
+        "claimtag.maskOnSave": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "description": "Put the masks in the place of the vault's originals each time a file is saved, by hand or by VS Code itself. What only looks like a secret is never changed without a click."
         },
         "claimtag.command": {
           "type": "string",
           "default": "claimtag",
           "scope": "machine",
-          "description": "The claimtag command, used for \"ignore sync\"."
+          "description": "The claimtag program: a name that is looked up on the PATH, or a full path."
+        },
+        "claimtag.markUnknown": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "description": "Also mark what looks like a secret and is not in the vault."
         }
       }
     }
