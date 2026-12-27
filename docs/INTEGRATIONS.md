@@ -76,7 +76,7 @@ Your own settings are the better place. For Claude Code and Codex the [plugins](
 | Amp | `.amp/plugins/claimtag-project.js` | `~/.config/amp/plugins/claimtag.js` |
 | Cline | `.cline/plugins/claimtag.js` | `~/.cline/plugins/claimtag.js` |
 
-`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `COPILOT_HOME`, `CLINE_DIR` and, for Crush, OpenCode, Kilo Code and Amp, `XDG_CONFIG_HOME` are followed when they are set.
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `COPILOT_HOME`, `GEMINI_CLI_HOME`, `QWEN_HOME`, `CLINE_DIR`, for Crush `CRUSH_GLOBAL_CONFIG`, and for Crush, OpenCode, Kilo Code and Amp `XDG_CONFIG_HOME` are followed when they hold a full path. Run the command where the tool gets the same ones.
 
 The last four files are plugins. Such a file belongs to claimtag as a whole, and its first line says so. If a file of that name is there and claimtag did not write it, the command leaves it as it is and tells you.
 

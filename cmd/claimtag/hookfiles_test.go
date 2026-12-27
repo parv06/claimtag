@@ -53,7 +53,7 @@ func atHome(t *testing.T) string {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
-	for _, v := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "XDG_CONFIG_HOME", "CLINE_DIR"} {
+	for _, v := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "GEMINI_CLI_HOME", "QWEN_HOME", "CRUSH_GLOBAL_CONFIG", "XDG_CONFIG_HOME", "CLINE_DIR"} {
 		t.Setenv(v, "")
 	}
 	return home
@@ -604,6 +604,37 @@ func TestUserSettingsOfClaudeCode(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, "elsewhere"))
 	if changes, _, _ = toolChanges("claude-code", installOpts{user: true}); len(changes) != 1 || changes[0].path != filepath.Join(home, "elsewhere", "settings.json") {
 		t.Errorf("%v", changes)
+	}
+}
+
+// A variable can put the settings of a tool into another folder. Hooks in the
+// usual one would never run then.
+func TestSettingsInAnotherFolder(t *testing.T) {
+	project, home := places(t)
+	dir := t.TempDir()
+	for variable, want := range map[string][2]string{
+		"CLAUDE_CONFIG_DIR": {"claude-code", "settings.json"}, "CODEX_HOME": {"codex", "hooks.json"},
+		"COPILOT_HOME": {"copilot", "hooks/claimtag.json"}, "GEMINI_CLI_HOME": {"gemini-cli", ".gemini/settings.json"},
+		"QWEN_HOME": {"qwen-code", "settings.json"}, "XDG_CONFIG_HOME": {"crush", "crush/crush.json"}, "CRUSH_GLOBAL_CONFIG": {"crush", "crush.json"},
+	} {
+		was, inProject := setupFiles(want[0], "claimtag", home)[0].path, setupFiles(want[0], "claimtag", project)[0].path
+		t.Setenv(variable, dir)
+		if got := setupFiles(want[0], "claimtag", home)[0].path; got != filepath.Join(dir, filepath.FromSlash(want[1])) {
+			t.Errorf("%s: the hooks go into %s", variable, got)
+		}
+		if got := setupFiles(want[0], "claimtag", project)[0].path; got != inProject {
+			t.Errorf("%s: the hooks of a project go into %s", variable, got)
+		}
+		t.Setenv(variable, "")
+		if got := setupFiles(want[0], "claimtag", home)[0].path; got != was {
+			t.Errorf("%s is empty: %s", variable, got)
+		}
+	}
+	// Crush reads its own variable first.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("CRUSH_GLOBAL_CONFIG", dir)
+	if got := setupFiles("crush", "claimtag", home)[0].path; got != filepath.Join(dir, "crush.json") {
+		t.Errorf("both variables of Crush: %s", got)
 	}
 }
 

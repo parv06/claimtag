@@ -601,7 +601,7 @@ var (
 	hookless = map[string]string{"--bare": "", "--safe-mode": "", "--ignore-user-config": "", "--no-hooks": "", "--disable-hooks": "", "--pure": "", "--disable": "hooks"}
 	// Variables that do the same, or that lead to another settings folder.
 	hooklessVariables = []string{"CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE", "HOME", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR",
-		"CODEX_HOME", "COPILOT_HOME", "GEMINI_CLI_HOME", "CRUSH_GLOBAL_CONFIG", "OPENCODE_PURE", "KILO_PURE", "CLINE_DIR"}
+		"CODEX_HOME", "COPILOT_HOME", "GEMINI_CLI_HOME", "QWEN_HOME", "CRUSH_GLOBAL_CONFIG", "OPENCODE_PURE", "KILO_PURE", "CLINE_DIR"}
 	settingsOptions = map[string]bool{"-c": true, "--config": true, "--settings": true}
 	// Variables that hold settings, or name a file with some.
 	settingsVariables = map[string]bool{"OPENCODE_CONFIG": true, "OPENCODE_CONFIG_CONTENT": true, "CLINE_GLOBAL_SETTINGS_PATH": true}

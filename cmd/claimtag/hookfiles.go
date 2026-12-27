@@ -407,7 +407,7 @@ var hookSetups = map[string]hookSetup{
 	// https://qwenlm.github.io/qwen-code-docs/en/users/features/hooks/
 	"qwen-code": {
 		programs: []string{"qwen"}, folders: []string{".qwen"}, inProject: []string{".qwen"}, windows: cmdExe,
-		off: []string{"disableAllHooks=true", "hooks.disabled=claimtag"}, offIn: []string{".qwen/settings.json"},
+		off: []string{"disableAllHooks=true", "hooks.disabled=claimtag"}, offIn: []string{".qwen/settings.json"}, moves: [2]string{"QWEN_HOME", ".qwen"},
 		files: func(r runner, at scope) []hookFile {
 			entry := func(event, matcher string, seconds int, stop bool) []any {
 				h := obj("type", "command", "name", "claimtag")
@@ -423,7 +423,7 @@ var hookSetups = map[string]hookSetup{
 				}
 				return group(matcher, h)
 			}
-			return []hookFile{{path: at.in(".qwen/settings.json"), key: "hooks", hooks: obj(
+			return []hookFile{{path: filepath.Join(at.movable("QWEN_HOME", ".qwen"), "settings.json"), key: "hooks", hooks: obj(
 				"SessionStart", entry("SessionStart", "", 10, false),
 				"UserPromptSubmit", entry("UserPromptSubmit", "", 10, true),
 				"UserPromptExpansion", entry("UserPromptExpansion", "", 10, true),
@@ -495,6 +495,9 @@ var hookSetups = map[string]hookSetup{
 			path := at.in("crush.json")
 			if at.user {
 				path = filepath.Join(at.movable("XDG_CONFIG_HOME", ".config"), "crush", "crush.json")
+				if dir := os.Getenv("CRUSH_GLOBAL_CONFIG"); filepath.IsAbs(dir) { // comes first
+					path = filepath.Join(dir, "crush.json")
+				}
 			}
 			return []hookFile{{path: path, key: "hooks", hooks: obj(
 				"SessionStart", entry("SessionStart", 10),
