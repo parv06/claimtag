@@ -160,6 +160,9 @@ func systemChanges(name, program string) ([]change, error) {
 	changes = append(changes, pins...)
 	for i := range changes {
 		changes[i].public, changes[i].mode = true, 0o644
+		if info, err := os.Stat(changes[i].path); err == nil && runtime.GOOS != "windows" && info.Mode().Perm()&0o004 == 0 {
+			changes[i].summary = append(changes[i].summary, "Note: not every user may read this file ("+info.Mode().Perm().String()+"), and that stays so. What is in it holds only for those who may.")
+		}
 	}
 	return changes, nil
 }

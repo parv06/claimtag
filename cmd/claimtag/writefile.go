@@ -129,6 +129,8 @@ func writeChange(c change, target string) error {
 			return errors.New("it changed after claimtag had read it. Run the command again")
 		}
 	}
+	_, err := os.Lstat(target)
+	isNew := os.IsNotExist(err)
 	var made []string
 	if c.public {
 		for dir := filepath.Dir(target); ; dir = filepath.Dir(dir) {
@@ -149,8 +151,9 @@ func writeChange(c change, target string) error {
 	if err := writeFile(target, c.content, c.mode); err != nil {
 		return err
 	}
-	// The caller's umask may keep others out.
-	if c.public {
+	// The caller's umask may keep others out of what is new. Who may read a
+	// file that was there is for its owner to say.
+	if c.public && isNew {
 		for _, dir := range made {
 			if err := os.Chmod(dir, 0o755); err != nil {
 				return err

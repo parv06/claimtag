@@ -283,6 +283,9 @@ func replaceFile(real string, mode os.FileMode, content []byte) error {
 		os.Remove(tmpName)
 		return err
 	}
+	if info, err := os.Stat(real); err == nil {
+		keepOwner(tmp, info)
+	}
 	if err := tmp.Chmod(mode); err != nil {
 		return fail(err)
 	}

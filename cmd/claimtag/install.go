@@ -54,6 +54,9 @@ func (o installOpts) at() (scope, error) {
 		return scope{dir: o.project}, nil
 	}
 	home, err := os.UserHomeDir()
+	if err == nil {
+		err = foreignHome(home)
+	}
 	return scope{user: true, dir: home}, err
 }
 

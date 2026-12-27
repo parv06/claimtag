@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -347,6 +348,86 @@ func TestAFileThatChangedAfterItWasReadIsLeftAlone(t *testing.T) {
 	}
 	if left := filesIn(t, home.dir); len(left) != 1 { // the rules of Claude Code stay
 		t.Errorf("left behind: %v", left)
+	}
+}
+
+// A file that everybody has to read is made that way. One that was there keeps
+// the permissions that the administrator gave it, since something in it may
+// not be for all: the hooks of somebody else can hold a password.
+func TestFilesForEverybodyKeepTheirPermissions(t *testing.T) {
+	f := newFiles(t)
+	at(t, "codex", f.path("codex", "hooks.json"))
+	hooks := f.write(0o640, `{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "/opt/audit --key FAKE"}]}]}}`, "codex", "hooks.json")
+	pins := f.write(0o600, "[other]\na = 1\n", "codex", "requirements.toml")
+	changes, err := systemChanges("codex", "/opt/claimtag")
+	if err != nil || len(changes) != 2 {
+		t.Fatal(changes, err)
+	}
+	out, err := quiet(t, func() error { return applyChanges(changes, true) })
+	if err != nil || strings.Count(out, "not every user may read this file (-rw-") != 2 {
+		t.Errorf("%v\n%s", err, out)
+	}
+	if f.mode(hooks) != 0o640 || f.mode(pins) != 0o600 {
+		t.Errorf("set up: %v and %v", f.mode(hooks), f.mode(pins))
+	}
+	quiet(t, func() error { return removeSystem("codex", true) })
+	if f.mode(hooks) != 0o640 || f.mode(pins) != 0o600 || f.read(pins) != "[other]\na = 1\n" {
+		t.Errorf("taken out: %v and %v", f.mode(hooks), f.mode(pins))
+	}
+	// New ones, for somebody whose files are closed to others.
+	defer syscall.Umask(syscall.Umask(0o077))
+	at(t, "codex", f.path("new", "hooks.json"))
+	changes, _ = systemChanges("codex", "/opt/claimtag")
+	if _, err := quiet(t, func() error { return applyChanges(changes, true) }); err != nil || f.mode(f.path("new")) != 0o755 || f.mode(f.path("new", "hooks.json")) != 0o644 || f.mode(f.path("new", "requirements.toml")) != 0o644 {
+		t.Errorf("new files: %v, folder %v, file %v", err, f.mode(f.path("new")), f.mode(f.path("new", "hooks.json")))
+	}
+}
+
+// A file keeps its owner and its group: with sudo the settings of a user
+// became root's, and those of a team no longer were the team's.
+func TestAFileKeepsItsOwnerAndGroup(t *testing.T) {
+	f := newFiles(t)
+	file := f.write(0o660, "{}", "settings.json")
+	uid, gid := os.Getuid(), -1
+	if uid == 0 {
+		uid, gid = 1234, 2345
+	} else if groups, err := os.Getgroups(); err == nil {
+		for _, g := range groups {
+			if g != os.Getgid() {
+				gid = g
+			}
+		}
+	}
+	if gid < 0 || os.Chown(file, uid, gid) != nil {
+		t.Skip("this user is in one group only")
+	}
+	if err := applyChanges([]change{{path: file, content: []byte("new"), mode: 0o600}}, true); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := info.Sys().(*syscall.Stat_t); int(st.Uid) != uid || int(st.Gid) != gid || info.Mode().Perm() != 0o660 || f.read(file) != "new" {
+		t.Errorf("it belongs to %d and the group %d, %v", st.Uid, st.Gid, info.Mode())
+	}
+
+	// Root and the home folder of somebody else.
+	if os.Getuid() != 0 {
+		return
+	}
+	home := atHome(t)
+	for _, own := range []bool{true, false} {
+		if !own {
+			os.Chown(home, uid, gid)
+		}
+		_, _, err := toolChanges("trae", installOpts{user: true})
+		if own != (err == nil) {
+			t.Errorf("a home folder of root's own (%v): %v", own, err)
+		}
+		if _, err := removals("all", installOpts{user: true}); own != (err == nil) {
+			t.Errorf("a home folder of root's own (%v), taking out: %v", own, err)
+		}
 	}
 }
 
