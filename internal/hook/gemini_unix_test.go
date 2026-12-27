@@ -3,7 +3,10 @@
 package hook
 
 import (
+	"bytes"
 	"os"
+	"os/exec"
+	"runtime"
 	"syscall"
 	"testing"
 )
@@ -12,21 +15,26 @@ import (
 // the next one that Gemini CLI writes. A limit for the size of files stands for
 // the full disk here.
 //
-// It holds for the whole process, and Go writes a log of what the tests open,
-// some 30 MB for this package. A line of it that came while the limit was on
-// ended the run as failed, with all tests passed. So the session is larger than
-// such a log, most of it a hole, which takes no room.
+// It holds for a whole process, and Go writes a log of what the tests open. A
+// line of it that came while the limit was on ended the run as failed, with all
+// tests passed. So the test is played by a process of its own, which has no
+// such log.
 func TestHalfALineIsTakenAway(t *testing.T) {
+	const own = "CLAIMTAG_TEST_FULL_DISK"
+	if os.Getenv(own) == "" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestHalfALineIsTakenAway$", "-test.v")
+		cmd.Env = append(os.Environ(), own+"=1")
+		out, err := cmd.CombinedOutput()
+		switch {
+		case err != nil || !bytes.Contains(out, []byte("--- ")):
+			t.Errorf("%v\n%s", err, out)
+		case bytes.Contains(out, []byte("--- SKIP")):
+			t.Skipf("%s", out)
+		}
+		return
+	}
+
 	name := put(t, geminiChat(t.TempDir(), "app"), lines(geminiHead, hello, config))
-	const size = 1 << 30
-	f, err := os.OpenFile(name, os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.WriteAt([]byte("\n"), size-1); err != nil {
-		t.Skip(err)
-	}
-	f.Close()
 	now := func() int64 {
 		info, err := os.Stat(name)
 		if err != nil {
@@ -34,12 +42,18 @@ func TestHalfALineIsTakenAway(t *testing.T) {
 		}
 		return info.Size()
 	}
+	size := now()
 	var before syscall.Rlimit
 	if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &before); err != nil {
 		t.Skip(err)
 	}
 	limit := before
-	limit.Cur = size + 10
+	limit.Cur = 10
+	if runtime.GOOS != "darwin" {
+		// macOS counts from where the program stands in the file, which is its
+		// beginning, also when it writes at the end. Others count from the end.
+		limit.Cur += uint64(size)
+	}
 	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &limit); err != nil {
 		t.Skip(err)
 	}
