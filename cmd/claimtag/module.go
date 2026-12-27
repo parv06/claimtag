@@ -139,7 +139,7 @@ const (
 	moduleSees  = "what /rename, /btw, /subtask and a recap send"
 	moduleWorks = "looks at every request that Claude Code itself sends, also at " + moduleSees
 	// What cannot be seen in a file.
-	moduleUnless = ". Not so with a Team or Enterprise login, or with settings that an organisation sends: Claude Code then asks only a module that is set up with 'claimtag agents install claude-code --system'"
+	moduleUnless = ". Not so with a Team or Enterprise login: Claude Code then asks only a module that is set up with 'claimtag agents install claude-code --system', and where an organisation sends its settings from a server, only one that the organisation has set up"
 )
 
 // claudeModule says whether anything looks at the requests of which Claude Code
