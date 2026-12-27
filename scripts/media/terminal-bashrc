@@ -1,0 +1,8 @@
+# The shell of the recordings. What is typed has another colour than what a
+# program prints, and a blank line follows each output. The mark at the end of the
+# prompt (OSC 133) shows nothing: terminal-record.py waits for it.
+unset HISTFILE
+ran=0
+PS0='${ran:$((ran=1)):0}\e[0m'
+PROMPT_COMMAND='[ $ran = 0 ] || echo; ran=0'
+PS1='\[\e]0;\u@\h: \w\a\e[0m\]$ \[\e[1;33m\e]133;B\a\]'
