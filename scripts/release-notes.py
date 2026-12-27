@@ -26,7 +26,8 @@ def main() -> int:
     rest = log[start.end():]
     end = re.search(r"^## ", rest, re.M)
     section = (rest[:end.start()] if end else rest).strip()
-    print(section)
+    # On a release's page a link has no folder to start from.
+    print(re.sub(r"\]\((?!https?:|#|mailto:)([^)\s]+)\)", rf"](https://github.com/{repo}/blob/v{version}/\1)", section))
     print(f"""
 ## Check what you downloaded
 

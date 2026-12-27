@@ -26,7 +26,7 @@ No release has been made yet, so the release workflow has never run on GitHub. I
 
 ## Cutting a release
 
-1. Bring the version in line everywhere: `extension/package.json`, `editors/vscode/package.json`, `editors/jetbrains/build.gradle.kts` and the two plugin manifests under `plugins/`. In `CHANGELOG.md`, rename "Unreleased" to the version.
+1. Bring the version in line everywhere: `extension/package.json`, `editors/vscode/package.json`, `editors/jetbrains/build.gradle.kts` and the two plugin manifests under `plugins/`. In `CHANGELOG.md`, rename "Unreleased" to the version. The page of the release shows that section, so begin it with a few lines for somebody who has not followed the work.
 2. `python3 scripts/check-version.py 0.1.0` must end with "Every part says 0.1.0."
 3. Commit, push, and wait for CI to pass on that commit.
 4. Tag that commit and push the tag:
