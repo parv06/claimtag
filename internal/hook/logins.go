@@ -51,8 +51,10 @@ func defaultLogins(goos string) []string {
 		".bitcoin/wallet.dat", ".ethereum/keystore", ".foundry/keystores", ".config/solana/id.json", ".electrum/wallets",
 		// The AI tools' own logins.
 		".claude/.credentials.json", ".codex/auth.json", ".gemini/oauth_creds.json", ".qwen/oauth_creds.json", ".config/github-copilot",
-		".local/share/opencode/auth.json", ".local/share/amp/secrets.json", ".augment/session.json",
-		".cline/data/settings/providers.json",
+		".local/share/amp/secrets.json", ".augment/session.json", ".cline/data/settings/providers.json",
+		// OpenCode and Kilo Code keep the login of an account in their database.
+		".local/share/opencode/auth.json", ".local/share/opencode/mcp-auth.json", ".local/share/opencode/opencode.db", ".local/share/opencode/opencode.db-wal",
+		".local/share/kilo/auth.json", ".local/share/kilo/mcp-auth.json", ".local/share/kilo/kilo.db", ".local/share/kilo/kilo.db-wal",
 		// What was typed into a shell or a console.
 		".bash_history", ".zsh_history", ".local/share/fish/fish_history", ".python_history", ".node_repl_history", ".psql_history", ".mysql_history", ".rediscli_history",
 	}

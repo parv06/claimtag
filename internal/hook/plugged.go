@@ -81,7 +81,7 @@ type plugged struct {
 func init() {
 	for _, t := range []plugged{
 		{name: "opencode", rewrites: true, folder: map[string]string{"bash": "workdir", "shell": "workdir"}},
-		{name: "kilo", rewrites: true, folder: map[string]string{"bash": "workdir"}},
+		{name: "kilo", rewrites: true, folder: map[string]string{"bash": "workdir", "background_process": "workdir"}},
 		{name: "amp", files: ampFiles},
 		// Cline gives a hook three seconds, goes on without an answer, and
 		// switches a plugin off that was late five times in a row. The plugin
