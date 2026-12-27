@@ -6,6 +6,10 @@ export type Field = HTMLElement;
 
 const TYPES = ['text', 'search', 'url', 'email', 'tel', ''];
 
+// The two kinds of text field that are left alone. A site that asks for a
+// password needs the original, and a mask is not a number.
+const ALONE = ['password', 'number'];
+
 export function plain(el: Element): el is HTMLTextAreaElement | HTMLInputElement {
   return el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement;
 }
@@ -23,6 +27,12 @@ export function editable(path: EventTarget[]): Field | null {
   let host = el;
   while (host.parentElement?.isContentEditable) host = host.parentElement;
   return host;
+}
+
+// leftAlone says whether an event is about a field of those two kinds.
+export function leftAlone(path: EventTarget[]): boolean {
+  const el = path[0];
+  return el instanceof HTMLInputElement && ALONE.includes(el.type);
 }
 
 interface Reading {

@@ -32,6 +32,7 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>test chat</title>
 <x-field id="shadow"></x-field>
 <iframe id="frame" width="400" height="60"></iframe>
 <textarea id="lines" rows="3"></textarea>
+<input id="pass" type="password"> <input id="amount" type="number">
 <script>
   window.got = { sent: [], files: [], pasted: [], early: [], seen: [] };
   const $ = (id) => document.getElementById(id);
@@ -271,6 +272,17 @@ export async function dropText(page: Page, selector: string, text: string) {
     },
     [selector, text],
   );
+}
+
+// reallyDrop has the browser itself drop text or files on a part of the page,
+// so that it does its own part of the work, too.
+export async function reallyDrop(page: Page, selector: string, what: { text?: string; files?: string[] }) {
+  const box = (await page.locator(selector).boundingBox())!;
+  const cdp = await page.context().newCDPSession(page);
+  const items = what.text === undefined ? [] : [{ mimeType: 'text/plain', data: what.text }];
+  const at = { x: box.x + 5, y: box.y + 5, data: { items, files: what.files ?? [], dragOperationsMask: 1 } };
+  for (const type of ['dragEnter', 'dragOver', 'drop'] as const) await cdp.send('Input.dispatchDragEvent', { type, ...at });
+  await cdp.detach();
 }
 
 // textOf reads a field the way a person sees it.

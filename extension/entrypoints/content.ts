@@ -1,5 +1,5 @@
 import { apply, names, type Edit } from '../lib/edits';
-import { change, cursorAt, editable, insert, plain, textOf, type Field } from '../lib/fields';
+import { change, cursorAt, editable, insert, leftAlone, plain, textOf, type Field } from '../lib/fields';
 import { contentOf, hasNoText, transferOf } from '../lib/files';
 import type { Checked, CheckedFile, CheckFile, CheckRequest, How } from '../lib/messages';
 import { Notices } from '../lib/notice';
@@ -110,8 +110,9 @@ export default defineContentScript({
       return [...data.types].filter((t) => t !== 'Files').map((t) => [t, data.getData(t)]);
     }
 
-    function worthALook(load: Load): boolean {
-      return load.files.some((f) => !hasNoText(f)) || load.strings.some(([, data]) => data.length >= MIN);
+    function worthALook(load: Load, path: EventTarget[] = []): boolean {
+      if (load.files.some((f) => !hasNoText(f))) return true;
+      return !leftAlone(path) && load.strings.some(([, data]) => data.length >= MIN);
     }
 
     async function lookAt(load: Load, how: How): Promise<Looked> {
@@ -201,8 +202,8 @@ export default defineContentScript({
       const data = e.clipboardData;
       if (!data) return;
       const load: Load = { strings: stringsOf(data), files: [...data.files] };
-      if (!worthALook(load)) return;
       const path = e.composedPath();
+      if (!worthALook(load, path)) return;
       const el = editable(path);
       const target = path[0]!;
       // The answer comes later, so the page and the browser get nothing now.
@@ -233,8 +234,8 @@ export default defineContentScript({
         return;
       }
       const load: Load = { strings: stringsOf(data), files: [...data.files] };
-      if (!worthALook(load)) return;
       const path = e.composedPath();
+      if (!worthALook(load, path)) return;
       const el = editable(path);
       const target = path[0]!;
       const { clientX, clientY, screenX, screenY } = e;
@@ -242,7 +243,13 @@ export default defineContentScript({
       void lookAt(load, 'drop').then((l) =>
         settle(load.files.length > 0 ? 'A dropped file' : 'This drop', 'Insert', l, (ok) => {
           const again = new DragEvent('drop', { bubbles: true, cancelable: true, composed: true, clientX, clientY, screenX, screenY, dataTransfer: transferOf(ok.files, ok.strings) });
-          if (!give(target, again) || !el) return;
+          if (!give(target, again)) return;
+          // A file button takes what is dropped on it, one file or several.
+          if (target instanceof HTMLInputElement && target.type === 'file' && ok.files.length > 0) {
+            target.files = transferOf(target.multiple ? ok.files : ok.files.slice(0, 1)).files;
+            return filled(target);
+          }
+          if (!el) return;
           const text = ok.strings.find(([type]) => type === 'text/plain')?.[1] ?? '';
           if (text === '') return;
           el.focus();
@@ -252,7 +259,14 @@ export default defineContentScript({
       );
     });
 
-    // A file chosen with the file button. The browser sends two events.
+    // filled tells the page that there are files in a file button. The browser
+    // sends two events.
+    function filled(input: HTMLInputElement) {
+      give(input, new Event('input', { bubbles: true, composed: true }));
+      give(input, new Event('change', { bubbles: true }));
+    }
+
+    // A file chosen with the file button.
     const turns = new WeakMap<HTMLInputElement, number>();
     const waiting = new WeakSet<HTMLInputElement>();
     function chosen(e: Event) {
@@ -272,8 +286,7 @@ export default defineContentScript({
         waiting.delete(input);
         settle(files.length > 1 ? 'A chosen file' : 'The chosen file', 'Use', l, (ok) => {
           if (!input.webkitdirectory || ok.files.some((f, i) => f !== files[i])) input.files = transferOf(ok.files).files;
-          give(input, new Event('input', { bubbles: true, composed: true }));
-          give(input, new Event('change', { bubbles: true }));
+          filled(input);
         });
       });
     }

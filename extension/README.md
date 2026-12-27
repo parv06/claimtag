@@ -13,7 +13,7 @@ Keeps secrets out of web pages: it masks them as you paste, type, drop or attach
 
 Enter, and a click anywhere outside the field, wait while a changed text is checked. While a question is open, neither sends the text.
 
-The page is given a paste or a file only after the check, and then in a form with the masks in it. The original is in nothing that the page can read.
+The page is given a paste or a file only after the check, and then in a form with the masks in it. The original is in nothing that the page can read. The exceptions are fields for a password or a number: they are left alone.
 
 **What looks like a secret** is found by the same search that guards the AI tools and commits ([docs/DETECTION.md](../docs/DETECTION.md)): keys of well-known services, passwords under a name or inside an address, private keys, and more. It runs inside the extension, as a WebAssembly module built from this repository, so it works with no vault on the machine. If a browser refuses WebAssembly, well-known key formats are still found, and the popup says so.
 
@@ -28,13 +28,48 @@ The bridge (`claimtag-host`) can ask the vault what to mask in a text, which val
 
 ## Where it runs
 
-On the AI chat sites listed in `lib/sites.ts`, and nowhere else. "Protect every site" in the popup asks the browser for the wider permission. A site you put on the allow list in the popup is left alone. "Also ask about card, bank account and identity numbers" is off until you turn it on.
+On these chat sites, and nowhere else until you say so. The browser names them when you install the extension. `lib/sites.ts` has the same list.
+
+| Site | Address | Its maker names it on |
+| --- | --- | --- |
+| ChatGPT | `chatgpt.com` | [help.openai.com](https://help.openai.com/en/articles/6783457-what-is-chatgpt) |
+| ChatGPT, address before; it leads to the new one | `chat.openai.com` | [github.com/openai](https://github.com/openai/chatgpt-retrieval-plugin) |
+| Claude | `claude.ai` | [support.claude.com](https://support.claude.com/en/articles/8114491-get-started-with-claude) |
+| Gemini | `gemini.google.com` | [support.google.com](https://support.google.com/gemini/answer/13275745) |
+| Google AI Studio | `aistudio.google.com` | [its documentation](https://aistudio.google.com/docs/ai-studio-quickstart) |
+| Gemini Notebook, once NotebookLM | `notebook.google.com` | [support.google.com](https://support.google.com/gemininotebook/answer/16206563) |
+| Microsoft Copilot | `copilot.com` | [blogs.microsoft.com](https://blogs.microsoft.com/), in the menu |
+| Microsoft Copilot, address before; some links still open there | `copilot.microsoft.com` | [microsoft.com](https://www.microsoft.com/en-us/microsoft-365/copilot-learning-center) |
+| Microsoft Copilot Chat, for work | `copilot.cloud.microsoft` | [learn.microsoft.com](https://learn.microsoft.com/en-us/copilot/plan/copilot-overview) |
+| The same, address before | `m365.cloud.microsoft` | [learn.microsoft.com](https://learn.microsoft.com/en-us/copilot/manage/manage-copilot-chat) |
+| Meta AI | `www.meta.ai` | [ai.meta.com](https://ai.meta.com/blog/meta-llama-3-1/) |
+| Grok | `grok.com` | [docs.grok.com](https://docs.grok.com/overview) |
+| Perplexity | `www.perplexity.ai` | [docs.perplexity.ai](https://docs.perplexity.ai/docs/resources/faq) |
+| DeepSeek | `chat.deepseek.com` | [deepseek.com](https://www.deepseek.com/) |
+| Mistral Vibe, once le Chat | `chat.mistral.ai` | [help.mistral.ai](https://help.mistral.ai/en/articles/682992-le-chat-is-now-vibe) |
+| Poe | `poe.com` | [creator.poe.com](https://creator.poe.com/docs/external-applications/openai-compatible-api) |
+| Qwen | `chat.qwen.ai` | [github.com/QwenLM](https://github.com/QwenLM/Qwen3) |
+| Kimi, outside China | `www.kimi.ai` | [moonshot.ai](https://www.moonshot.ai/) |
+| Z.ai | `chat.z.ai` | [github.com/zai-org](https://github.com/zai-org/GLM-4.5) |
+
+The pages were read on 27 December 2026 to be sure of the addresses. The extension was not tried on any of the real sites.
+
+A permission always covers a whole host. So a host is on the list when it is made for a chat with an AI model, and not when it is much more than that. "Protect every site" covers what is left out:
+
+- **Hosts that are much more than a chat.** On most of them you also enter keys that have to work, and claimtag would put a mask in their place: [GitHub](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets) with its Copilot, [Hugging Face](https://huggingface.co/docs/hub/spaces-overview) with HuggingChat, [OpenRouter](https://openrouter.ai/docs/guides/overview/auth/byok), [Lovable](https://docs.lovable.dev/features/secrets), [Bolt](https://support.bolt.new/bolt-cloud/database/secrets), [v0](https://v0.app/docs/projects) and [Replit](https://docs.replit.com/core-concepts/project-editor/app-setup/secrets). The playgrounds of the OpenAI and Claude platforms share a host with the keys, bills and settings of an organisation.
+- **Copilot inside other programs.** Of Microsoft 365, only the two hosts of the Copilot app are on the list. [Outlook and Teams](https://learn.microsoft.com/en-us/microsoft-365/enterprise/urls-and-ip-address-ranges), for example, have hosts of their own.
+- **More chats,** so that the list you have to agree to stays short: Duck.ai, Doubao, Genspark, Manus, Venice, Arena, Lumo, GigaChat, Alice, Kimi in China (`www.kimi.com`) and others.
+
+"Protect every site" in the popup asks the browser for the wider permission. A site you put on the allow list in the popup is left alone. "Also ask about card, bank account and identity numbers" is off until you turn it on.
+
+On a covered site, every text field is covered, and not only the chat. Where you enter a key that the site is to use itself, such as the [secrets of an app](https://aistudio.google.com/docs/aistudio-build-mode) in Google AI Studio, the site would get a mask for a secret from your vault. Tick "Leave this site alone" in the popup for that moment.
 
 ## What it does not do
 
 - It does not read pictures and sound, and says nothing about them.
 - It does not look through PDFs, 7z and rar archives, files with a password, or Office files of the kind before 2007. They go in as they are, and it says once for each that it could not look.
 - It holds back a dropped folder, and does not look into it.
+- It does not look at a field for a password or a number. What you type, paste or drop there arrives as it is, because a site that asks for your password needs the original.
 - It does not see a desktop app, or a page it has no permission for.
 - It does not see a file that a site opens in another way than with a file button, a paste or a drop.
 - A site that reads keystrokes one by one has seen a typed secret before it is replaced. A paste is checked before the page gets it; typing is not. In an editor that draws its text as a picture, typed text is not seen at all.
@@ -52,5 +87,7 @@ On the AI chat sites listed in `lib/sites.ts`, and nowhere else. "Protect every 
 The build needs [Go](https://go.dev/dl/), because the search is written in it (`cmd/claimtag-engine`). `engine.mjs` compiles it each time, so no compiled file is kept in the repository.
 
 The browser tests load the extension into Playwright's own Chromium, start a real `claimtagd` with fake secrets, and use a local page as the chat site. That page has the kinds of fields and buttons such sites are made of: an editor with a paste of its own, one that keeps its text in a model, fields in a shadow root and in a frame, a file button that is never put into the page. They need the Go programs built first (`go build -o bin/ ./cmd/...` in the folder above).
+
+A unit test builds the extension for the three browsers and compares the hosts in each manifest with the list above.
 
 Not tested: the Firefox and Edge packages are built but were not run in those browsers, and no test runs against a real chat site.

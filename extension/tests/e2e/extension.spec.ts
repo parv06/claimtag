@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { zip } from '../zip';
-import { dropFile, dropText, extensionDir, fixtures, got, paste, pasteAll, start, textOf, type World } from './harness';
+import { dropFile, dropText, extensionDir, fixtures, got, paste, pasteAll, reallyDrop, start, textOf, type World } from './harness';
 
 const stripe = fixtures.secrets[0]!; // a fake key in a provider's format
 const password = fixtures.secrets[1]!; // a fake password no format rule can know
@@ -472,6 +472,41 @@ test.describe('ways into a page', () => {
     await expect(notice(w)).toContainText('held back a folder');
     expect((await got(w.page)).files).toHaveLength(1);
   });
+
+  test('files that are dropped on the file button', async () => {
+    const [one, two] = ['one.env', 'two.env'].map((name) => join(files, name));
+    writeFileSync(one!, `STRIPE=${stripe.value}\n`);
+    writeFileSync(two!, 'DEBUG=1\n');
+    await reallyDrop(w.page, '#file', { files: [one!, two!] });
+    await expect.poll(async () => (await got(w.page)).files.length).toBe(2);
+    const { files: list, seen } = await got(w.page);
+    expect(seen).toEqual(['input', 'change']);
+    expect(list.find((f) => f.name === 'one.env')!.text).toMatch(/^STRIPE=ctag_[a-z2-7]{26}\n$/);
+    expect(list.find((f) => f.name === 'two.env')!.text).toBe('DEBUG=1\n');
+  });
+
+  // The browser puts in what a person pastes, and nothing for a paste that a
+  // script makes. So for a paste, it counts here that it was left alone.
+  for (const [name, sel, text] of [
+    ['a password', '#pass', password.value],
+    ['a number', '#amount', '1234567890123'],
+  ] as const) {
+    test(`a field for ${name} gets what is pasted, dropped and typed there`, async () => {
+      const left = await w.page.locator(sel).evaluate((el, t) => {
+        const dt = new DataTransfer();
+        dt.setData('text/plain', t);
+        return el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      }, text);
+      expect(left).toBe(true);
+      await reallyDrop(w.page, sel, { text });
+      await expect(w.page.locator(sel)).toHaveValue(text);
+      await w.page.fill(sel, '');
+      await w.page.locator(sel).pressSequentially(text);
+      await w.page.waitForTimeout(700); // longer than the pause that starts a check
+      await expect(w.page.locator(sel)).toHaveValue(text);
+      await expect(notice(w)).toHaveCount(0);
+    });
+  }
 
   for (const [name, sel] of [
     ['the button', '#send'],
