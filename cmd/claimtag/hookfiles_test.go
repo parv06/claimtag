@@ -723,6 +723,39 @@ func TestHooksOfAProjectWithoutTheProgram(t *testing.T) {
 	}
 }
 
+// Hooks that a setting switches off guard nothing, however well they were set
+// up. The command that writes them says so, not only doctor.
+func TestAnInstallWhereHooksAreSwitchedOff(t *testing.T) {
+	home := atHome(t)
+	for file, content := range map[string]string{
+		".claude/settings.json": `{"disableAllHooks": true}`, ".gemini/settings.json": `{"hooksConfig": {"enabled": false}}`,
+		".qwen/settings.json": `{"disableAllHooks": true}`, ".codex/config.toml": "[features]\nhooks = false\n", ".copilot/settings.json": `{"disableAllHooks": true}`,
+		".config/opencode/opencode.jsonc": "{\"plugins\": [\"-*\"]} // none", ".cline/data/settings/global-settings.json": `{"disabledPlugins": ["/x/plugins/claimtag.js"]}`,
+	} {
+		path := filepath.Join(home, filepath.FromSlash(file))
+		os.MkdirAll(filepath.Dir(path), 0o755)
+		os.WriteFile(path, []byte(content), 0o600)
+	}
+	project := t.TempDir()
+	for _, args := range [][]string{
+		{"claude-code", "--user"}, {"gemini-cli", "--user"}, {"qwen-code", "--user"}, {"codex", "--user"}, {"copilot", "--user"}, {"copilot", "--project", project},
+		{"gemini-cli", "--user"}, // nothing to write any more, and still switched off
+		{"opencode", "--user"}, {"opencode", "--project", project}, {"cline", "--user"},
+	} {
+		out, err := quiet(t, func() error { return cmdAgents(append([]string{"install", "--yes"}, args...)) })
+		if err != nil || strings.Count(out, "keeps claimtag's hooks from running") != 1 {
+			t.Errorf("%v: %v\n%s", args, err, out)
+		}
+	}
+	out, err := quiet(t, func() error { return installAll(installOpts{user: true}, true) })
+	if err != nil || strings.Count(out, "keeps claimtag's hooks from running") != 7 {
+		t.Errorf("all: %v\n%s", err, out)
+	}
+	if out, _ := quiet(t, func() error { return cmdAgents([]string{"install", "trae", "--user", "--yes"}) }); strings.Contains(out, "keeps claimtag's hooks") {
+		t.Errorf("where nothing is switched off:\n%s", out)
+	}
+}
+
 // One file that has to be changed by hand hides nothing of what is left to do
 // for the others, and the text for it is shown.
 func TestWhatIsLeftForTheOwner(t *testing.T) {

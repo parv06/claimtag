@@ -60,6 +60,25 @@ func (o installOpts) at() (scope, error) {
 	return scope{user: true, dir: home}, err
 }
 
+// switchedOffAt names the settings that keep the hooks of a tool from running,
+// however well they were set up.
+func switchedOffAt(name string, at scope) (notes []string) {
+	places := []scope{at}
+	if home, err := os.UserHomeDir(); err == nil && !at.user {
+		places = append(places, scope{user: true, dir: home})
+	}
+	for _, place := range places {
+		for _, path := range hookSetups[name].switchFiles(place) {
+			if raw, err := readSettings(path); err == nil {
+				if set := hookSetups[name].switchedOff(path, raw); set != "" {
+					notes = append(notes, "the setting "+set+" in "+path+" keeps claimtag's hooks from running. Take it out of the file.")
+				}
+			}
+		}
+	}
+	return notes
+}
+
 // isProject reports a folder that is no project. In the home folder most tools
 // have the settings for all projects under the same names: hooks for a project,
 // which let a tool carry on when they fail, would take the place of the
@@ -260,8 +279,10 @@ func toolChanges(name string, opts installOpts) (changes []change, more []string
 			return nil, nil, err
 		}
 	}
+	more = switchedOffAt(name, at)
 	if name == "claude-code" {
-		return claudeChanges(opts, program, at)
+		changes, left, err := claudeChanges(opts, program, at)
+		return changes, append(more, left...), err
 	}
 	if !opts.user && hookSetups[name].pluginOnly {
 		return nil, nil, nil
