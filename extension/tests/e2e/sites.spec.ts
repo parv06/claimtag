@@ -112,6 +112,15 @@ test.describe('a site that is not on the list', () => {
     expect((await got(w.page)).sent[0]).toMatch(MASK);
   });
 
+  test('is protected as well when the browser\'s question closes the popup', async () => {
+    const popup = await w.button();
+    await popup.run('chrome.runtime.sendMessage = () => new Promise(() => {})'); // the popup gets no further
+    await popup.click('#own');
+    await expect.poll(() => inBrowser(w)).toEqual({ granted: [LISTED, SITE], scripts: [SITE, SITE] });
+    await popup.close();
+    await expect.poll(async () => (await given(w)).field).toMatch(MASK);
+  });
+
   test('is given back in the popup, and an open page gets no masks from then on', async () => {
     await (await press(w, '#own')).close();
     await w.page.reload();
@@ -245,7 +254,8 @@ test.describe('a site that is not on the list', () => {
       'http://localhost:1/': 'localhost: the browser lets no extension into this page.',
     };
     for (const [address, text] of Object.entries(pages)) {
-      await w.page.goto(address).catch(() => null);
+      // The browser's own page comes a moment after the other was given up.
+      await w.page.goto(address).catch(() => w.page.waitForURL('chrome-error://chromewebdata/'));
       const popup = await w.button(address);
       expect(await popup.text('#site'), address).toBe(text);
       expect(await popup.shown('#own'), address).toBe(false);

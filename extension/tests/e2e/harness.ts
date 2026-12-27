@@ -174,7 +174,8 @@ async function openPopup(context: BrowserContext, page: Page, extensionId: strin
       for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 });
     },
     async close() {
-      await browser.send('Target.closeTarget', { targetId });
+      // It closes by itself when another tab comes to the front.
+      await browser.send('Target.closeTarget', { targetId }).catch(() => null);
       await expect.poll(async () => (await targets('page')).filter(isPopup).length).toBe(0);
       await browser.detach();
     },
