@@ -51,6 +51,7 @@ type doctor struct {
 	lookup  func(string) (string, error) // exec.LookPath; tests replace it
 	run     func(name string, args ...string) string
 	noted   map[string]bool // files already reported as unusable
+	pinned  bool            // hooks of Codex are switched on for this machine: see pins.go
 }
 
 func (d *doctor) add(level, what, fix string) {
@@ -374,10 +375,12 @@ func (d *doctor) agents() {
 	// written on its pages.
 	if d.onPath("codex") || d.exists(d.home, ".codex") {
 		found++
-		if hooks, system := d.hooked("codex"), d.systemHooks("codex", "Codex"); !hooks && !system {
+		hooks, system := d.hooked("codex"), d.systemHooks("codex", "Codex")
+		if !hooks && !system {
 			d.add("info", "Codex: no claimtag hook found in your settings (an installed plugin cannot be seen from here)",
 				"Run 'claimtag agents install codex --user', or without --user for the steps to the plugin.")
 		}
+		d.codexPins(system)
 		d.switches("codex")
 	}
 
@@ -516,6 +519,8 @@ func (d *doctor) switches(name string) {
 						"Take the variable out of env in that file if it was not you who put it there.")
 				case strings.HasPrefix(one.set, "env "):
 					d.add("info", title+": this project sets "+strings.TrimPrefix(one.set, "env ")+" for claimtag's hooks ("+path+"). They do not go by it", "")
+				case d.pinned && name == "codex" && strings.HasPrefix(one.set, "features."):
+					d.add("info", title+": the setting "+one.set+" in "+path+" has no effect, because hooks are switched on for this whole machine", "")
 				default:
 					d.add("warn", title+": the setting "+one.set+" in "+path+" keeps claimtag's hooks from running", "Take that setting out of the file.")
 				}
@@ -539,6 +544,26 @@ func (d *doctor) systemHooks(name, title string) bool {
 	}
 	d.add("ok", title+": hooks for every user of this machine are set up ("+file+")", "")
 	return true
+}
+
+// codexPins says what gets past the hooks of Codex as long as the switches in
+// pins.go are not fixed for this machine.
+func (d *doctor) codexPins(system bool) {
+	const fix = "Run 'sudo claimtag agents install codex --system'"
+	path := systemSetups["codex"].pins()
+	raw, _ := d.read(path)
+	fixed := readToml(raw)
+	if _, right := codexPins[0].in(fixed); right {
+		d.pinned = true
+	} else if system {
+		d.add("warn", "Codex: an option, a setting or a project can switch off even the hooks for every user of this machine", fix+": it fixes that switch in "+path+".")
+	}
+	if _, right := codexPins[1].in(fixed); right {
+		d.add("ok", "Codex: a command's output goes to the model when the command has ended, so the hooks see all of it ("+path+")", "")
+	} else {
+		d.add("warn", "Codex: what a command prints while it goes on running reaches the model past every hook. claimtag can only tell you afterwards",
+			fix+", or start Codex with 'claimtag run --gate -- codex'.")
+	}
 }
 
 func (d *doctor) projectChecks() {

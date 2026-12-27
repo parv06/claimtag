@@ -94,7 +94,7 @@ func TestSystemHooksOfCodex(t *testing.T) {
 	at(t, "codex", file)
 	os.WriteFile(file, []byte(`{"description":"theirs","hooks":{"Stop":[{"hooks":[{"type":"command","command":"/opt/audit"}]}],"PreToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"/opt/audit"}]}]}}`), 0o644)
 	changes, err := systemChanges("codex", "/opt/our tools/claimtag")
-	if err != nil || len(changes) != 1 {
+	if err != nil || len(changes) != 2 { // the second is for the switches: see pins_test.go
 		t.Fatal(changes, err)
 	}
 	if err := applyChanges(changes, true); err != nil {

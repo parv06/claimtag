@@ -81,13 +81,17 @@ deny  "the original is nowhere in the vault folder" grep -rqF "$FAKE" /var/lib/c
 deny  "the original is not in the daemon's output" grep -qF "$FAKE" /t/daemon.log
 
 echo "== hooks for every user"
+# An administrator has fixed something for Codex before.
+mkdir -p /etc/codex
+echo 'allowed_approval_policies = ["on-request"]' > /etc/codex/requirements.toml
 as dev 'claimtag agents install claude-code --system --yes' >/t/hooks.log 2>&1 || true
 check "a user without root's rights is told what to run" grep -q "^ *sudo .*/usr/bin/claimtag agents install claude-code --system" /t/hooks.log
 deny  "and nothing is written" test -e /etc/claude-code
 check "root: the hooks of Claude Code" claimtag agents install claude-code --system --yes
 check "root: the hooks of Codex" claimtag agents install codex --system --yes
 hooks=/etc/claude-code/managed-settings.d/50-claimtag.json
-check "every user can read them, and root alone can change them" sh -c "[ \"\$(stat -c '%U %a' $hooks /etc/codex/hooks.json | sort -u)\" = 'root 644' ]"
+check "every user can read them, and root alone can change them" sh -c "[ \"\$(stat -c '%U %a' $hooks /etc/codex/hooks.json /etc/codex/requirements.toml | sort -u)\" = 'root 644' ]"
+check "the switches of Codex that the hooks need are fixed" sh -c 'grep -q "^hooks = true" /etc/codex/requirements.toml && grep -q "^unified_exec = false" /etc/codex/requirements.toml'
 check "they name the program with its full path" grep -q '"/usr/bin/claimtag"' $hooks
 echo '{}' > /etc/claude-code/managed-settings.d/60-other.json
 # Somebody else's hook stands in the file that Codex has for everybody.
@@ -103,6 +107,7 @@ deny  "the hooks of Claude Code are gone with the program they name" test -e $ho
 check "a settings file of somebody else stays" test -f /etc/claude-code/managed-settings.d/60-other.json
 deny  "claimtag's hooks for Codex are gone too" grep -q claimtag /etc/codex/hooks.json
 check "a hook of somebody else for Codex stays" grep -q /opt/audit /etc/codex/hooks.json
+check "and what an administrator has fixed for Codex, alone" sh -c '[ "$(cat /etc/codex/requirements.toml)" = "allowed_approval_policies = [\"on-request\"]" ]'
 check "hooks in the users' own settings are named" grep -q "claimtag agents remove all --user" /t/remove.log
 check "owner setting is kept" grep -qx dev /etc/claimtag/owner
 

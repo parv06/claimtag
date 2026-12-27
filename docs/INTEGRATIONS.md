@@ -11,7 +11,7 @@ Official pages were read between 25 and 27 December 2026. Where a page disagreed
 | Tool | `NAME` | Stop a prompt | Refuse a tool call | Mask tool output |
 | --- | --- | --- | --- | --- |
 | Claude Code | `claude-code` | Yes | Yes | Yes, for every tool. After a command that failed only with the hooks for the whole machine; otherwise the turn ends before such output is sent |
-| Codex | `codex` | Yes | Yes | By replacing the result with a message that holds the masked text |
+| Codex | `codex` | Yes | Yes | By replacing the result with a message that holds the masked text. What a command prints before it has ended goes out unmasked, except with the hooks for the whole machine: see [Codex](#codex) |
 | Gemini CLI | `gemini-cli` | Yes, and every request to the model | Yes | By replacing the result with a message that holds the masked text |
 | Antigravity | `antigravity` | Yes, and every request to the model | Yes | Yes, as text |
 | Qwen Code | `qwen-code` | Yes | Yes | Yes |
@@ -83,11 +83,14 @@ Your own settings are the better place. For Claude Code and Codex the [plugins](
 | Prompt submitted | Reads the files that go with the prompt although nobody calls a tool for them, and stops the prompt when one holds a secret. The same look goes to output that stands in the session unmasked. See "What reaches the model without a tool call" |
 | Before the session is summed up (`/compact`) | The same look at the session, in Claude Code and Codex: the whole conversation is sent for the summary |
 | Before each request to the model | Gemini CLI shows a hook the texts it is about to send, and Antigravity what was typed. A request that holds a secret is stopped |
+| A message that the tool makes by itself | Claude Code hands on what a watched command prints (`Monitor`) in such messages. They are judged like the output of that command. One that holds a secret is kept back; the watch goes on |
 | Before a tool call | Refuses a file tool or shell command that names a protected path: `~/.aws`, `~/.ssh`, `~/.config/gcloud`, paths added with `claimtag protect`, the files in which other programs keep their logins (see "Logins of other programs"), and claimtag's own folders (the vault, the log, the list of protected paths, the socket). An address such as `file:///home/me/.ssh/id_ed25519` is read as the path it stands for |
 | Before a tool call | Refuses a search that starts above a protected path, and a pattern that can name something inside one. See "How a tool call is checked against the protected list" |
 | Before a tool call | Refuses a call whose input holds a known original (a file about to be written, a command about to run, a message about to be sent) |
 | Before a tool call | Refuses a call that would write a note of claimtag's (`[hidden by claimtag: ...]`) into a file, or run it in a command: the note stands for a real value and would overwrite it |
+| Before a tool call | Refuses a command of Codex that asks for a terminal: no hook is told what is typed into it later |
 | After a tool call | Replaces known originals in the output with masks, and what looks like a secret and is not in the vault with a note, where the tool lets a hook do that. The rules are in [DETECTION.md](DETECTION.md) |
+| At the end of a turn | Codex only: looks once more at all that the model was given in the turn. A secret that went past the hooks is named to you and in the log, so that you can replace it |
 
 If the vault is locked or not running, the protected paths are still refused, what looks like a secret is still hidden, and the session note says that the vault's own secrets are not recognised.
 
@@ -201,12 +204,16 @@ A tool call is the ordinary way for a file to reach the model, and there is a ho
 | The text of a skill | Claude Code (`/name`, the `Skill` tool), Qwen Code, Droid, Codex (`$name`) | Stops the prompt, or refuses the call |
 | What a command in the text of a skill prints (`` !`cat config.yaml` ``) | Claude Code | Refuses the command when a file that it prints holds a secret. No hook can change what such a command prints |
 | What a command prints that you type with `!` | Claude Code, Codex, Gemini CLI | No hook is told of it. The output stays in the session until your next prompt, and that prompt is stopped. In Claude Code this holds with the setting `respondToBashCommands: false`, which `claimtag agents install claude-code` writes. Without it the output is sent at once. Of the other tools it is not known |
+| What a watched command prints | Claude Code (`Monitor`) | Keeps the message back that holds the secret. Claude Code shows you the reason. The model is not told that something is missing |
+| What a command prints before it has ended | Codex. It waits 10 seconds, or as long as the model asks for, and then hands on what is there | No hook is told of it. The hooks for the whole machine have Codex wait for the end of each command, and then it is masked. With the other hooks you are told at the end of the turn which secret went out |
+| What the model types into a running command | Codex | Refuses a command that asks for a terminal. Without one nothing can be typed into it |
 | What a call that failed prints | Claude Code, Qwen Code | Claude Code: with the hooks for the whole machine it is masked. Otherwise the turn is ended before the output is sent, and a later prompt in that session is stopped too. Qwen Code: the turn is ended, and `/clear` starts a new session |
 | A file that is read with a tool whose output no hook can change | Grok Build, Windsurf, Kiro, Droid, Trae, Auggie, goose | Refuses the call when the file holds a secret, for the tool's own file reader and for a shell command that names the file (`cat`, `grep`, `sed` and their like) |
 
 What stays open here:
 
 - **`/btw` in Claude Code.** A side question is sent with the whole conversation. No hook is told of it and no setting turns it off. A secret typed there goes out, and so does the output of a `!` command that is waiting. A [gate](GATE.md) takes both out: `claimtag run --gate -- claude`.
+- **A command in Codex that goes on running**, with the plugin or with hooks in your own settings. Two things close it: `claimtag agents install codex --system`, and `claimtag run --gate -- codex`. In Claude Code and Gemini CLI the same was tried and does not get past the hooks. Of the other tools it is not known.
 - **`/compress` in Gemini CLI.** Its hook can look on and not stop it.
 - **What you type in Crush, goose and Auggie.** See the table at the top. A gate looks at it.
 - **What an editor adds by itself**, such as the selected text or an open file. No hook of any of these tools is shown it before it is sent.
@@ -219,16 +226,17 @@ What stays open here:
     claimtag agents install codex --system
     claimtag agents remove all --system
 
-The command shows the file it would write. That place belongs to root (to the administrator on Windows), so without those rights it prints the line with `sudo` for you to run, and the line that takes it back. It never asks for a password.
+The command shows the files it would write. Their place belongs to root (to the administrator on Windows), so without those rights it prints the line with `sudo` for you to run, and the line that takes it back. It never asks for a password.
 
 | Tool | File |
 | --- | --- |
 | Claude Code | `managed-settings.d/50-claimtag.json` in `/etc/claude-code` (Linux, WSL), `/Library/Application Support/ClaudeCode` (macOS) or `C:\Program Files\ClaudeCode` |
-| Codex | `/etc/codex/hooks.json`, or `%ProgramData%\OpenAI\Codex\hooks.json`. Hooks that are in it already are kept |
+| Codex | `hooks.json` and `requirements.toml` in `/etc/codex`, or in `%ProgramData%\OpenAI\Codex`. What is in them already is kept |
 
 What it adds over the plugin and over hooks in your own settings:
 
-- A user, or a program that runs as the user, cannot switch the hooks off in the settings of the tool. Neither can a project.
+- A user, or a program that runs as the user, cannot switch the hooks off in the settings of the tool. Neither can a project. For Codex that takes the line `hooks = true` among its [requirements](https://learn.chatgpt.com/docs/enterprise/managed-configuration). Without it the option `--disable hooks`, or one line in the `.codex/config.toml` of a project that you have trusted, ended these hooks, too (seen with version 0.164.0).
+- Codex waits for the end of each command, so that its hook for output sees all of it. That is the line `unified_exec = false` among the requirements. The price: you and the model see what a command prints when it has ended, and a server has to run in the background with its output in a file. The model is told so at the start of a session. If an administrator has set `unified_exec = true` there, it stays, and the command says what that means.
 - Claude Code runs these hooks after some calls that failed, too, and takes a changed output from them. Other hooks are only told.
 - Codex runs them without asking each user to look at them first.
 
@@ -236,7 +244,7 @@ What to know:
 
 - The file names the program with its full path. It has to be one that every user may run and no user may change, so a program inside a home folder is refused.
 - **If that program is missing, Claude Code and Codex stop every prompt and every call**, for every user. Run `claimtag agents remove all --system` before you remove claimtag. Removing the `.deb` does it for you.
-- Where an organisation sends its settings from a server, Claude Code ignores this file. `/status` in Claude Code shows which settings are in force.
+- Where an organisation sends its settings from a server, Claude Code ignores this file. `/status` in Claude Code shows which settings are in force. Requirements that an organisation sends to Codex, or sets through the management of its devices, come before the file here. `claimtag doctor` sees neither.
 - With the plugin as well, each hook runs twice. That does no harm, and the plugin brings the MCP server.
 
 Others of the fourteen have a place for a whole machine too (`/etc/github-copilot/policy.d`, `/etc/cursor/hooks.json`, `/etc/augment/settings.json`, `/etc/qwen-code/settings.json`, `/etc/crush/crush.json`). claimtag does not write there yet.
@@ -249,7 +257,7 @@ Others of the fourteen have a place for a whole machine too (`/etc/github-copilo
 
 Each command puts the program that is installed on your machine into a container without a network, for reading only. A stand-in for the model's provider runs inside and keeps every request. The tool gets a home folder of its own, a made-up key and made-up secrets: no account is used and nothing is sent to anybody. Each scenario is played without claimtag first, which shows that the secret does leave then.
 
-Seen on 27 December 2026 with Claude Code 2.1.358, Codex 0.164.0 and Gemini CLI 0.65.0, with the plugin, with hooks in the user's own settings, with hooks for the whole machine and for Gemini CLI with hooks in a project: no request held a secret, in clear or in base64, in any of these: output of commands, of file tools, of an MCP server, of a subagent, of a command in the background or still running, of a command that failed; a secret in the prompt; a file named with `@`; instruction files; slash commands and skills; a command typed with `!`; `/compact`. The two known gaps, `/btw` and the typed command without the setting for it, are scenarios too and are shown as gaps.
+Seen on 27 December 2026 with Claude Code 2.1.358, Codex 0.164.0 and Gemini CLI 0.65.0, with the plugin, with hooks in the user's own settings, with hooks for the whole machine and for Gemini CLI with hooks in a project: no request held a secret, in clear or in base64, in any of these: output of commands, of file tools, of an MCP server, of a subagent, of a command that failed, of one in the background, of one that is watched; a secret in the prompt; a file named with `@`; instruction files; slash commands and skills; a command typed with `!`; `/compact`. Three known gaps are scenarios too and are shown as gaps: `/btw`, the typed command without the setting for it, and in Codex what a command prints before it has ended. With the hooks for the whole machine that third gap is closed. With the plugin and with hooks in the user's own settings the secret goes out; the log names it then, and so does the window of Codex, also after a turn that was cut off with Esc.
 
 Some scenarios are about claimtag itself, with hooks in the user's own settings. The program is not there from the start, or a script that the model runs takes it away in the middle of a session: all three tools then stopped before anything was sent. Calls that would take the program or the hooks away, or start a session without hooks, were refused. In Claude Code a script also took the hooks out of the settings while the session ran, and another one switched all hooks off in the project: the session kept its hooks, and what came after was masked. Without claimtag's hook for `ConfigChange` the secrets left in both of these. A project whose own settings lead claimtag to another vault is played as well, with Claude Code and Gemini CLI.
 
@@ -308,7 +316,7 @@ If claimtag ever locks you out (every prompt answered with a word about a failed
 | Qwen Code | `"disableAllHooks": true`, or claimtag's name in `hooks.disabled` |
 | Droid | `"hooksDisabled": true`. The project's word counts more than yours |
 | Gemini CLI | `"hooksConfig": {"enabled": false}`, or claimtag's name in `hooksConfig.disabled` |
-| Codex | `hooks = false` under `[features]` in `config.toml` |
+| Codex | `hooks = false` under `[features]` in `config.toml`, also in that of a project you have trusted, and `--disable hooks` on the command line. The hooks for the whole machine bring a line of their own against both |
 | goose | claimtag's name in `disabledPlugins` |
 
 `claimtag doctor` looks for these in your home folder and in the project it is run in, and warns. Look at a project's settings before you let an AI tool work in it, or use the hooks for the whole machine, a [gate](GATE.md) or a [container](ISOLATION.md): no project can switch those off.
@@ -376,12 +384,13 @@ Differences from the original design, and limits:
 - **On Linux, macOS and WSL Claude Code has no `Grep` and `Glob` tools by default.** It searches with `grep` and `find` through `Bash` (tools reference, read 26 December 2026). The two tools come back with `--tools` or `--allowedTools`, in subagents that list them, and when `Bash` is taken away. So on those systems the search check rests on the reading of shell commands, and on Windows on the tools' own arguments: `Glob` takes `pattern` and `path`, `Grep` takes `pattern`, `path`, `glob`, `type` and `output_mode`. A `Grep` is judged by the folder it starts in, whatever its `glob` says about names.
 - **A plugin cannot carry permission rules or settings.** That is why there is a second step, `agents install`.
 - **Hooks fail closed.** Every hook but the one at the start of a session carries `"onFailure": "block"`: when the `claimtag` command is missing, cannot look at the event, crashes or runs out of time (10 seconds; 20 for output), Claude Code stops the prompt or the tool call and says why. After a tool call that alone would only show an error, so the hook for the whole group of calls stops the turn then. The hooks need version 2.1.332 or newer; what an older one does with them was not tried.
+- **What a watched command prints comes in messages.** With its tool `Monitor` Claude Code runs a command in the background and gives the model each line as it comes. No hook for output is asked. The hook for prompts is shown the message as if you had typed it, as a `<task-notification>` (seen with version 2.1.358). claimtag finds the command in the file of the session, judges the message as what that command printed, and keeps it back when it holds a secret: the hook for prompts can stop a text and not change it. Reports of subagents that worked in the background come the same way and are compared with the vault. Watches that a plugin starts, and those on a WebSocket, were not tried.
 - **A project can switch the hooks off**: see "What can switch the hooks off".
 - **The session on disk is not masked.** Claude Code keeps each session as plain text under `~/.claude/projects`, with the output as the tool saw it before the hook in some places. The hooks are about what is sent.
 
 ## Codex
 
-Sources: [build plugins](https://developers.openai.com/codex/plugins/build/), [hooks](https://developers.openai.com/codex/hooks) (now redirects to learn.chatgpt.com/docs/hooks).
+Sources: [build plugins](https://developers.openai.com/codex/plugins/build/), [hooks](https://developers.openai.com/codex/hooks) (now redirects to learn.chatgpt.com/docs/hooks), [managed configuration](https://learn.chatgpt.com/docs/enterprise/managed-configuration).
 
 Files: `plugins/codex/` (`.codex-plugin/plugin.json`, `hooks/hooks.json`, `.mcp.json`) and the marketplace file `.agents/plugins/marketplace.json`.
 
@@ -399,13 +408,16 @@ then start Codex and approve the hooks with `/hooks`. Without the plugin: `claim
 | `PreToolUse` | `hookSpecificOutput.permissionDecision: "deny"` with a reason |
 | `PostToolUse` | `decision: "block"` with a `reason` that carries the masked output |
 | `PreCompact` | `continue: false` with `stopReason` when the session holds a secret that was not masked |
+| `Stop`, `SubagentStop` | `systemMessage`, which Codex shows to you, when a secret went to the model in this turn |
 
 Differences from the original design, and limits:
 
 - **Codex cannot rewrite tool output.** A hook can only replace the whole result with a message. The hook does that when the output holds an original, and puts the masked output into the message, so the model keeps the content.
 - **Codex has no file-read tool.** Files are read and searched with shell commands, so the protected list is enforced only by the reading of commands described in "How a tool call is checked against the protected list". Patches (`apply_patch`) are checked by the files they name.
-- **The output of a command that failed is masked**, and so is what a running command prints later, when Codex asks for more of it. Both were seen with version 0.164.0.
-- **Codex gives its hooks a command without the folder it runs in.** claimtag looks the call up in the file in which Codex keeps the session, where it stands with all its arguments before the hook is asked (seen with version 0.164.0). `codex exec --ephemeral` keeps no such file, and there every command is read in the folder of the session.
+- **What a command prints before it has ended passes every hook.** Codex waits 10 seconds, or as long as the model asks for, and hands on what is there; the model can then ask for more. The hook for output runs once, when the command has ended, and is shown the last part (seen with version 0.164.0). A build that prints a secret in its first seconds and goes on has given it away. The page does not say so. claimtag reads the whole turn again at its end, or with your next prompt if you cut it off with Esc, and names the secret to you in the window and in the log (`hook:see-output`): it has to be replaced then. `codex exec` does not print that message, so look into `claimtag log` there. The hooks for the whole machine close this, and so does a [gate](GATE.md).
+- **A command that asks for a terminal (`tty`) is refused.** What the model types into such a command goes past every hook, and so does what it prints. Without a terminal Codex keeps the command's input closed.
+- **The output of a command that failed is masked.**
+- **Codex gives its hooks a command without the folder it runs in.** claimtag looks the call up in the file in which Codex keeps the session, where it stands with all its arguments before the hook is asked (seen with version 0.164.0). `codex exec --ephemeral` keeps no such file. There every command is read in the folder of the session, a terminal is not noticed, and nobody can say at the end of a turn what went out. The log says that such a session was started.
 - **Some tools fire no hook**: hosted tools such as web search.
 - **A session may be spread over several files.** Going back with Esc starts a new file that refers to the old one. The look at the session follows that.
 - **Codex runs no hook of a plugin or of your own settings until you have approved it**, and asks again when the hook file changes. Until then it skips them.

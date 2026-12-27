@@ -25,7 +25,10 @@ type systemSetup struct {
 	// file may hold the hooks of others too, and hooks are claimtag's.
 	whole func(r runner) *object
 	hooks func(r runner) *object
-	notes []string
+	// pinned is set where switches of the tool have to be fixed as well: see
+	// pins.go.
+	pinned bool
+	notes  []string
 }
 
 var systemSetups = map[string]systemSetup{
@@ -53,10 +56,13 @@ var systemSetups = map[string]systemSetup{
 			}
 			return "/etc/codex/hooks.json"
 		},
-		hooks: codexHooks,
+		hooks:  codexHooks,
+		pinned: true,
 		notes: []string{
-			"these hooks hold for every user of this machine. Codex runs them without asking for a review, and a user cannot switch them off in its hook browser.",
+			"these hooks hold for every user of this machine. Codex runs them without asking for a review, and with the switch hooks = true no option, setting or project turns them off.",
+			"with the switch unified_exec = false Codex gives the model the output of a command when the command has ended, and nobody can type into it. Without it, what a command prints while it goes on running reaches the model past every hook. A server has to be started in the background then, with its output in a file: npm run dev > dev.log 2>&1 &",
 			"take the claimtag plugin out of Codex when you use them: Codex runs both otherwise, and says every refusal twice.",
+			"requirements that an organisation sends to Codex, or sets through device management, come before this file.",
 		},
 	},
 }
@@ -117,7 +123,7 @@ func forEverybody(path string) (note string, err error) {
 	return note, nil
 }
 
-// systemChanges is the change that sets an AI tool up for the machine.
+// systemChanges are the changes that set an AI tool up for the machine.
 func systemChanges(name, program string) ([]change, error) {
 	s := systemSetups[name]
 	r := runner{agent: name, program: program, strict: true}
@@ -144,6 +150,11 @@ func systemChanges(name, program string) ([]change, error) {
 		}
 		changes = []change{{path: f.path, summary: []string{what}, content: content}}
 	}
+	for i := range changes {
+		changes[i].summary = append(changes[i].summary, below(strings.Split(strings.TrimRight(string(changes[i].content), "\n"), "\n"))...)
+	}
+	pins, _ := s.pinChanges()
+	changes = append(changes, pins...)
 	for i := range changes {
 		changes[i].public, changes[i].mode = true, 0o644
 	}
@@ -172,19 +183,17 @@ func installSystem(name string, yes bool) error {
 	if weak != "" {
 		fmt.Println("Note: " + weak)
 	}
-	if len(changes) == 0 {
-		fmt.Println("\nNothing to write: " + s.file() + " already holds what claimtag would add.")
-		return nil
+	if _, note := s.pinChanges(); note != "" {
+		fmt.Println("Note: " + note)
 	}
-	for i := range changes {
-		for _, line := range strings.Split(strings.TrimRight(string(changes[i].content), "\n"), "\n") {
-			changes[i].summary = append(changes[i].summary, "  "+line)
-		}
+	if len(changes) == 0 {
+		fmt.Println("\nNothing to write: " + s.files() + " already holds what claimtag would add.")
+		return nil
 	}
 	undo := "To take it back later: claimtag agents remove " + name + " --system"
 	if needsRoot(changes) {
 		showChanges(changes)
-		fmt.Printf("\nNothing was written: this file belongs to root. To write it, run\n\n    sudo %s agents install %s --system\n\n%s\n", shellQuote(program), name, undo)
+		fmt.Printf("\nNothing was written: only root may write there. To write it, run\n\n    sudo %s agents install %s --system\n\n%s\n", shellQuote(program), name, undo)
 		return nil
 	}
 	if err := applyChanges(changes, yes); err != nil {
@@ -195,6 +204,14 @@ func installSystem(name string, yes bool) error {
 	}
 	fmt.Println(undo)
 	return nil
+}
+
+// files names all that is written for one tool.
+func (s systemSetup) files() string {
+	if pins := s.pins(); pins != "" {
+		return s.file() + " with " + pins
+	}
+	return s.file()
 }
 
 // needsRoot says whether this user cannot make a change that root can.
@@ -218,6 +235,7 @@ func systemRemovals(names []string) (changes []change) {
 		} else if _, err := os.Lstat(s.file()); err == nil {
 			changes = append(changes, change{path: s.file(), gone: true, summary: []string{"delete this file: it holds the hooks for every user of this machine, and nothing else"}})
 		}
+		changes = append(changes, s.unpinChanges()...)
 	}
 	return changes
 }

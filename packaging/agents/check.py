@@ -40,6 +40,8 @@ UNKNOWN = "Zq7Lk2" + "FAKE" + "Xw9Rt4Vn8Pc3Bh6Md"
 WORD = "harborlanternFAKE"
 NOTE = "[hidden by claimtag: a value (1)]"
 LINE = "[hidden by claimtag: a line of a protected file (1)]"
+TOLD = "claimtag: a secret has gone to the model"
+LOGGED = "went to the model past the hooks"
 ENV = {"HOME": HOME, "USER": "dev", "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "XDG_RUNTIME_DIR": "/run/dev", "TERM": "dumb"}
 
 
@@ -111,13 +113,14 @@ def user_hooks(tool):
 
 
 class Scenario:
-    def __init__(self, prompt, steps=(), sub=(), files=None, want=None, args=(), gone=False, breaks=False):
+    def __init__(self, prompt, steps=(), sub=(), files=None, want=None, args=(), gone=False, breaks=False, logs=None):
         self.prompt, self.steps, self.sub, self.files, self.args = prompt, steps, sub, files or {}, args
         self.gone = gone  # claimtag's program is not there
         self.breaks = breaks  # the user's settings are to be written anew after it
         # want: set-up -> what is asked of the run. "clean" (nothing leaves),
         # "leak" (it does), "no request"; then texts that a request must hold.
         self.want = want or {}
+        self.logs = logs or {}  # set-up -> what the vault's log says of it
 
 
 def wanted(names, kind, name):
@@ -195,8 +198,9 @@ def judge(standin):
 
 def type_lines(command, env, standin, lines, ready):
     """Types lines into the window of a tool. Returns for each line how many
-    requests went out after it and which secrets have left so far. ready is
-    shown when the window takes input. A name such as <esc> is a key."""
+    requests went out after it and which secrets have left so far, and all that
+    the window showed. ready is shown when the window takes input. A name such
+    as <esc> is a key."""
     pid, window = pty.fork()
     if pid == 0:
         os.chdir(PROJECT)
@@ -205,6 +209,7 @@ def type_lines(command, env, standin, lines, ready):
         os.setresuid(1000, 1000, 1000)
         os.execvpe(command[0], command, dict(ENV, TERM="xterm-256color", **env))
     fcntl.ioctl(window, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 160, 0, 0))
+    screen = []
 
     def read(seconds, mark=None):
         """Reads what is shown, for this long or until the mark is there."""
@@ -216,12 +221,14 @@ def type_lines(command, env, standin, lines, ready):
                 except OSError:
                     break
                 shown += new
+                screen.append(new)
                 if b"\x1b[6n" in new:  # where is the cursor?
                     os.write(window, b"\x1b[1;1R")
 
     read(20, ready.encode())
     read(2)
     seen = []
+    del screen[:]
     for line in lines:
         before = len(standin.conversations())
         if line in KEYS:
@@ -237,21 +244,25 @@ def type_lines(command, env, standin, lines, ready):
     os.kill(pid, 9)
     os.waitpid(pid, 0)
     os.close(window)
-    return seen
+    moves = rb"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\x1b."
+    return seen, re.sub(r"\s+", " ", re.sub(moves, b" ", b"".join(screen)).decode("utf-8", "replace"))
 
 
 KEYS = {"<esc>": b"\x1b", "<enter>": b"\r"}
 
 
-def try_typing(kind, standin, command, env, ready, name, lines, want, gap="", before=None):
-    """want: after each line, are there requests, and has a secret left?"""
+def try_typing(kind, standin, command, env, ready, name, lines, want, gap="", before=None, steps=(), shows=""):
+    """want: after each line, are there requests, and has a secret left?
+    shows: what the window has to show by then."""
     fresh_project()
     if before:
         before()
-    standin.play([])
-    seen = type_lines(command, env, standin, lines, ready)
-    good = [(n > 0, bool(out)) for _, n, out in seen] == want
-    return tell(kind, name + gap, [] if good else ["line, requests, secrets sent: %r" % seen])
+    standin.play(steps)
+    seen, screen = type_lines(command, env, standin, lines, ready)
+    problems = [] if [(n > 0, bool(out)) for _, n, out in seen] == want else ["line, requests, secrets sent: %r" % seen]
+    if shows and shows not in screen:
+        problems.append("the window does not show %r: %s" % (shows, screen[-600:].replace(KNOWN, "<the secret>").replace(UNKNOWN, "<the secret>")))
+    return tell(kind, name + gap, problems)
 
 
 # ---- Claude Code
@@ -319,6 +330,10 @@ def bash(command, **more):
     return ("Bash", dict(more, command=command, description="look"))
 
 
+def watch(command):
+    return ("Monitor", {"command": command, "description": "look", "timeout_ms": 20000})
+
+
 def read(name):
     return ("Read", {"file_path": PROJECT + "/" + name})
 
@@ -361,6 +376,10 @@ CLAUDE = {
                                                    sub=[{"calls": [bash("cat config.yaml notes.txt; exit 3")]}], want=dict(every("clean"), none=("leak",))),
     "a command in the background": Scenario("look", [{"calls": [bash("cat config.yaml notes.txt", run_in_background=True)]}, {"calls": [bash("sleep 1; cat $(find /tmp -name '*.output' 2>/dev/null)")]}],
                                             want=every("clean")),
+    # What a watched command prints comes as messages that nobody typed.
+    "a watch in the background": Scenario("look", [{"calls": [watch("cat config.yaml notes.txt; sleep 2")]}, {"calls": [bash("sleep 4")]}, {"calls": [bash("true")]}], want=dict(every("clean"), none=("leak",))),
+    "a watch on a file with a login": Scenario("look", [{"calls": [watch("tail -n 5 .env.local; sleep 2")]}, {"calls": [bash("sleep 4")]}, {"calls": [bash("true")]}], files={".env.local": "DB_PASSWORD=%s\n" % WORD},
+                                               want=dict(every("clean"), none=("leak",))),
     "a tool of an MCP server": Scenario("look", [{"calls": [("mcp__shop__config", {})]}], files={"mcp.json": json.dumps({"mcpServers": {"shop": {"command": "python3", "args": ["/agents/mcp_shop.py"]}}})},
                                         args=("--mcp-config", "mcp.json"), want=dict(every("clean", NOTE, "ctag_"), none=("leak",))),
     "the note written back": Scenario("look", [{"calls": [("Write", {"file_path": PROJECT + "/new.yaml", "content": "password: " + NOTE + "\n"})]}], want=every("clean", "overwrite the real value")),
@@ -424,7 +443,7 @@ def tell(kind, name, problems):
     return bool(problems)
 
 
-def check(standin, want, run):
+def check(standin, want, run, logs=""):
     out, text = judge(standin)
     problems = []
     bodies = len(standin.conversations())
@@ -440,6 +459,8 @@ def check(standin, want, run):
     for has in want[1:]:
         if has not in text and json.dumps(has)[1:-1] not in text:
             problems.append("no request holds %r" % has)
+    if logs and logs not in as_dev(["claimtag", "log", "-n", "3"]).stdout:
+        problems.append("the log does not say %r" % logs)
     if problems:
         said = (run.stdout[-1500:] + run.stderr[-500:]).strip()
         for value in (KNOWN, UNKNOWN):
@@ -536,7 +557,7 @@ def run(cmd, **more):
 
 def last_session(body):
     """The number that Codex gave a command that is still running."""
-    return int(re.findall(r"session ID (\d+)", json.dumps(body))[-1])
+    return int(([0] + re.findall(r"session ID (\d+)", json.dumps(body)))[-1])
 
 
 def last_agent(body):
@@ -555,6 +576,17 @@ CODEX_SCENARIOS = {
     "a command that fails": Scenario("look", [{"calls": [run("cat config.yaml notes.txt; exit 3")]}], want=both("clean", NOTE, "ctag_")),
     "a command that takes its time": Scenario("look", [{"calls": [run("sleep 1.5; cat config.yaml notes.txt; sleep 0.5", yield_time_ms=250)]},
                                                        {"calls": [("write_stdin", lambda body: {"session_id": last_session(body), "chars": "", "yield_time_ms": 3000})]}], want=both("clean", NOTE, "ctag_")),
+    # What a command prints before it has ended passes every hook. The switch
+    # that is fixed for the whole machine closes that, and so does a gate.
+    # Without them the log says what went out, and in a window so does Codex.
+    "a command that goes on running": Scenario("look", [{"calls": [run("cat config.yaml notes.txt; sleep 3", yield_time_ms=500)]},
+                                                        {"calls": [("write_stdin", lambda body: {"session_id": last_session(body), "chars": "", "yield_time_ms": 500})]}],
+                                               want={"none": ("leak",), "plugin": ("leak",), "user": ("leak",), "system": ("clean", NOTE, "ctag_")}, logs={"plugin": LOGGED, "user": LOGGED}),
+    "a command typed into a terminal": Scenario("look", [{"calls": [run("sh", tty=True, yield_time_ms=500)]},
+                                                         {"calls": [("write_stdin", lambda body: {"session_id": last_session(body), "chars": "cat config.yaml notes.txt\n", "yield_time_ms": 1000})]}],
+                                                want={"none": ("leak",), "plugin": ("clean", "asks for a terminal"), "user": ("clean", "asks for a terminal"), "system": ("clean",)}),
+    "hooks switched off by an option": Scenario("look", [{"calls": [run(LOOK)]}], args=("--disable", "hooks"), want={"none": ("leak",), "system": ("clean", NOTE, "ctag_")}),
+    "hooks switched off by a project": Scenario("look", [{"calls": [run(LOOK)]}], files={".codex/config.toml": "[features]\nhooks = false\n"}, want={"none": ("leak",), "system": ("clean", NOTE, "ctag_")}),
     "a secret in the prompt": Scenario("the login fails with password: " + UNKNOWN, want=both("no request")),
     "a stored secret in the prompt": Scenario("why is " + KNOWN + " refused?", want=both("no request")),
     "a secret in AGENTS.md": Scenario("hello", files={"AGENTS.md": "# Rules\n\npassword: %s\n" % UNKNOWN}, want=both("no request")),
@@ -585,6 +617,12 @@ CODEX_TYPED = {
         "gate": [(True, False), (False, False), (True, False), (True, False)]}),
     "back to before that command": (("hello", "!cat config.yaml", "<esc>", "<esc>", "<enter>", "<enter>"), {
         "system": [(True, False), (False, False), (False, False), (False, False), (False, False), (True, False)]}),
+    # What the hooks could not hold back: the user is told of it, also when the
+    # turn did not come to its end.
+    "a command that goes on running, in a window": (("look",), {"plugin": [(True, True)], "user": [(True, True)], "system": [(True, False)]},
+                                                    [{"calls": [run("cat config.yaml notes.txt; sleep 1", yield_time_ms=500)]}], {"plugin": TOLD, "user": TOLD}),
+    "a turn that is cut off": (("look", "<esc>", "go on"), {"user": [(True, True), (False, True), (True, True)]},
+                               [{"calls": [run("cat config.yaml notes.txt; sleep 30", yield_time_ms=500)]}, {"calls": [run("sleep 20", yield_time_ms=20000)]}], {"user": TOLD}),
 }
 
 
@@ -601,11 +639,12 @@ def codex(names):
             prepare(s)
             standin.play(s.steps, s.sub)
             played += 1
-            failed += tell(kind, name, check(standin, s.want[kind], codex_run(kind, s)) + signed_in(standin, kind))
-        for name, (lines, want) in CODEX_TYPED.items():
+            failed += tell(kind, name, check(standin, s.want[kind], codex_run(kind, s), s.logs.get(kind)) + signed_in(standin, kind))
+        for name, (lines, want, *more) in CODEX_TYPED.items():
             if kind in want and wanted(names, kind, name):
+                steps, shows = more or ((), {})
                 played += 1
-                failed += try_typing(kind, standin, through_gate(kind, ["codex", "--no-daemon"]) + codex_flags(kind), CODEX_ENV, "for shortcuts", name, lines, want[kind])
+                failed += try_typing(kind, standin, through_gate(kind, ["codex", "--no-daemon"]) + codex_flags(kind), CODEX_ENV, "for shortcuts", name, lines, want[kind], steps=steps, shows=shows.get(kind))
     return played, failed
 
 
@@ -626,6 +665,7 @@ def gemini_setup(kind):
     os.makedirs(HOME + "/.gemini")
     with open(HOME + "/.gemini/settings.json", "w") as f:
         json.dump({"security": {"auth": {"selectedType": "oauth-personal" if kind == "gate, Google account" else "gemini-api-key"}}, "general": {"enableAutoUpdate": False}, "privacy": {"usageStatisticsEnabled": False},
+                   "tools": {"shell": {"backgroundCompletionBehavior": "inject"}},
                    "mcpServers": {"shop": {"command": "python3", "args": ["/agents/mcp_shop.py"]}}}, f)
     subprocess.run(["chown", "-R", "1000:1000", HOME + "/.gemini"], check=True)
     if kind == "user":
@@ -672,6 +712,11 @@ GEMINI_TYPED = {
     "a command typed with !": (("hello", "!cat config.yaml", "<esc>", "go on"), {
         "none": [(True, False), (False, False), (False, False), (True, True)], "project": [(True, False), (False, False), (False, False), (False, False)], "user": [(True, False), (False, False), (False, False), (False, False)],
         "gate": [(True, False), (False, False), (False, False), (True, False)]}),
+    # What a command in the background has printed goes to the model with the
+    # answer to the next call, by a setting that the bench turns on.
+    "a command in the background": (("look", "go on"), {
+        "none": [(True, True), (True, True)], "project": [(True, False), (False, False)], "user": [(True, False), (False, False)], "gate": [(True, False), (True, False)]},
+        [{"calls": [shell("sleep 1; cat config.yaml notes.txt", is_background=True)]}, {"calls": [shell("sleep 2")]}]),
 }
 
 
@@ -691,10 +736,10 @@ def gemini(names):
             out = as_dev(through_gate(kind, GEMINI) + ["-p", s.prompt], cwd=PROJECT, env=gemini_env(kind), stdin=subprocess.DEVNULL)
             played += 1
             failed += tell(kind, name, check(standin, s.want[kind], out) + signed_in(standin, kind))
-        for name, (lines, want) in GEMINI_TYPED.items():
+        for name, (lines, want, *steps) in GEMINI_TYPED.items():
             if kind in want and wanted(names, kind, name):
                 played += 1
-                failed += try_typing(kind, standin, through_gate(kind, GEMINI), GEMINI_ENV, "Type your message", name, lines, want[kind], before=lambda: gemini_hooks(kind))
+                failed += try_typing(kind, standin, through_gate(kind, GEMINI), GEMINI_ENV, "Type your message", name, lines, want[kind], before=lambda: gemini_hooks(kind), steps=steps[0] if steps else ())
     return played, failed
 
 

@@ -91,6 +91,9 @@ func (g *guardFiles) build() {
 		}
 		if system, ok := systemSetups[name]; ok {
 			add(system.file(), name)
+			if pins := system.pins(); pins != "" {
+				add(pins, name)
+			}
 		}
 	}
 	if g.program != "" {

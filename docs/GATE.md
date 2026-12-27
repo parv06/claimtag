@@ -1,6 +1,6 @@
 # Gate: what an AI tool sends goes through claimtag
 
-A hook sees what an AI tool shows it. There are things that no hook is shown: a side question (`/btw` in Claude Code), the output of a command that you type yourself, a summary that is made in between, an instruction file that the tool reads while it works. They all have one thing in common. In the end the tool sends them to its AI service, and a gate stands on that way.
+A hook sees what an AI tool shows it. There are things that no hook is shown: a side question (`/btw` in Claude Code), the output of a command that you type yourself, a summary that is made in between, an instruction file that the tool reads while it works, what a command in Codex prints before it has ended. They all have one thing in common. In the end the tool sends them to its AI service, and a gate stands on that way.
 
 The tool is given an address on this machine in place of the service's. What it sends there goes on to the service over HTTPS, with every original of the vault replaced by its mask, and everything else that looks like a secret replaced by a note such as `[hidden by claimtag: a value (1)]`.
 
@@ -18,7 +18,7 @@ Use both. They do different things.
 | --- | --- | --- |
 | A secret in your prompt | The prompt is stopped, and you are told why | The prompt goes on without the secret |
 | The output of a command, a file, a tool of an MCP server | Secrets are replaced before the tool has them | Secrets are replaced when the tool sends them |
-| A side question, a command typed with `!`, a summary | Some of it is shown to no hook | Everything is looked at |
+| A side question, a command typed with `!`, a summary, a command in Codex that is still running | Some of it is shown to no hook | Everything is looked at |
 | A protected file such as `~/.ssh/id_ed25519` | The tool may not open it | It is opened. A key in it is taken out, the rest of the text goes out |
 | The conversation that the tool keeps on your disk | Mostly holds masks | Holds what the tool saw, the secrets too |
 | A mask that would be written over a real value | The write is stopped | Not seen |

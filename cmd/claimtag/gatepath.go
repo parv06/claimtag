@@ -351,20 +351,32 @@ func optionValues(args []string, long, short string) (values []string) {
 func tomlStrings(data []byte) map[string]string { return readToml(data).found }
 
 func readToml(data []byte) *tomlReader {
-	r := &tomlReader{text: strings.TrimPrefix(string(data), "\ufeff"), found: map[string]string{}, off: map[string]bool{}}
+	r := &tomlReader{text: strings.TrimPrefix(string(data), "\ufeff"), found: map[string]string{}, off: map[string]bool{}, tables: map[string]int{}}
 	table := ""
 	for r.space(true); r.text != ""; r.space(true) {
+		header := ""
 		if r.text[0] == '[' {
 			r.text = strings.TrimLeft(r.text, "[")
 			name, ok := r.name()
 			if table = name + "."; !ok || !strings.HasPrefix(r.text, "]") || strings.HasPrefix(r.text, "]]") {
 				table = "\x00." // one of a list of tables, or no name: nothing that is looked for
+				r.tables[name] = -1
+			} else if _, twice := r.tables[name]; twice {
+				r.tables[name] = -1
+			} else {
+				header = name
 			}
 		} else if name, ok := r.name(); ok && strings.HasPrefix(r.text, "=") {
+			for i := strings.LastIndexByte(name, '.'); i > 0; i = strings.LastIndexByte(name[:i], '.') {
+				r.tables[table+name[:i]] = -1
+			}
 			r.text = r.text[1:]
 			r.value(table+name, 0)
 		}
 		_, r.text, _ = strings.Cut(r.text, "\n")
+		if header != "" {
+			r.tables[header] = len(r.text)
+		}
 	}
 	return r
 }
@@ -372,7 +384,11 @@ func readToml(data []byte) *tomlReader {
 type tomlReader struct {
 	text  string // what is still to be read
 	found map[string]string
-	off   map[string]bool // the names whose value is false
+	off   map[string]bool // the names of all other values: true for a value that is false
+	// tables are the tables that begin with a line of their own, with how much
+	// of the text follows that line. It is -1 for one that is written in
+	// another way.
+	tables map[string]int
 }
 
 // space passes over blanks, and over line ends and notes when lines is set.
@@ -455,6 +471,8 @@ func (r *tomlReader) value(name string, depth int) {
 		list, end := r.text[0] == '[', "}"
 		if list {
 			end = "]"
+		} else {
+			r.tables[name] = -1
 		}
 		r.text = r.text[1:]
 		for {
