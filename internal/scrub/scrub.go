@@ -110,8 +110,12 @@ func (s *Scrubber) text(body []byte) (Result, error) {
 	return res, nil
 }
 
+// hider leaves alone what a hook has hidden already. In a line of a .env that
+// has its number in front, a value ends at the first space, and that is all
+// there is to see of a note.
 func (s *Scrubber) hider() *detect.Hider {
-	return &detect.Hider{Keep: s.IsMask, Memory: &s.memory}
+	keep := func(value string) bool { return value == "[hidden" || s.IsMask(value) }
+	return &detect.Hider{Keep: keep, Memory: &s.memory}
 }
 
 func (s *Scrubber) options() detect.Options {
@@ -188,6 +192,13 @@ func text(data []byte) bool {
 	return bytes.IndexByte(data[:min(len(data), 8000)], 0) < 0 && utf8.Valid(data)
 }
 
+// The order in which the texts of a document are looked at.
+const (
+	instructions = iota // and all else that is no part of the conversation
+	conversation
+	beside
+)
+
 // JSON takes the secrets out of a JSON document.
 func (s *Scrubber) JSON(doc []byte) (Result, error) {
 	if !json.Valid(doc) {
@@ -202,10 +213,12 @@ func (s *Scrubber) JSON(doc []byte) (Result, error) {
 	h := s.hider()
 	// What stands before the conversation is looked at first, wherever the
 	// document has it: a secret in a later message must not change the number
-	// of a note in the instructions, which the service has read already.
-	for _, turn := range []bool{false, true} {
+	// of a note in the instructions, which the service has read already. What
+	// an AI tool keeps beside a message comes last. It is not sent, and can
+	// change after the message was.
+	for when := instructions; when <= beside; when++ {
 		for i := range w.texts {
-			if t := &w.texts[i]; t.read && !t.own && t.turn == turn {
+			if t := &w.texts[i]; t.read && !t.own && t.when == when {
 				h.LookUnder(t.name, t.value, t.opt)
 			}
 		}
